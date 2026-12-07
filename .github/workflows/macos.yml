@@ -1,10 +1,17 @@
 name: macOS
 
+# Dispatch only until a macOS download is part of a release, then add the tag
+# trigger back (and nothing else). macOS bills at ten times the Linux rate, so
+# a tag that pays for it on every release pays ~80 Linux-equivalent minutes for
+# an unsigned, unverified `.app` that `continue-on-error` lets the release ship
+# without. Dispatching it by hand is the same build for the same minutes, at
+# the moment a release actually promises the file.
+#
+# It builds the `.app` only: no test suite runs here, because the tests gate on
+# Linux (linux.yml) and a macOS test run would be a second ten-times-priced
+# compile of the same graph.
 on:
   workflow_dispatch:
-  push:
-    tags:
-      - 'v*'
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -17,9 +24,18 @@ jobs:
   build:
     name: unsigned build (unverified on macOS)
     runs-on: macos-26
+    # One hour: a cold macOS run is estimated at 8-15 min. The cap matters
+    # more here than anywhere else - the default is six hours, which at ten
+    # times the Linux rate is 3,600 equivalent minutes, more than the whole
+    # monthly allowance. Two jobs that hung in checkout on 2026-12-07 (3.3 h
+    # and 5 h) are what exhausted it.
+    timeout-minutes: 60
     env:
       CARGO_NET_GIT_FETCH_WITH_CLI: "true"
       GIT_SSH_COMMAND: "ssh -o StrictHostKeyChecking=accept-new"
+      GIT_TERMINAL_PROMPT: "0"
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_RELEASE_DEBUG: "0"
     # Nobody has run this code on macOS yet. The artifact is unsigned and not
     # notarised: there is no Apple Developer account for v1. The job must
     # never label its result as signed.

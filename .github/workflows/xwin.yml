@@ -17,9 +17,15 @@ jobs:
   xwin:
     name: static-CRT ZIP from Linux
     runs-on: ubuntu-24.04
+    # The cross release is a full cold compile of the graph; 60 minutes is
+    # headroom, not a budget for a stalled download.
+    timeout-minutes: 60
     env:
       CARGO_NET_GIT_FETCH_WITH_CLI: "true"
       GIT_SSH_COMMAND: "ssh -o StrictHostKeyChecking=accept-new"
+      GIT_TERMINAL_PROMPT: "0"
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_RELEASE_DEBUG: "0"
     steps:
       - name: authenticate to the private core repository
         uses: webfactory/ssh-agent@dc588b651fe13675774614f8e6a936a468676387 # v0.9.0
@@ -33,20 +39,40 @@ jobs:
         with:
           toolchain: 1.100.1
           targets: x86_64-pc-windows-msvc
+      # Registry and git checkouts only. The cross target is 7.6 GiB and the
+      # cache allowance is 10 GiB per repository, so caching it would evict
+      # the Linux job's cache and buy nothing; `cache-targets: false` is what
+      # makes that so (the previous `workspaces: ". -> target"` cached it).
       - uses: Swatinem/rust-cache@v2
         with:
-          # The cross target is 7.6 GiB; only the toolchain caches belong here.
-          workspaces: ". -> target"
+          cache-targets: false
+      # cargo-xwin downloads the MSVC CRT and the Windows SDK (about 1.2 GiB)
+      # on first use; keep it keyed to the version that downloads it.
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/cargo-xwin
+          key: cargo-xwin-0.24.2
       - name: cross toolchain packages
         run: |
           sudo apt-get update
           sudo apt-get install -y clang llvm zip
+      # A prebuilt binary instead of `cargo install`: the published tarball is
+      # pinned by version and checksum, and it removes a multi-minute compile
+      # of cargo-xwin's own dependency tree from every cold run.
       - name: cargo-xwin
-        run: cargo install cargo-xwin --version 0.24.2 --locked
+        run: |
+          url=https://github.com/rust-cross/cargo-xwin/releases/download/v0.24.2/cargo-xwin-v0.24.2.x86_64-unknown-linux-musl.tar.gz
+          sha=b17075336a26dbbb11e6ad02c91b198da175f2fab7e252ca60cce532ab61337d
+          curl -fsSL "$url" -o /tmp/cargo-xwin.tar.gz
+          printf '%s  %s\n' "$sha" /tmp/cargo-xwin.tar.gz | sha256sum -c -
+          mkdir -p "$HOME/.cargo/bin"
+          tar -xzf /tmp/cargo-xwin.tar.gz -C "$HOME/.cargo/bin"
+          cargo-xwin --version
       - name: vendored shader bytes
         run: (cd vendor/gpui-pre-windows && sha256sum -c shaders.sha256)
+      # The script sets the CRT flag itself; debuginfo is dropped there too.
       - name: cross release
-        run: RUSTFLAGS='-C target-feature=+crt-static' tools/dev/xwin-release.sh
+        run: tools/dev/xwin-release.sh
       - name: subsystem
         run: |
           llvm-readobj --file-headers \

@@ -97,7 +97,10 @@ if command -v flock >/dev/null 2>&1; then
     export PLANEWEAVER_LOCK_HELD=1
 fi
 
-RUSTFLAGS='-C target-feature=+crt-static' \
+# debuginfo = 0 is the release default; it is spelled out because the flag
+# also has to hold for any dependency that would otherwise carry debug info
+# into the 7.6 GiB cross target, which CI never caches.
+RUSTFLAGS='-C target-feature=+crt-static -C debuginfo=0' \
     "$root/tools/dev/cargo.sh" xwin build --release -p pw-desktop \
     --target x86_64-pc-windows-msvc
 
