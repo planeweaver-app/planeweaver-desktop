@@ -53,8 +53,16 @@ pub fn load_map_for_open_with_progress(
     grid: u32,
     progress: &mut dyn FnMut(crate::LoadStage),
 ) -> Result<LoadedMap, String> {
-    let (mut document, image) = try_load_map_with_progress(path, grid, progress)
-        .map_err(|error| format!("{}: {error}", path.display()))?;
+    let (mut document, image) =
+        try_load_map_with_progress(path, grid, progress).map_err(|error| {
+            pw_i18n::t_args(
+                "library.error.path",
+                &[
+                    ("path", &path.display().to_string()),
+                    ("error", &error.to_string()),
+                ],
+            )
+        })?;
     let session = session_path(path);
     load_session_with_progress(&mut document, &session, progress);
     Ok(LoadedMap {
@@ -349,7 +357,10 @@ impl App {
             .map_err(|error| error.to_string())?;
         self.refresh_library();
         self.refresh_home();
-        let message = format!("moved {} to the campaign's trash", map_display_name(&map));
+        let message = pw_i18n::t_args(
+            "library.notice.trashed",
+            &[("name", &map_display_name(&map))],
+        );
         self.library_notice = Some(message.clone());
         self.library_error = None;
         Ok(message)

@@ -1188,13 +1188,13 @@ fn source_name(source: &Path) -> String {
         return source
             .file_stem()
             .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_else(|| "campaign".to_string());
+            .unwrap_or_else(|| pw_i18n::t("home.form.campaign_fallback").to_string());
     }
     source
         .file_name()
         .or_else(|| source.file_stem())
         .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "campaign".to_string())
+        .unwrap_or_else(|| pw_i18n::t("home.form.campaign_fallback").to_string())
 }
 
 /// The first free `root/name`, `root/name (2)`, ... so an import never

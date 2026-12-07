@@ -99,7 +99,7 @@ pub fn parse_discovery(body: &str) -> Result<Vec<CastTarget>, DiscoveryError> {
     for (index, element) in array.iter().enumerate() {
         let object = element.as_object().ok_or_else(|| DiscoveryError::Element {
             index,
-            reason: "it is not an object".to_string(),
+            reason: pw_i18n::t("share.cast.reason.not_object").to_string(),
         })?;
         let name = object
             .get("name")
@@ -108,7 +108,7 @@ pub fn parse_discovery(body: &str) -> Result<Vec<CastTarget>, DiscoveryError> {
             .filter(|name| !name.is_empty())
             .ok_or_else(|| DiscoveryError::Element {
                 index,
-                reason: "it has no name".to_string(),
+                reason: pw_i18n::t("share.cast.reason.no_name").to_string(),
             })?;
         let address = object
             .get("address")
@@ -117,7 +117,7 @@ pub fn parse_discovery(body: &str) -> Result<Vec<CastTarget>, DiscoveryError> {
             .filter(|address| !address.is_empty())
             .ok_or_else(|| DiscoveryError::Element {
                 index,
-                reason: "it has no address".to_string(),
+                reason: pw_i18n::t("share.cast.reason.no_address").to_string(),
             })?;
         let kind = match object.get("kind").and_then(|value| value.as_str()) {
             Some("cast") => CastKind::Cast,
@@ -125,13 +125,16 @@ pub fn parse_discovery(body: &str) -> Result<Vec<CastTarget>, DiscoveryError> {
             Some(other) => {
                 return Err(DiscoveryError::Element {
                     index,
-                    reason: format!("{other:?} is not `cast` or `airplay`"),
+                    reason: pw_i18n::t_args(
+                        "share.cast.reason.bad_kind",
+                        &[("value", &format!("{other:?}"))],
+                    ),
                 })
             }
             None => {
                 return Err(DiscoveryError::Element {
                     index,
-                    reason: "it has no kind".to_string(),
+                    reason: pw_i18n::t("share.cast.reason.no_kind").to_string(),
                 })
             }
         };
