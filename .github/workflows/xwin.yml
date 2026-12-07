@@ -37,6 +37,10 @@ jobs:
         with:
           # The cross target is 7.6 GiB; only the toolchain caches belong here.
           workspaces: ". -> target"
+      - name: cross toolchain packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang llvm zip
       - name: cargo-xwin
         run: cargo install cargo-xwin --version 0.24.2 --locked
       - name: vendored shader bytes
