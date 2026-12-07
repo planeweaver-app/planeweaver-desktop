@@ -1,0 +1,612 @@
+//! The token gallery and the selected token's properties.
+//!
+//! Four sections, in the order the DM works: the art new tokens are made
+//! from, where they snap, the tokens already on the map, and the properties of
+//! the one being edited. The properties exist only while a token is selected,
+//! so the panel says nothing about a token it does not have.
+
+use super::panel::*;
+use super::*;
+
+/// The colour picker's colour for a token's stored channels.
+pub(crate) fn hsla_from_token_color(color: TokenColor) -> Hsla {
+    Rgba {
+        r: color.r as f32 / 255.0,
+        g: color.g as f32 / 255.0,
+        b: color.b as f32 / 255.0,
+        a: 1.0,
+    }
+    .into()
+}
+
+/// The token colour a picker's colour resolves to.
+///
+/// The model stores opaque sRGB, so a translucent pick is drawn opaque:
+/// a token's own colour is its body, not a tint.
+pub(crate) fn token_color_from_hsla(color: Hsla) -> TokenColor {
+    let rgba = Rgba::from(color);
+    let channel = |value: f32| (value.clamp(0.0, 1.0) * 255.0).round() as u8;
+    TokenColor::new(channel(rgba.r), channel(rgba.g), channel(rgba.b))
+}
+
+/// A token's size as the property field shows it: cells, to two places.
+pub(crate) fn cells_text(size: TokenSize) -> String {
+    let text = format!("{:.2}", size.cells);
+    text.trim_end_matches('0').trim_end_matches('.').to_string()
+}
+
+/// The sections the panel always shows. The fourth, the selected token's
+/// properties, exists only while a token is selected; it is built by
+/// [`selected_token_section`] and its label carries the token's name.
+const TOKEN_SECTIONS: [&str; 3] = ["Token images", "Placement", "On this map"];
+
+/// The heading of the fourth section, naming the token being edited.
+fn selected_token_section(name: &str) -> String {
+    format!("Selected token — {name}")
+}
+
+/// One 12 px / 500 label and its control, for the colour pair under the
+/// "Colour" field. The weight keeps it a field label, not a second heading.
+fn sub_field(label: &str, control: AnyElement, cx: &App) -> AnyElement {
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(4.0))
+        .flex_1()
+        .child(
+            div()
+                .text_size(px(12.0))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(cx.theme().foreground)
+                .child(label.to_string()),
+        )
+        .child(control)
+        .into_any_element()
+}
+
+impl DmView {
+    pub(crate) fn tokens_panel(
+        &mut self,
+        model: &Entity<Model>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let (images, selected_image, tokens, selection, snap, has_map_folder) = {
+            let model = model.read(cx);
+            let app = &model.app;
+            (
+                app.token_images.clone(),
+                app.token_image_index,
+                app.document
+                    .tokens
+                    .iter()
+                    .enumerate()
+                    .map(|(index, token)| {
+                        (
+                            token.id,
+                            if token.label.trim().is_empty() {
+                                format!("#{}  (unnamed)", index + 1)
+                            } else {
+                                token.label.clone()
+                            },
+                        )
+                    })
+                    .collect::<Vec<_>>(),
+                app.token_selection.clone(),
+                app.token_snap,
+                app.map_directory.is_some(),
+            )
+        };
+        let mut body = div().flex().flex_col().gap(px(PANEL_SECTION_GAP));
+
+        // Token images: where the art comes from, then the art.
+        let model_for_image = model.clone();
+        let mut gallery = div().flex().flex_wrap().gap(px(8.0));
+        gallery = gallery.child(self.token_tile(
+            0,
+            "Marker",
+            None,
+            selected_image == 0,
+            cx,
+            move |index, cx| {
+                model_for_image.update(cx, |model, _| model.app.select_token_image(index));
+            },
+        ));
+        for (offset, asset) in images.iter().enumerate() {
+            let index = offset + 1;
+            let name = asset.as_str().to_string();
+            let thumb = self.thumb(&name, cx);
+            let model_for_image = model.clone();
+            gallery = gallery.child(self.token_tile(
+                index,
+                &name,
+                thumb,
+                selected_image == index,
+                cx,
+                move |index, cx| {
+                    model_for_image.update(cx, |model, _| model.app.select_token_image(index));
+                },
+            ));
+        }
+        let images_hint = if has_map_folder {
+            "Images are read from the map folder's tokens folder."
+        } else {
+            "Open a map to find its token images."
+        };
+        body = body.child(panel_section(
+            TOKEN_SECTIONS[0],
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(8.0))
+                .child(panel_hint(images_hint, cx).into_any_element())
+                .child(gallery)
+                .into_any_element(),
+            cx,
+        ));
+
+        // Placement: one segmented choice, the picked one in primary.
+        let mut snap_choices = div().flex().flex_wrap().gap(px(4.0));
+        for (index, choice) in TokenSnap::ALL.into_iter().enumerate() {
+            let picked = snap == choice;
+            let model_for_snap = model.clone();
+            let mut button = Button::new(("pw-token-snap", index))
+                .h(px(30.0))
+                .label(choice.label())
+                .accessibility_label(format!("Snap: {}", choice.label()))
+                .on_click(move |_, _, cx| {
+                    model_for_snap.update(cx, |model, cx| {
+                        if model.app.set_token_snap(choice) {
+                            cx.notify();
+                        }
+                    });
+                });
+            button = if picked {
+                button.primary()
+            } else {
+                button.ghost()
+            };
+            snap_choices = snap_choices.child(button);
+        }
+        body = body.child(panel_section(
+            TOKEN_SECTIONS[1],
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(6.0))
+                .child(snap_choices)
+                .child(
+                    panel_hint(
+                        "New and dragged tokens snap here. Cell centres sit inside a square; \
+                         grid vertices sit where the grid lines cross.",
+                        cx,
+                    )
+                    .into_any_element(),
+                )
+                .into_any_element(),
+            cx,
+        ));
+
+        // The tokens on this map, as rows.
+        let token_list = if tokens.is_empty() {
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(6.0))
+                .child(panel_empty(
+                    "icons/circle-dot.svg",
+                    "No tokens on this map",
+                    "Pick an image above, then use the Token tool (3) and click the map.",
+                    cx,
+                ))
+                .into_any_element()
+        } else {
+            let mut list = div().flex().flex_col().gap(px(2.0));
+            for (id, label) in &tokens {
+                let id = *id;
+                let model_for_token = model.clone();
+                let selected = selection.contains(id);
+                let accessible = if selected {
+                    format!("{label}, selected")
+                } else {
+                    format!("Select {label}")
+                };
+                list = list.child(panel_row(
+                    selected,
+                    ListItem::new(format!("pw-token-row-{id}"))
+                        .min_h(px(32.0))
+                        .accessibility_label(accessible)
+                        .child(
+                            div()
+                                .text_size(px(13.0))
+                                .text_color(cx.theme().foreground)
+                                .child(label.clone()),
+                        )
+                        .on_click(move |_, _, cx| {
+                            model_for_token.update(cx, |model, _| model.app.select_token(id));
+                        }),
+                    cx,
+                ));
+            }
+            list.into_any_element()
+        };
+        let mut on_map = div().flex().flex_col().gap(px(8.0)).child(token_list);
+        if !tokens.is_empty() && selection.primary().is_none() {
+            on_map =
+                on_map.child(panel_hint("Pick a token above to edit it.", cx).into_any_element());
+        }
+        body = body.child(panel_section(
+            TOKEN_SECTIONS[2],
+            on_map.into_any_element(),
+            cx,
+        ));
+
+        // The selected token's properties. Nothing here is committed by a
+        // button: every control reaches the players as it is used.
+        if let Some(id) = selection.primary() {
+            let token = model
+                .read(cx)
+                .app
+                .document
+                .tokens
+                .iter()
+                .find(|token| token.id == id)
+                .cloned();
+            if let Some(token) = token {
+                let name = if token.label.trim().is_empty() {
+                    "Unnamed token".to_string()
+                } else {
+                    token.label.clone()
+                };
+                let mut fields = div().flex().flex_col().gap(px(10.0));
+
+                // Label.
+                fields = fields.child(panel_field(
+                    "Label",
+                    Input::new(&self.label_input).into_any_element(),
+                    Some(
+                        "The players see the new label a moment after you stop typing.".to_string(),
+                    ),
+                    cx,
+                ));
+
+                // Size: the presets are shortcuts through the same number the
+                // field holds, so they are one fact with two ways in.
+                let mut presets = div().flex().flex_wrap().gap(px(4.0));
+                for (index, (size, label)) in [
+                    (TokenSize::QUARTER, "¼x"),
+                    (TokenSize::HALF, "½x"),
+                    (TokenSize::ONE, "1x"),
+                    (TokenSize::TWO, "2x"),
+                    (TokenSize::THREE, "3x"),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    let picked = (token.size.cells - size.cells).abs() < 1e-3;
+                    let model_for_size = model.clone();
+                    let cells_input = self.token_cells_input.clone();
+                    let mut button = Button::new(("pw-token-size-preset", index))
+                        .h(px(30.0))
+                        .label(label)
+                        .on_click(move |_, window, cx| {
+                            cells_input.update(cx, |state, cx| {
+                                state.set_value(cells_text(size), window, cx)
+                            });
+                            model_for_size.update(cx, |model, cx| {
+                                if let Some(id) = model.app.token_selection.primary() {
+                                    if model.app.set_token_size(id, size) {
+                                        model.schedule_save_wake(cx);
+                                    }
+                                }
+                                cx.notify();
+                            });
+                        });
+                    button = if picked {
+                        button.primary()
+                    } else {
+                        button.ghost()
+                    };
+                    presets = presets.child(button);
+                }
+                fields = fields.child(panel_field(
+                    "Size in grid cells",
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(4.0))
+                        .child(presets)
+                        .child(Input::new(&self.token_cells_input))
+                        .into_any_element(),
+                    Some("A preset is just a particular number of cells.".to_string()),
+                    cx,
+                ));
+
+                // Rotation: the chips are the quarters, the field is the angle.
+                let mut turns = div().flex().flex_wrap().gap(px(4.0));
+                for (index, degrees) in [0.0_f32, 90.0, 180.0, 270.0].into_iter().enumerate() {
+                    let picked = (token.rotation - degrees).abs() < 0.5;
+                    let model_for_turn = model.clone();
+                    let rotation_input = self.token_rotation_input.clone();
+                    let mut button = Button::new(("pw-token-turn", index))
+                        .h(px(30.0))
+                        .label(format!("{degrees:.0}°"))
+                        .on_click(move |_, window, cx| {
+                            rotation_input.update(cx, |state, cx| {
+                                state.set_value(format!("{degrees:.0}"), window, cx)
+                            });
+                            model_for_turn.update(cx, |model, cx| {
+                                if let Some(id) = model.app.token_selection.primary() {
+                                    if model.app.set_token_rotation(id, degrees) {
+                                        model.schedule_save_wake(cx);
+                                    }
+                                }
+                                cx.notify();
+                            });
+                        });
+                    button = if picked {
+                        button.primary()
+                    } else {
+                        button.ghost()
+                    };
+                    turns = turns.child(button);
+                }
+                fields = fields.child(panel_field(
+                    "Rotation in degrees, clockwise",
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(4.0))
+                        .child(turns)
+                        .child(Input::new(&self.token_rotation_input))
+                        .into_any_element(),
+                    Some("The label stays upright when the token turns.".to_string()),
+                    cx,
+                ));
+
+                // Colour: which of the two swatches is which, by name.
+                fields = fields.child(panel_field(
+                    "Colour",
+                    div()
+                        .flex()
+                        .gap(px(8.0))
+                        .child(sub_field(
+                            "Token",
+                            ColorPicker::new(&self.token_color_picker)
+                                .accessibility_label("Token colour")
+                                .into_any_element(),
+                            cx,
+                        ))
+                        .child(sub_field(
+                            "Label text",
+                            ColorPicker::new(&self.token_label_color_picker)
+                                .accessibility_label("Label text colour")
+                                .into_any_element(),
+                            cx,
+                        ))
+                        .into_any_element(),
+                    None,
+                    cx,
+                ));
+
+                // Visibility: three binaries, then the rule they follow.
+                let model_for_lock = model.clone();
+                let model_for_visible = model.clone();
+                let model_for_movable = model.clone();
+                let mut visibility = div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.0))
+                    .child(
+                        Checkbox::new("pw-token-locked")
+                            .label("Locked (selectable, not movable)")
+                            .checked(token.locked)
+                            .on_change(move |checked, _, cx| {
+                                let checked = *checked;
+                                model_for_lock.update(cx, |model, cx| {
+                                    if let Some(id) = model.app.token_selection.primary() {
+                                        if model.app.set_token_locked(id, checked) {
+                                            model.schedule_save_wake(cx);
+                                        }
+                                    }
+                                    cx.notify();
+                                });
+                            }),
+                    )
+                    .child(
+                        Checkbox::new("pw-token-visible")
+                            .label("Visible to players")
+                            .checked(token.visible_to_players)
+                            .on_change(move |checked, _, cx| {
+                                let checked = *checked;
+                                model_for_visible.update(cx, |model, cx| {
+                                    if let Some(id) = model.app.token_selection.primary() {
+                                        if model.app.set_token_visible_to_players(id, checked) {
+                                            model.schedule_save_wake(cx);
+                                        }
+                                    }
+                                    cx.notify();
+                                });
+                            }),
+                    )
+                    .child(
+                        Checkbox::new("pw-token-movable")
+                            .label("Players may move it")
+                            .checked(token.movable_by_players)
+                            .disabled(!token.visible_to_players)
+                            .on_change(move |checked, _, cx| {
+                                let checked = *checked;
+                                model_for_movable.update(cx, |model, cx| {
+                                    if let Some(id) = model.app.token_selection.primary() {
+                                        if model.app.set_token_movable_by_players(id, checked) {
+                                            model.schedule_save_wake(cx);
+                                        }
+                                    }
+                                    cx.notify();
+                                });
+                            }),
+                    )
+                    .child(
+                        panel_hint("Changes reach the players automatically.", cx)
+                            .into_any_element(),
+                    );
+                if !token.visible_to_players {
+                    visibility = visibility.child(
+                        panel_hint(
+                            "Hidden here: half opacity for you, absent from the projector.",
+                            cx,
+                        )
+                        .into_any_element(),
+                    );
+                }
+                fields = fields.child(panel_field(
+                    "Visibility",
+                    visibility.into_any_element(),
+                    None,
+                    cx,
+                ));
+
+                // Note: a link, read-only. The document holds the note's id,
+                // not its text.
+                let note = match token.note {
+                    Some(_) => div()
+                        .text_size(px(12.0))
+                        .line_height(relative(1.4))
+                        .text_color(cx.theme().foreground)
+                        .child("A note is linked to this token.")
+                        .into_any_element(),
+                    None => panel_hint("No note linked.", cx).into_any_element(),
+                };
+                fields = fields.child(panel_field("Note", note, None, cx));
+
+                body = body.child(panel_section(
+                    selected_token_section(&name),
+                    fields.into_any_element(),
+                    cx,
+                ));
+            }
+        }
+
+        self.panel_card(Panel::Tokens, "Tokens", body.into_any_element(), None, cx)
+    }
+
+    pub(crate) fn token_tile(
+        &mut self,
+        index: usize,
+        name: &str,
+        thumb: Option<Arc<RenderImage>>,
+        selected: bool,
+        cx: &App,
+        on_pick: impl Fn(usize, &mut App) + 'static,
+    ) -> AnyElement {
+        let name = name.to_string();
+        let preview = match thumb {
+            Some(image) => img(ImageSource::Render(image))
+                .object_fit(ObjectFit::Cover)
+                .w(px(48.0))
+                .h(px(48.0))
+                .rounded(px(6.0))
+                .into_any_element(),
+            None => Icon::default()
+                .path("icons/circle-dot.svg")
+                .w(px(24.0))
+                .h(px(24.0))
+                .text_color(cx.theme().muted_foreground)
+                .into_any_element(),
+        };
+        // The picked tile is marked twice: the primary border and fill, and a
+        // tick on a primary disc in the preview's corner. A hue alone would be
+        // the only thing saying which image new tokens use.
+        let corner = div()
+            .relative()
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(preview)
+            .when(selected, |preview| {
+                preview.child(
+                    div()
+                        .absolute()
+                        .top(px(-4.0))
+                        .right(px(-4.0))
+                        .size(px(18.0))
+                        .rounded_full()
+                        .bg(cx.theme().primary)
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(
+                            Icon::default()
+                                .path("icons/check.svg")
+                                .w(px(12.0))
+                                .h(px(12.0))
+                                .text_color(cx.theme().primary_foreground),
+                        ),
+                )
+            });
+        Button::new(("pw-token-tile", index))
+            .ghost()
+            .selected(selected)
+            .w(px(TOKEN_TILE))
+            .h(px(TOKEN_TILE + 24.0))
+            .p(px(6.0))
+            .rounded(px(8.0))
+            .bg(if selected {
+                cx.theme().muted
+            } else {
+                cx.theme().popover
+            })
+            .border_1()
+            .border_color(if selected {
+                cx.theme().primary
+            } else {
+                cx.theme().border
+            })
+            .accessibility_label(format!("Use token image {name}"))
+            .tooltip(format!("Use {name} for new tokens"))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .size_full()
+                    .gap(px(6.0))
+                    .child(corner)
+                    .child(
+                        div()
+                            .w_full()
+                            .text_size(px(11.0))
+                            .text_color(cx.theme().foreground)
+                            .truncate()
+                            .text_center()
+                            .child(name),
+                    ),
+            )
+            .on_click(move |_, _, cx| {
+                on_pick(index, cx);
+            })
+            .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{selected_token_section, TOKEN_SECTIONS};
+
+    #[::core::prelude::v1::test]
+    fn the_token_panel_shows_three_sections_and_a_fourth_when_a_token_is_picked() {
+        assert_eq!(
+            TOKEN_SECTIONS,
+            ["Token images", "Placement", "On this map"],
+            "the gallery, where new tokens snap, and the tokens already placed"
+        );
+        // The properties are a section of their own, named with the token, so
+        // the DM can tell the art picker from the token being edited.
+        assert_eq!(selected_token_section("Scout"), "Selected token — Scout");
+        assert_ne!(
+            selected_token_section("Scout"),
+            TOKEN_SECTIONS[2],
+            "the fourth section is not the third one renamed"
+        );
+    }
+}

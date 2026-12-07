@@ -1,0 +1,33 @@
+{
+  "schema": "cast-matrix/manual-result/v1",
+  "receiver_model": "apple-tv",
+  "description": "A real Apple TV (AirPlay screen mirroring; pairs with a PIN, may need FairPlay).",
+  "tester": "",
+  "date": "",
+  "environment": {
+    "os": "",
+    "host": "",
+    "network": "",
+    "tvpipe": "",
+    "harness": ""
+  },
+  "status": "pending",
+  "checks": {
+    "discovery":    { "result": "pending", "notes": "" },
+    "connect":      { "result": "pending", "notes": "" },
+    "picture":      { "result": "pending", "notes": "" },
+    "latency":      { "result": "pending", "notes": "" },
+    "audio":        { "result": "pending", "notes": "" },
+    "reconnect":    { "result": "pending", "notes": "" },
+    "pairing":      { "result": "pending", "notes": "" },
+    "network_drop": { "result": "pending", "notes": "" },
+    "teardown":     { "result": "pending", "notes": "" }
+  },
+  "failure_modes": {
+    "url_playback_only": { "applicable": false, "observed": "pending", "notes": "" },
+    "fairplay_required": { "applicable": true,  "observed": "pending", "notes": "" },
+    "pin_pairing":       { "applicable": true,  "observed": "pending", "notes": "" },
+    "mid_session_drop":  { "applicable": true,  "observed": "pending", "notes": "" }
+  },
+  "overall_notes": ""
+}

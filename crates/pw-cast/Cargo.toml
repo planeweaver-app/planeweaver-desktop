@@ -1,0 +1,14 @@
+[package]
+name = "pw-cast"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Casting the projection to receivers, over the software protocols."
+
+[dependencies]
+pw-core = { workspace = true }
+pw-viewer = { workspace = true }
+serde = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }

@@ -1,0 +1,571 @@
+//! The application's shell: the DM's window in GPUI, with gpui-kit chrome.
+//!
+//! It owns a [`App`] and drives it: the document, camera, fog, brush, tools,
+//! tokens, publish, undo and session file all live in the library, and this
+//! module adds the window around them. GPUI draws the map, GPUI delivers the
+//! pointer and the keyboard, and gpui-kit's components draw the chrome.
+//!
+//! # The picture
+//!
+//! The map is still built by `pw-viewer` and drawn by `pw-render`; nothing in
+//! this module draws a map or a fog. `pw-render` renders the draw list into a
+//! `Bgra8Unorm` target - the channel order GPUI's atlas stores a picture in, so
+//! no swap is needed - reads the pixels back through a buffer it reuses, and
+//! copies them once into the image GPUI uploads. That round trip is the only
+//! bridge GPUI offers for a texture produced by a different device; it is
+//! 0.85-1.3 ms at 2560x1440, and `tools/gpui-shell/RESULTS-frame-path.md`
+//! measures it in pieces.
+//!
+//! # The frame clock
+//!
+//! A frame is drawn when something asks for one, and GPUI parks the loop
+//! between requests. Left to itself, that makes the *input device* the frame
+//! clock: at 125 pointer reports a second against a 165 Hz panel, a third of
+//! the frames are held for three or four vblanks and a drag stutters. So while
+//! the DM is moving or zooming, the last [`GESTURE_TAIL`] of frames each ask
+//! for the next one, and the display sets the rhythm. It ends when the gesture
+//! does: an idle window still presents nothing at all.
+//!
+//! # The chrome
+//!
+//! The DM's control deck floats over the map in the lineage of Dungeon
+//! Revealer Desktop: an identity card with the map mark, a tool dock that
+//! starts as a narrow icon column, the save and publish pills with Share at
+//! the top right, and one bottom row with Maps / Tokens / Settings, the DM /
+//! Players switch and a compact shortcut hint sized to its contents. Every
+//! surface is opaque; nothing dims to a ghost while the DM is looking at the
+//! map.
+//!
+//! The deck wears gpui-kit's own light and dark themes, dark by default, and
+//! Settings offers the pair. Collapsed, the dock keeps all seven tools as
+//! icons with their keycaps and folds only the names away; a toggle widens it
+//! in place to the named rows. The brush panel and the Measure mode pair sit
+//! under it and belong to the tool in hand. The map library, token gallery
+//! and settings are right-hand sheets over the shared `App` state; Share is a
+//! dropdown under its control, because it is a short, transient decision and
+//! not a place the DM works in.
+//!
+//! gpui-kit supplies the buttons, inputs, checkboxes, list rows, keycaps,
+//! separators and icons (`gpui_kit::component`). Its `Badge` is a
+//! notification count bubble, not a labelled status pill, and its `GroupBox`
+//! sizes to its content rather than filling a fixed sheet, so the pill and
+//! the floating cards are built from GPUI div primitives with the theme's
+//! own colours. No behaviour depends on which of the two supplies the
+//! surface.
+//!
+//! # Development hooks
+//!
+//! They exist for the proof and change nothing unless asked for:
+//!
+//! * `PLANEWEAVER_GPUI_SIZE=WxH` opens the DM's window at that size.
+//! * `PLANEWEAVER_GPUI_MEASURE=1` runs the measurement sequence (fps, fog
+//!   latency, idle) and writes its report to `PLANEWEAVER_GPUI_OUT`.
+//! * `PLANEWEAVER_GPUI_REVEAL=1` paints one committed reveal stroke before
+//!   the first frame, so a screenshot shows the fog's edge.
+//! * `PLANEWEAVER_FOG_SIZE=WxH` sets the fog's resolution, so the measurement
+//!   runs on the full 4096 over a real 2100x1400 map rather than on the
+//!   smaller resolution that map would recommend. It is scaffolding, not a
+//!   map feature.
+//! * `PLANEWEAVER_GPUI_STEPS` runs driver steps (`tool NAME`, `brush RADIUS
+//!   circle|square`, a one-segment paint, `measure line|circle`, undo, save)
+//!   through the same [`App`] methods the pointer and keys call, then quits.
+//! * `PLANEWEAVER_GPUI_PROBE` prints whether the fog covers a few points of
+//!   the map after loading, then quits. The two together are the session
+//!   round trip.
+//! * `PLANEWEAVER_GPUI_HOME=form|form-fallback|path|file` opens that
+//!   start-screen state before the first frame: the form, the form with the
+//!   system dialog's typed fallback, the import dialog, or the Open map
+//!   dialog. `picker` is accepted as the old name for `path`. `open`,
+//!   `open:1` and `open:1:notes` open a campaign (by list position and
+//!   section) for the start screen's proof pictures.
+//! * `PLANEWEAVER_GPUI_PANEL=library|tokens|settings|share` opens one panel
+//!   before the first frame, for its screenshot. With
+//!   `PLANEWEAVER_GPUI_THEME_MENU=1` the Settings theme dropdown is open;
+//!   `PLANEWEAVER_GPUI_SETTINGS_EDIT=grid:80` (or `token`) focuses that
+//!   field with the text in it; and
+//!   `PLANEWEAVER_GPUI_MEASURE_UNIT=metres` turns the measure toggle on;
+//!   `PLANEWEAVER_GPUI_FOG_PRESET=fast|balanced|sharp` migrates the fog
+//!   before the first frame.
+//! * `PLANEWEAVER_GPUI_HINT_LOG=1` prints the hint row's available width, the
+//!   four measured item widths and how many it keeps, once, at the first
+//!   frame that draws the row.
+//! * `PLANEWEAVER_GPUI_SHARE_PROBE=1` opens the Share panel, starts the
+//!   players' window, prints the control's word, stops it and prints the word
+//!   again. It is the headless proof for the Share control.
+//! * `PLANEWEAVER_GPUI_RULE=OUTPUT` opens Share on the Screen tab and shows
+//!   the exact rule block for that output. It previews only and writes
+//!   nothing; a rule still needs its button's press. With
+//!   `PLANEWEAVER_GPUI_RULE_WRITE=1` it also confirms the preview, for the
+//!   backing-up note's screenshot; point `PLANEWEAVER_NIRI_CONFIG` or
+//!   `PLANEWEAVER_HYPRLAND_CONFIG` at a copy, never the live config.
+//! * `PLANEWEAVER_GPUI_TOKEN=X,Y` places one token at that fraction of the
+//!   map, so the token panel's label editor has something to edit.
+//! * `PLANEWEAVER_GPUI_TOKEN_SNAP=vertex` places that proof token on a grid
+//!   vertex instead of the default cell centre.
+//! * `PLANEWEAVER_GPUI_TOKEN_SELECT=Scout` selects the saved token with that
+//!   label before the first frame, for the token panel's screenshot.
+//! * `PLANEWEAVER_GPUI_PANEL_SCROLL=600` starts the Maps or Tokens sheet at
+//!   that scroll position, so a picture can show what is below the fold.
+//! * `PLANEWEAVER_PLAYER_OUTPUT=NAME` names the output the players' window
+//!   must land on. Without it the shell asks the compositor for an output
+//!   that is not the DM's.
+//! * `PLANEWEAVER_GPUI_VIEWPORT=X,Y,SCALE[,ROTATION]` places the players'
+//!   frame before the first frame, through [`crate::App::commit_player_view`].
+//! * `PLANEWEAVER_GPUI_TOOL=select|reveal|shroud|token|viewport|measure`
+//!   holds one tool at startup, so a screenshot can show its rectangle or
+//!   its brush controls.
+//! * `PLANEWEAVER_GPUI_RAIL=open` expands the tool dock before the first
+//!   frame, for its screenshot; the product default is collapsed.
+//! * `PLANEWEAVER_GPUI_THEME=light` starts on the light theme; the product
+//!   default is dark.
+//! * `PLANEWEAVER_DUMP_SIZE=WxH` with `--dump` sets the size of the
+//!   offscreen picture; `--dump` itself writes no window and no chrome.
+//!
+//! # The frame trace
+//!
+//! `PLANEWEAVER_GPUI_TRACE=path.csv` writes one line per presented frame -
+//! the edit, the draw-list build, the map pass, the wait for the GPU, the copy
+//! into the image, the interval since the last frame and the latency from the
+//! input to the frame that shows it - and `PLANEWEAVER_GPUI_SCENARIO` drives
+//! what the run does: `pan`, `zoom`, `paint`, `tool` or `static`, at
+//! `PLANEWEAVER_GPUI_REPORT_HZ` (125 by default), for
+//! `PLANEWEAVER_GPUI_SECONDS`, after `PLANEWEAVER_GPUI_WAIT_MS` of settling
+//! (a compositor-owned resize lands there, not in the trace).
+//! `PLANEWEAVER_GPUI_PLAYER_TRACE=path.csv` writes the same kind of line for
+//! the players' window - its stamp, size, render work, interval and whether
+//! the frame actually redrew the map or reused the image - so "the players'
+//! window draws only when its published state moves" can be measured.
+//! `PLANEWEAVER_GPUI_FREE_RUN=1` drives one input per frame instead, with no
+//! timer: the shell draws as fast as it will, which is a diagnostic, not
+//! something a DM does. The driver applies its input through the same `App`
+//! methods the pointer and the keys call; it does not exercise GPUI's event
+//! dispatch, so its latency is the app's share of the user's latency.
+//! `PLANEWEAVER_GPUI_NO_INPUT=1` drops pointer and key input while a trace
+//! runs, so a stray report cannot change the brush mid-run.
+//! `PLANEWEAVER_GPUI_OPEN_MAP=PATH` opens that map after the window has
+//! settled (`PLANEWEAVER_GPUI_OPEN_AFTER_MS`, 1200 by default) and prints the
+//! load, install and first-frame times. `PLANEWEAVER_GPUI_OPEN_SYNC=1` runs
+//! the same load on the UI thread for the before side of the measurement;
+//! without it the shell uses its background loader.
+
+use std::collections::{HashMap, VecDeque};
+use std::process::Command;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use gpui_kit::base::input::{InputEvent, InputState};
+use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::checkbox::Checkbox;
+use gpui_kit::component::color_picker::{ColorPicker, ColorPickerEvent, ColorPickerState};
+use gpui_kit::component::form::Field;
+use gpui_kit::component::input::Input;
+use gpui_kit::component::kbd::Kbd;
+use gpui_kit::component::list::ListItem;
+use gpui_kit::component::scroll::{ScrollableElement as _, ScrollbarMode};
+use gpui_kit::component::separator::Separator;
+use gpui_kit::component::{
+    ActiveTheme as _, Disableable as _, Icon, Selectable as _, Theme, ThemeMode, ThemeRegistry,
+};
+use gpui_kit::prelude::*;
+use gpui_kit::*;
+use image::{Frame, ImageBuffer, Rgba as ImageRgba};
+use pw_core::grid::Cell;
+use pw_core::hlc::Hlc;
+use pw_core::token::{TokenColor, TokenSize, TokenSnap};
+use pw_core::Point as MapPoint;
+use pw_render::gpu::present::{FrameCost, PresentPath};
+use pw_render::gpu::{Renderer, SharedTextures};
+use pw_viewer::{ViewOptions, Viewer};
+
+use crate::{
+    brush_disc_diameter, same_path, view_projection, Args, FogPreset, GlanceState, LoadStage,
+    MeasureMode, SelectionAction, TokenEdit, Tool,
+};
+
+use chrome::*;
+use dump::*;
+use input::*;
+use measure::*;
+use model::*;
+use placement::*;
+use player::*;
+use prepare::*;
+use share::*;
+use trace::*;
+use view::*;
+
+/// The window's X11 icon, from the same PNG the icon set ships.
+///
+/// Wayland has no per-window icon: there the desktop entry that matches the
+/// window's `app_id` supplies it. GPUI documents `WindowOptions::icon` as
+/// X11-only, so this is the one place the mark rides on the window itself.
+fn window_icon() -> Option<Arc<image::RgbaImage>> {
+    let bytes = include_bytes!("../../../../assets/icons/png/256.png");
+    image::load_from_memory(bytes)
+        .ok()
+        .map(|image| Arc::new(image.to_rgba8()))
+}
+
+fn parse_size(value: &str) -> Option<(u32, u32)> {
+    let (width, height) = value.split_once(['x', 'X'])?;
+    let width = width.trim().parse().ok()?;
+    let height = height.trim().parse().ok()?;
+    (width > 0 && height > 0).then_some((width, height))
+}
+
+/// The measurement sequence, the same one the spike used.
+const WARMUP_FRAMES: u64 = 30;
+const SUSTAINED: Duration = Duration::from_secs(4);
+const LATENCY_SAMPLES: usize = 24;
+const IDLE: Duration = Duration::from_secs(10);
+const IDLE_SETTLE: Duration = Duration::from_secs(3);
+const START_DELAY: Duration = Duration::from_secs(5);
+
+/// The DM's window when no size was asked for.
+const DM_WIDTH: u32 = 1280;
+const DM_HEIGHT: u32 = 720;
+
+/// How many recent frames' images to keep before telling GPUI to release the
+/// atlas tile. A tile cannot be freed while a cached scene may still name it.
+const IMAGE_KEEP: usize = 3;
+
+/// How long a gesture keeps the frame clock open after its last input.
+///
+/// A frame's work is under a millisecond, so the app can draw every vblank;
+/// what it cannot do is draw every vblank *on its own*. GPUI parks the frame
+/// loop when nothing is invalidated, so the cadence is set by how often the
+/// pointer reports arrive - irregular at 125 Hz against a 165 Hz panel, which
+/// the eye reads as a stutter even at a high average frame rate. While the DM
+/// is dragging, panning or wheeling, this keeps one frame per vblank and lets
+/// the display, not the input device, set the rhythm. It ends when the gesture
+/// does, so an idle window still draws nothing at all.
+const GESTURE_TAIL: Duration = Duration::from_millis(150);
+
+// ---------------------------------------------------------------------------
+// The chrome's theme
+//
+// The map is the stage and its field stays dark; the chrome floats above it
+// on gpui-kit's own theme pair. Dark is the default because the DM works in a
+// dim room, and Settings offers the light theme. Only the shape of the chrome
+// is ours: the colour of every surface, ink, border, accent and status comes
+// from the active gpui-kit theme, so the light and dark decks stay the same
+// product instead of two palettes maintained by hand.
+
+fn install_theme(cx: &mut App) {
+    // Load every theme gpui-kit ships before a window exists. A file that
+    // will not parse is kept with its reason, named in Settings, instead of
+    // silently shrinking the list.
+    let failures = chrome::load_shipped_themes(cx);
+    for (file, reason) in &failures {
+        eprintln!("planeweaver: theme {file} could not be added: {reason}");
+    }
+
+    // Dark is the product's default. The hook exists so a screenshot can
+    // prove the light theme without a pointer.
+    let mode = match std::env::var("PLANEWEAVER_GPUI_THEME").as_deref() {
+        Ok("light") => ThemeMode::Light,
+        _ => ThemeMode::Dark,
+    };
+    Theme::change(mode, None, cx);
+    // Panels show their scrollbar whenever the content overflows and hide it
+    // when it does not; the track and thumb come from the active theme.
+    Theme::set_scrollbar_mode(ScrollbarMode::Always, cx);
+    Theme::update(cx, |theme| {
+        theme.radius = px(8.0);
+        theme.radius_lg = px(12.0);
+        theme.shadow = true;
+        theme.focus_ring = true;
+    });
+    // The theme's input border, focus ring and scrollbar thumb ship below 3:1
+    // against their own surface in both default themes. They are raised from
+    // the theme's own foreground in a second edit: `Theme::change` may re-apply
+    // the mode's config after the first one, and a config resets every colour.
+    Theme::update(cx, chrome::apply_boundary_tokens);
+}
+
+// ---------------------------------------------------------------------------
+// Starting the shell
+
+fn gpu() -> Result<(wgpu::Device, wgpu::Queue, String), String> {
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+    let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+        power_preference: wgpu::PowerPreference::HighPerformance,
+        force_fallback_adapter: false,
+        compatible_surface: None,
+        apply_limit_buckets: false,
+    }))
+    .map_err(|error| format!("a GPU adapter: {error}"))?;
+    let info = adapter.get_info();
+    let name = format!("{} ({:?})", info.name, info.backend);
+    let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+        label: Some("planeweaver-gpui"),
+        required_features: wgpu::Features::empty(),
+        required_limits: wgpu::Limits::downlevel_defaults().using_resolution(adapter.limits()),
+        memory_hints: wgpu::MemoryHints::Performance,
+        trace: wgpu::Trace::Off,
+        experimental_features: wgpu::ExperimentalFeatures::default(),
+    }))
+    .map_err(|error| format!("a device: {error}"))?;
+    Ok((device, queue, name))
+}
+
+pub fn run(args: Args) -> Result<(), String> {
+    // `--dump` is one frame and no window: GPUI has no readback, so the
+    // map is rendered offscreen instead of capturing the shell.
+    if let Some(path) = args.dump.clone() {
+        return dump(args, path);
+    }
+
+    let measure = Measure::from_env();
+    let dims = measure
+        .as_ref()
+        .map(|measure| measure.size)
+        .or_else(|| {
+            std::env::var("PLANEWEAVER_GPUI_SIZE")
+                .ok()
+                .and_then(|value| parse_size(&value))
+        })
+        .unwrap_or((DM_WIDTH, DM_HEIGHT));
+    let quit_soon = std::env::var("PLANEWEAVER_GPUI_STEPS").is_ok()
+        || std::env::var("PLANEWEAVER_GPUI_PROBE").is_ok();
+    // `--player-window` is a startup intent. Keep it here: the DM window's
+    // first render calls `refresh_liveness`, which sets `app.player_window`
+    // from the handle that exists so far, and that handle does not exist yet.
+    let start_player_window = args.player_window;
+
+    let (device, queue, adapter_name) = gpu()?;
+    let device_for_view = device.clone();
+    let queue_for_view = queue.clone();
+
+    gpui_kit::application()
+        .with_assets(gpui_kit::assets::AllAssets)
+        .run(move |cx| {
+            gpui_kit::init(cx);
+            install_theme(cx);
+
+            let model = cx.new(|cx| {
+                Model::new(
+                    args,
+                    adapter_name,
+                    device_for_view.clone(),
+                    queue_for_view.clone(),
+                    cx,
+                )
+            });
+            let bounds = Bounds::centered(None, size(px(dims.0 as f32), px(dims.1 as f32)), cx);
+            let options = WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                titlebar: Some(TitlebarOptions {
+                    title: Some("Planeweaver".into()),
+                    appears_transparent: false,
+                    ..Default::default()
+                }),
+                is_resizable: true,
+                window_min_size: Some(size(px(1000.0), px(620.0))),
+                // The shell draws only when something changed, so it needs
+                // no frame cap: a cap would only throttle the DM's strokes
+                // while the window is unfocused.
+                inactive_frame_interval: None,
+                low_power_frame_interval: None,
+                thermal_frame_interval: None,
+                app_id: Some("planeweaver".to_string()),
+                icon: window_icon(),
+                ..Default::default()
+            };
+
+            let model_for_dm = model.clone();
+            let device_for_dm = device_for_view.clone();
+            let queue_for_dm = queue_for_view.clone();
+            let opened = gpui_kit::open_window(options, cx, move |window, cx| {
+                let view = cx.new(|cx| {
+                    DmView::new(
+                        model_for_dm.clone(),
+                        device_for_dm.clone(),
+                        queue_for_dm.clone(),
+                        model_for_dm.read(cx).shared_textures.clone(),
+                        window,
+                        cx,
+                    )
+                });
+                let focus = view.read(cx).focus.clone();
+                let title = view.read(cx).model.read(cx).app.title();
+                window.set_window_title(&title);
+                window.focus(&focus, cx);
+                view
+            });
+            let (dm_handle, _dm_view) = match opened {
+                Ok(opened) => opened,
+                Err(error) => {
+                    eprintln!("planeweaver: the GPUI window: {error}");
+                    cx.quit();
+                    return;
+                }
+            };
+            model.update(cx, |model, _| model.dm_handle = Some(dm_handle));
+            cx.activate(true);
+
+            let save_model = model.clone();
+            let save_model_for_close = save_model.clone();
+            let dm_id = dm_handle.window_id();
+            let closed = cx.on_window_closed(move |cx, id| {
+                if id == dm_id {
+                    save_model_for_close.update(cx, |model, _| model.app.save_session());
+                    cx.quit();
+                }
+            });
+            save_model.update(cx, |model, _| model._window_closed = Some(closed));
+
+            // The players' window: its own window and renderer, the
+            // published fog and the map's PlayerView, fullscreen on a display
+            // that is not the DM's when there is one. The share button opens
+            // the same window through the same function.
+            if start_player_window && !quit_soon {
+                if let Err(notice) = open_player_window_now(
+                    cx,
+                    &model,
+                    device_for_view.clone(),
+                    queue_for_view.clone(),
+                    PlayerDestination::Auto,
+                ) {
+                    eprintln!("planeweaver: {notice}");
+                    model.update(cx, |model, cx| {
+                        model.app.set_sharing(false, Some(notice));
+                        cx.notify();
+                    });
+                }
+            }
+
+            if quit_soon {
+                // The driver hooks have done their work; one frame is
+                // enough for the window to exist and the session to be
+                // written.
+                cx.spawn(async move |cx| {
+                    cx.background_executor()
+                        .timer(Duration::from_millis(600))
+                        .await;
+                    cx.update(|cx| cx.quit());
+                })
+                .detach();
+            }
+
+            // The rule proof: open Share and show the exact block, so the
+            // confirmation row can be captured without a pointer. It only
+            // previews; the write path is still the button's own press.
+            if let Ok(output) = std::env::var("PLANEWEAVER_GPUI_RULE") {
+                let rule_model = model.clone();
+                cx.spawn(async move |cx| {
+                    cx.background_executor()
+                        .timer(Duration::from_millis(600))
+                        .await;
+                    let write = std::env::var("PLANEWEAVER_GPUI_RULE_WRITE").is_ok();
+                    rule_model.update(cx, |model, cx| {
+                        model.set_share_tab(pw_app::share::ShareTab::Screen, cx);
+                        model.open_share(cx);
+                        model.prompt_rule(output, cx);
+                        if write {
+                            model.confirm_rule(cx);
+                        }
+                    });
+                })
+                .detach();
+            }
+
+            // The players' view without the Share proof: switch the DM window
+            // to the players' preview after it has settled.
+            if let Ok(value) = std::env::var("PLANEWEAVER_GPUI_PREVIEW_AT_MS") {
+                let after = value.parse::<u64>().unwrap_or(1000);
+                let preview_model = model.clone();
+                cx.spawn(async move |cx| {
+                    cx.background_executor()
+                        .timer(Duration::from_millis(after))
+                        .await;
+                    preview_model.update(cx, |model, cx| {
+                        model.show_player_view(true, cx);
+                    });
+                })
+                .detach();
+            }
+
+            // The players' window without the Share proof: open it once,
+            // after the window has settled, and leave it up for a trace or a
+            // viewport stress run.
+            if let Ok(value) = std::env::var("PLANEWEAVER_GPUI_OPEN_PLAYER_AT_MS") {
+                let after = value.parse::<u64>().unwrap_or(1000);
+                let open_model = model.clone();
+                cx.spawn(async move |cx| {
+                    cx.background_executor()
+                        .timer(Duration::from_millis(after))
+                        .await;
+                    open_model.update(cx, |model, cx| {
+                        model.set_share_tab(pw_app::share::ShareTab::Screen, cx);
+                        model.open_share(cx);
+                        model.share_screen_auto(cx);
+                    });
+                })
+                .detach();
+            }
+
+            // The Share proof: open the panel, start the players' window,
+            // read the control's word while it exists, stop it, and read it
+            // again. It is a real window path, so it needs a compositor; a
+            // nested niri is enough and never touches a physical output.
+            if std::env::var("PLANEWEAVER_GPUI_SHARE_PROBE").is_ok() && !quit_soon {
+                let probe_model = model.clone();
+                cx.spawn(async move |cx| {
+                    cx.background_executor()
+                        .timer(Duration::from_millis(500))
+                        .await;
+                    probe_model.update(cx, |model, cx| {
+                        model.set_share_tab(pw_app::share::ShareTab::Screen, cx);
+                        model.open_share(cx);
+                        eprintln!(
+                            "planeweaver: share probe before: {}",
+                            model.app.share.button_label()
+                        );
+                        model.share_screen_auto(cx);
+                    });
+                    cx.background_executor()
+                        .timer(Duration::from_millis(900))
+                        .await;
+                    let (label, alive) = probe_model.update(cx, |model, _| {
+                        (
+                            model.app.share.button_label(),
+                            model.player_handle.is_some(),
+                        )
+                    });
+                    eprintln!("planeweaver: share probe sharing: {label} (window alive: {alive})");
+                    probe_model.update(cx, |model, cx| model.stop_sharing(cx));
+                    cx.background_executor()
+                        .timer(Duration::from_millis(700))
+                        .await;
+                    let label = probe_model.update(cx, |model, _| model.app.share.button_label());
+                    eprintln!("planeweaver: share probe after: {label}");
+                    cx.update(|cx| cx.quit());
+                })
+                .detach();
+            }
+        });
+
+    Ok(())
+}
+
+mod chrome;
+mod dialog;
+mod dump;
+mod frame;
+mod home;
+mod input;
+mod measure;
+mod model;
+mod placement;
+mod platform;
+mod player;
+mod prepare;
+mod render;
+mod share;
+mod share_rule;
+mod trace;
+mod view;
+
+#[cfg(test)]
+mod tests;

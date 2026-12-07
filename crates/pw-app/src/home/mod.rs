@@ -1,0 +1,1670 @@
+//! The start screen: the campaigns, the open one's maps, characters and
+//! notes, and the actions.
+//!
+//! An ordinary run has no map to show yet, so the application opens on this
+//! screen instead of on the sample map. A campaign is a project: the library
+//! finds them all, the screen points at one, and at most one is open in a
+//! window. Opening it shows its maps, characters and notes; opening a map is
+//! the transition to the editor, which then behaves exactly as it did before.
+//!
+//! The campaign model is the library's own ([`pw_store::library`]): discovery,
+//! metadata-only scanning, the 320 px thumbnail cache and the import rules.
+//! Characters and notes are [`pw_store::characters`] and [`pw_store::notes`],
+//! read once when a campaign opens. Nothing here scans a directory a second
+//! time or writes a map's session. What this module adds is the state a screen
+//! needs: which campaigns exist, which one the list points at, which one is
+//! open, the open campaign's characters and notes, the new-campaign form, and
+//! the system file dialog's request.
+//!
+//! # The screen is a mode, not a second application
+//!
+//! [`Screen`] is the application deciding whether the window is the start
+//! screen or the editor. The document is still built in both cases, so the
+//! app's own methods keep working for tests and for a shell; what changes is
+//! that the start screen has no input path to the fog. The shell does not
+//! register the pointer on the map while it is up, and [`crate::App::handle_key`]
+//! sends every key to [`crate::App::handle_home_key`], which knows only the
+//! arrows and Tab, Enter, the screen's actions and their keys, the form in
+//! front, and quitting. No tool key, no stroke and no publish reaches the
+//! document until a map has been opened.
+//!
+//! # The system dialog chooses paths
+//!
+//! There is no folder browser and no folder text field on the screen itself.
+//! Importing and the form ask the shell for a [`PathRequest`]; the shell opens
+//! the operating system's own dialog and sends back "a path was chosen",
+//! "the dialog was cancelled" or "the dialog could not open". Only the last
+//! case shows a typed field, as a plain fallback. The result is applied here,
+//! so a chosen folder imports and a chosen image opens without a window.
+
+use crate::*;
+use std::path::{Path, PathBuf};
+
+use pw_store::characters::{CharacterEntry, CharacterStore};
+use pw_store::library::{
+    default_roots, default_thumbnail_dir, import_into_campaign, is_image_path, Campaign,
+    CampaignLibrary, ImportReport, LibraryConfig, LibraryIndex, MapEntry, Thumbnail,
+};
+use pw_store::notes::{NoteEntry, NoteStore};
+
+mod form;
+mod path;
+mod screen;
+
+pub use form::{validate_campaign_name, CampaignForm};
+pub use path::{PathKind, PathRequest, PathState, PathTarget};
+
+/// Which screen the application is showing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Screen {
+    /// The campaigns and their maps, with import; nothing is painted.
+    Home,
+    /// A map, with the chrome the desktop client has always drawn.
+    Editor,
+}
+
+/// One map card's place in the start screen's flat list.
+///
+/// The screen groups maps under their campaign, but the keyboard moves through
+/// one list so that an arrow key always has exactly one next card. The row
+/// says which campaign and which map it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HomeRow {
+    pub campaign: usize,
+    pub map: usize,
+}
+
+/// Which of the open campaign's collections the screen is showing.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum HomeSection {
+    /// The campaign's maps, as preview cards.
+    #[default]
+    Maps,
+    /// The people in the campaign.
+    Characters,
+    /// The campaign's written notes.
+    Notes,
+}
+
+impl HomeSection {
+    /// The sections in the order the tab row draws them.
+    pub const ALL: [Self; 3] = [Self::Maps, Self::Characters, Self::Notes];
+
+    /// The one-word name the tab and the heading use.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Maps => "Maps",
+            Self::Characters => "Characters",
+            Self::Notes => "Notes",
+        }
+    }
+
+    /// The next section, wrapping at both ends.
+    pub fn step(self, delta: isize) -> Self {
+        let all = Self::ALL;
+        let index = all.iter().position(|section| *section == self).unwrap_or(0) as isize;
+        all[(index + delta).rem_euclid(all.len() as isize) as usize]
+    }
+}
+
+/// Which group of the start screen has the keyboard.
+///
+/// The screen is one focusable surface, as the rest of the shell is: these
+/// groups are what the arrows move through, and the group's selected row is
+/// the accessibility tree's active descendant. Tab and Shift+Tab step
+/// between them in drawing order.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum HomeFocus {
+    /// The top bar's Settings and New campaign controls.
+    Actions,
+    /// The campaign list on the left.
+    #[default]
+    Campaigns,
+    /// The Maps / Characters / Notes tabs.
+    Sections,
+    /// The map cards of the open campaign.
+    Cards,
+}
+
+/// Which overflow menu is open over the start screen.
+///
+/// A menu is not a modal: a press outside dismisses it, and the row it
+/// belongs to is still visible behind it. The index is the list it was opened
+/// from, so every item acts on the campaign or map the DM pointed at.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HomeMenu {
+    /// A campaign row's menu.
+    Campaign { index: usize },
+    /// One map card's menu.
+    Map { row: HomeRow },
+}
+
+/// What the start screen is asking the DM to confirm.
+///
+/// Both confirmations are the screen's only destructive actions. A map goes
+/// to the campaign's own trash and can be restored; a campaign goes to the
+/// system's trash, and the screen says so with the folder's own path.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HomeConfirm {
+    /// Move one map into the campaign's trash.
+    DeleteMap {
+        campaign: PathBuf,
+        path: PathBuf,
+        name: String,
+    },
+    /// Delete a whole campaign directory, gated on its typed name.
+    DeleteCampaign {
+        campaign: PathBuf,
+        name: String,
+        typed: String,
+    },
+}
+
+impl HomeConfirm {
+    /// Whether this is the whole-campaign confirmation.
+    pub fn is_delete_campaign(&self) -> bool {
+        matches!(self, Self::DeleteCampaign { .. })
+    }
+
+    /// The campaign the confirmation acts on.
+    pub fn campaign(&self) -> &Path {
+        match self {
+            Self::DeleteMap { campaign, .. } | Self::DeleteCampaign { campaign, .. } => campaign,
+        }
+    }
+
+    /// The map a map delete acts on, when this is one.
+    pub fn map_path(&self) -> Option<&Path> {
+        match self {
+            Self::DeleteMap { path, .. } => Some(path),
+            Self::DeleteCampaign { .. } => None,
+        }
+    }
+
+    /// What the DM has typed into the name field.
+    pub fn typed(&self) -> &str {
+        match self {
+            Self::DeleteCampaign { typed, .. } => typed,
+            Self::DeleteMap { .. } => "",
+        }
+    }
+
+    /// Record the typed name. Only the campaign confirmation has a field.
+    pub fn set_typed(&mut self, text: &str) {
+        if let Self::DeleteCampaign { typed, .. } = self {
+            *typed = text.to_string();
+        }
+    }
+
+    /// Whether the typed name equals the campaign's, exactly.
+    ///
+    /// The delete button is disabled until this is true; the comparison
+    /// trims only the field's surrounding whitespace, never the campaign's
+    /// own name.
+    pub fn typed_matches(&self) -> bool {
+        match self {
+            Self::DeleteCampaign { name, typed, .. } => typed.trim() == name,
+            Self::DeleteMap { .. } => true,
+        }
+    }
+}
+
+/// The rename form's draft, opened from one campaign.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CampaignRename {
+    /// The campaign being renamed.
+    pub campaign: PathBuf,
+    /// What the DM has typed.
+    pub name: String,
+    /// The last validation or filesystem error, shown in the form.
+    pub error: Option<String>,
+}
+
+/// The start screen's state.
+pub struct HomeState {
+    /// The campaign model: roots, index and thumbnail cache.
+    pub library: CampaignLibrary,
+    /// What the last scan found.
+    pub index: LibraryIndex,
+    /// The campaign that is open, by the path the scan found.
+    ///
+    /// A campaign is a project: at most one is open in a window, and its
+    /// maps, characters and notes are what the screen shows. `None` is the
+    /// list on its own, where a map can still be opened from a file.
+    pub opened: Option<PathBuf>,
+    /// Which of the open campaign's collections is showing.
+    pub section: HomeSection,
+    /// Which group has the keyboard's arrows.
+    pub focus: HomeFocus,
+    /// The campaign the campaign list is pointing at.
+    pub campaign_selection: usize,
+    /// Every map of the open campaign, in display order, for the keyboard.
+    pub rows: Vec<HomeRow>,
+    /// Which row the keyboard is on.
+    pub selection: usize,
+    /// The open campaign's characters, read once when it opens.
+    pub characters: Vec<CharacterEntry>,
+    /// The open campaign's notes, read once when it opens.
+    pub notes: Vec<NoteEntry>,
+    /// The folder an old-style import call reads, kept for callers that
+    /// already had one; the screen itself has no field for it.
+    pub import_source: String,
+    /// What the last import or creation did, for the screen to say.
+    pub notice: Option<String>,
+    /// What went wrong: a configuration file, a scan or an import.
+    pub error: Option<String>,
+    /// Whether the new-campaign form is in front.
+    pub form_open: bool,
+    /// The system dialog the shell was asked to open, if one is out or its
+    /// typed fallback is showing.
+    pub path: Option<PathRequest>,
+    /// The new-campaign draft. It outlives a dialog the form opens, so
+    /// choosing the maps folder returns to the same form.
+    pub form: CampaignForm,
+    /// Which overflow menu is open, when one is.
+    pub menu: Option<HomeMenu>,
+    /// The confirmation in front, when one is.
+    pub confirm: Option<HomeConfirm>,
+    /// The rename form's draft, when it is in front.
+    pub rename: Option<CampaignRename>,
+    /// The campaign whose directory the last scan could not find.
+    ///
+    /// It is kept instead of silently closing the campaign: the screen names
+    /// what disappeared, and the rail keeps the row so the DM can see which
+    /// one it was. A scan that finds it again clears this.
+    pub missing_campaign: Option<PathBuf>,
+    /// Which top-bar action the keyboard is on: 0 Settings, 1 New campaign.
+    pub action: usize,
+    /// The next dialog request's id, so a late answer from an old dialog is
+    /// ignored instead of acting on a newer request.
+    next_path_id: u64,
+}
+
+impl HomeState {
+    /// The state for a library, scanned once.
+    pub fn new(library: CampaignLibrary) -> Self {
+        let mut home = Self {
+            library,
+            index: LibraryIndex::default(),
+            opened: None,
+            section: HomeSection::Maps,
+            focus: HomeFocus::Campaigns,
+            campaign_selection: 0,
+            rows: Vec::new(),
+            selection: 0,
+            characters: Vec::new(),
+            notes: Vec::new(),
+            import_source: String::new(),
+            notice: None,
+            error: None,
+            form_open: false,
+            path: None,
+            form: CampaignForm::default(),
+            menu: None,
+            confirm: None,
+            rename: None,
+            missing_campaign: None,
+            action: 0,
+            next_path_id: 0,
+        };
+        home.refresh();
+        home
+    }
+
+    /// The library the environment selects, or the defaults with the
+    /// configuration error kept for the screen to show.
+    pub fn load() -> Self {
+        match LibraryConfig::load() {
+            Ok(config) => Self::new(CampaignLibrary::from_config(&config)),
+            Err(error) => {
+                let mut home = Self::new(CampaignLibrary::new(
+                    default_roots(),
+                    default_thumbnail_dir(),
+                ));
+                home.error = Some(error.to_string());
+                home
+            }
+        }
+    }
+
+    /// Scan the roots again and rebuild the flat row list.
+    ///
+    /// The selection stays on the map it was on when that map is still in the
+    /// list: opening a library that just gained maps must not move the
+    /// keyboard somewhere else.
+    pub fn refresh(&mut self) {
+        let previous_map = self.selected_path().map(Path::to_path_buf);
+        let opened = self.opened.clone();
+        self.index = self.library.scan();
+        // The campaign stays open across a scan: it is the same project, even
+        // when a map was imported into it or a folder disappeared from it. A
+        // campaign the scan no longer finds is kept as `missing_campaign`,
+        // not silently closed: the screen says its folder is gone and the
+        // rail keeps the row, so the DM can see which one it was.
+        if let Some(path) = opened {
+            match self.campaign_position(&path) {
+                Some(index) => {
+                    self.opened = Some(self.index.campaigns[index].path.clone());
+                    self.missing_campaign = None;
+                }
+                None => {
+                    self.opened = Some(path.clone());
+                    self.missing_campaign = Some(path);
+                }
+            }
+        }
+        if self.index.campaigns.is_empty() {
+            self.campaign_selection = 0;
+        } else {
+            self.campaign_selection = self.campaign_selection.min(self.index.campaigns.len() - 1);
+        }
+        self.rebuild_opened(previous_map.as_deref());
+    }
+
+    /// Where a campaign with this path sits in the scan.
+    ///
+    /// The exact comparison comes first because an open campaign always
+    /// keeps the path the scan found; canonicalising is only the fallback
+    /// for a caller that brought its own spelling.
+    fn campaign_position(&self, path: &Path) -> Option<usize> {
+        self.index
+            .campaigns
+            .iter()
+            .position(|campaign| campaign.path == path)
+            .or_else(|| {
+                self.index
+                    .campaigns
+                    .iter()
+                    .position(|campaign| same_path(&campaign.path, path))
+            })
+    }
+
+    /// Rebuild the open campaign's lists from the current scan.
+    ///
+    /// The map list, the characters and the notes all belong to the open
+    /// campaign. Characters and notes are read here, once per open or
+    /// refresh, not on every frame: a note index parses every Markdown file
+    /// in the campaign, which is the editor's job, not the frame's.
+    fn rebuild_opened(&mut self, keep_map: Option<&Path>) {
+        self.rows.clear();
+        self.characters.clear();
+        self.notes.clear();
+        let Some(index) = self.opened_index() else {
+            self.selection = 0;
+            return;
+        };
+        let map_count = self.index.campaigns[index].maps.len();
+        for map in 0..map_count {
+            self.rows.push(HomeRow {
+                campaign: index,
+                map,
+            });
+        }
+        if let Some(previous) = keep_map {
+            if let Some(position) = self.rows.iter().position(|row| {
+                self.map(*row)
+                    .is_some_and(|map| same_path(&map.path, previous))
+            }) {
+                self.selection = position;
+            }
+        }
+        if self.selection >= self.rows.len() {
+            self.selection = self.rows.len().saturating_sub(1);
+        }
+        // Read the two collections once, at open and refresh time. Cloning
+        // the scan entry keeps the borrow short and out of the fields being
+        // written; a campaign is a handful of paths, not the files.
+        let campaign = self.index.campaigns[index].clone();
+        self.characters = CharacterStore::from_campaign(&campaign).scan().characters;
+        self.notes = NoteStore::from_campaign(&campaign).index().notes;
+    }
+
+    /// The campaigns, in the library's display order.
+    pub fn campaigns(&self) -> &[Campaign] {
+        &self.index.campaigns
+    }
+
+    /// How many maps the open campaign lists.
+    pub fn map_count(&self) -> usize {
+        self.rows.len()
+    }
+
+    /// How many maps the whole library holds, open campaign or not.
+    pub fn total_map_count(&self) -> usize {
+        self.index.campaigns.iter().map(Campaign::map_count).sum()
+    }
+
+    /// The open campaign, when one is.
+    pub fn opened_campaign(&self) -> Option<&Campaign> {
+        self.opened_index()
+            .map(|index| &self.index.campaigns[index])
+    }
+
+    /// Where the open campaign sits in the list, when one is open.
+    pub fn opened_index(&self) -> Option<usize> {
+        let path = self.opened.as_deref()?;
+        self.campaign_position(path)
+    }
+
+    /// Whether a campaign is open.
+    pub fn is_campaign_open(&self) -> bool {
+        self.opened_index().is_some()
+    }
+
+    /// The campaign the list is pointing at.
+    pub fn selected_campaign(&self) -> Option<&Campaign> {
+        self.index.campaigns.get(self.campaign_selection)
+    }
+
+    /// Open one campaign: its maps, characters and notes become the screen.
+    ///
+    /// Opening another campaign replaces the first; nothing is written and
+    /// no editor state is touched, so switching is free.
+    pub fn open_campaign(&mut self, index: usize) -> bool {
+        let Some(campaign) = self.index.campaigns.get(index) else {
+            return false;
+        };
+        let path = campaign.path.clone();
+        let changed = self.opened.as_deref() != Some(path.as_path());
+        self.opened = Some(path);
+        self.missing_campaign = None;
+        self.menu = None;
+        self.confirm = None;
+        self.rename = None;
+        self.campaign_selection = index;
+        if changed {
+            self.section = HomeSection::Maps;
+            self.selection = 0;
+        }
+        self.rebuild_opened(None);
+        self.focus = if self.rows.is_empty() || self.section != HomeSection::Maps {
+            HomeFocus::Sections
+        } else {
+            HomeFocus::Cards
+        };
+        self.error = None;
+        true
+    }
+
+    /// Open the campaign the list is pointing at.
+    pub fn open_selected_campaign(&mut self) -> bool {
+        self.open_campaign(self.campaign_selection)
+    }
+
+    /// Close the open campaign and return to the list.
+    pub fn close_campaign(&mut self) {
+        if self.opened.take().is_none() {
+            return;
+        }
+        self.missing_campaign = None;
+        self.menu = None;
+        self.confirm = None;
+        self.rename = None;
+        self.rows.clear();
+        self.characters.clear();
+        self.notes.clear();
+        self.selection = 0;
+        self.section = HomeSection::Maps;
+        self.focus = HomeFocus::Campaigns;
+        self.error = None;
+    }
+
+    /// Which collection the open campaign is showing.
+    pub fn section(&self) -> HomeSection {
+        self.section
+    }
+
+    /// Show one of the open campaign's collections.
+    ///
+    /// The map cards are the only focusable content, so leaving the Maps tab
+    /// takes the arrows off them; the tabs have the group instead.
+    pub fn set_section(&mut self, section: HomeSection) {
+        self.section = section;
+        if section != HomeSection::Maps && self.focus == HomeFocus::Cards {
+            self.focus = HomeFocus::Sections;
+        }
+    }
+
+    /// Move to the next or previous collection.
+    pub fn move_section(&mut self, delta: isize) {
+        self.set_section(self.section.step(delta));
+    }
+
+    /// Which group has the arrows.
+    pub fn focus(&self) -> HomeFocus {
+        self.focus
+    }
+
+    /// The open campaign's characters.
+    pub fn characters(&self) -> &[CharacterEntry] {
+        &self.characters
+    }
+
+    /// The open campaign's notes.
+    pub fn notes(&self) -> &[NoteEntry] {
+        &self.notes
+    }
+
+    /// Move the keyboard group by one, in drawing order.
+    ///
+    /// The card group exists only when a campaign is open, its Maps tab is
+    /// showing and it has a map, so Tab never stops on something with nothing
+    /// to act on.
+    pub fn focus_next(&mut self, backwards: bool) {
+        let cards =
+            self.is_campaign_open() && self.section == HomeSection::Maps && !self.rows.is_empty();
+        let order: Vec<HomeFocus> = if cards {
+            vec![
+                HomeFocus::Actions,
+                HomeFocus::Campaigns,
+                HomeFocus::Sections,
+                HomeFocus::Cards,
+            ]
+        } else if self.is_campaign_open() {
+            vec![
+                HomeFocus::Actions,
+                HomeFocus::Campaigns,
+                HomeFocus::Sections,
+            ]
+        } else {
+            vec![HomeFocus::Actions, HomeFocus::Campaigns]
+        };
+        let current = order
+            .iter()
+            .position(|focus| *focus == self.focus)
+            .unwrap_or(0) as isize;
+        let step = if backwards { -1 } else { 1 };
+        let next = (current + step).rem_euclid(order.len() as isize) as usize;
+        self.focus = order[next];
+    }
+
+    /// Put the arrows on one group.
+    pub fn set_focus(&mut self, focus: HomeFocus) {
+        self.focus = focus;
+    }
+
+    /// Point the campaign list at one row.
+    pub fn select_campaign(&mut self, index: usize) {
+        if index < self.index.campaigns.len() {
+            self.campaign_selection = index;
+        }
+    }
+
+    /// Move the campaign list's highlight by `delta`, wrapping at both ends.
+    pub fn move_campaign(&mut self, delta: isize) {
+        if self.index.campaigns.is_empty() {
+            self.campaign_selection = 0;
+            return;
+        }
+        let count = self.index.campaigns.len() as isize;
+        let current = self.campaign_selection.min(self.index.campaigns.len() - 1) as isize;
+        self.campaign_selection = (current + delta).rem_euclid(count) as usize;
+    }
+
+    /// Whether no campaign was found at all: the empty state.
+    pub fn is_empty(&self) -> bool {
+        self.index.campaigns.is_empty()
+    }
+
+    /// Open one campaign's overflow menu, when it is in the list.
+    pub fn open_campaign_menu(&mut self, index: usize) -> bool {
+        if index >= self.index.campaigns.len() {
+            return false;
+        }
+        self.menu = Some(HomeMenu::Campaign { index });
+        self.confirm = None;
+        self.rename = None;
+        true
+    }
+
+    /// Open one map card's overflow menu.
+    pub fn open_map_menu(&mut self, row: HomeRow) -> bool {
+        if self.map(row).is_none() {
+            return false;
+        }
+        self.menu = Some(HomeMenu::Map { row });
+        self.confirm = None;
+        self.rename = None;
+        true
+    }
+
+    /// Dismiss whichever menu is open.
+    pub fn close_menu(&mut self) {
+        self.menu = None;
+    }
+
+    /// Which top-bar action the keyboard is on: 0 Settings, 1 New campaign.
+    pub fn action(&self) -> usize {
+        self.action.min(1)
+    }
+
+    /// Move between the top bar's two controls.
+    pub fn move_action(&mut self, delta: isize) {
+        let next = (self.action() as isize + delta).rem_euclid(2) as usize;
+        self.action = next;
+    }
+
+    /// Ask to delete one map: the confirmation in front of the screen.
+    pub fn open_delete_map_confirm(&mut self, row: HomeRow) -> bool {
+        let Some(campaign) = self.opened_campaign() else {
+            return false;
+        };
+        let campaign_path = campaign.path.clone();
+        let Some(map) = self.map(row) else {
+            return false;
+        };
+        self.confirm = Some(HomeConfirm::DeleteMap {
+            campaign: campaign_path,
+            path: map.path.clone(),
+            name: map.name.clone(),
+        });
+        self.menu = None;
+        self.rename = None;
+        self.error = None;
+        true
+    }
+
+    /// Ask to delete one campaign, which is gated on its typed name.
+    pub fn open_delete_campaign_confirm(&mut self, index: usize) -> bool {
+        let Some(campaign) = self.index.campaigns.get(index) else {
+            return false;
+        };
+        self.confirm = Some(HomeConfirm::DeleteCampaign {
+            campaign: campaign.path.clone(),
+            name: campaign.name.clone(),
+            typed: String::new(),
+        });
+        self.menu = None;
+        self.rename = None;
+        self.error = None;
+        true
+    }
+
+    /// Record what the confirmation's name field holds.
+    pub fn set_confirm_typed(&mut self, text: &str) {
+        if let Some(confirm) = self.confirm.as_mut() {
+            confirm.set_typed(text);
+        }
+    }
+
+    /// Whether the confirmation's primary button may be pressed.
+    pub fn confirm_ready(&self) -> bool {
+        self.confirm
+            .as_ref()
+            .is_some_and(HomeConfirm::typed_matches)
+    }
+
+    /// Open the rename form for one campaign, with its current name.
+    pub fn open_rename_campaign(&mut self, index: usize) -> bool {
+        let Some(campaign) = self.index.campaigns.get(index) else {
+            return false;
+        };
+        self.rename = Some(CampaignRename {
+            campaign: campaign.path.clone(),
+            name: campaign.name.clone(),
+            error: None,
+        });
+        self.menu = None;
+        self.confirm = None;
+        self.error = None;
+        true
+    }
+
+    /// Record what the rename form's field holds.
+    pub fn set_rename_name(&mut self, name: &str) {
+        if let Some(rename) = self.rename.as_mut() {
+            rename.name = name.to_string();
+            rename.error = None;
+        }
+    }
+
+    /// The configured roots, for the empty state to name them.
+    pub fn roots(&self) -> &[PathBuf] {
+        self.library.roots()
+    }
+
+    /// Where thumbnails are cached.
+    pub fn thumbnail_dir(&self) -> &Path {
+        self.library.thumbnail_dir()
+    }
+
+    /// The campaign and map a row names.
+    pub fn map(&self, row: HomeRow) -> Option<&MapEntry> {
+        self.index.campaigns.get(row.campaign)?.maps.get(row.map)
+    }
+
+    /// The map the keyboard is on.
+    pub fn selected(&self) -> Option<&MapEntry> {
+        self.map(*self.rows.get(self.selection)?)
+    }
+
+    /// The path of the map the keyboard is on.
+    pub fn selected_path(&self) -> Option<&Path> {
+        self.selected().map(|map| map.path.as_path())
+    }
+
+    /// Move the highlight by `delta` rows, wrapping at both ends.
+    pub fn move_selection(&mut self, delta: isize) {
+        if self.rows.is_empty() {
+            self.selection = 0;
+            return;
+        }
+        let count = self.rows.len() as isize;
+        let current = self.selection.min(self.rows.len() - 1) as isize;
+        self.selection = (current + delta).rem_euclid(count) as usize;
+    }
+
+    /// Put the highlight on a row, ignoring an index that is not there.
+    pub fn select(&mut self, index: usize) {
+        if index < self.rows.len() {
+            self.selection = index;
+        }
+    }
+
+    /// The 320 px preview of a map, generated into the library's cache on the
+    /// first call and reused afterwards.
+    pub fn thumbnail(&self, row: HomeRow) -> Result<Thumbnail, String> {
+        let map = self.map(row).ok_or("no map at that row")?;
+        self.library
+            .thumbnail(map)
+            .map_err(|error| error.to_string())
+    }
+
+    /// Whether the start screen has the form, a confirmation or the dialog's
+    /// typed fallback in front.
+    ///
+    /// A menu is not modal: a press outside it dismisses it, and Escape
+    /// closes it, but it does not scrim the screen.
+    pub fn is_modal_open(&self) -> bool {
+        self.form_open
+            || self.confirm.is_some()
+            || self.rename.is_some()
+            || self.path.as_ref().is_some_and(PathRequest::is_unavailable)
+    }
+
+    /// Whether the new-campaign form is in front.
+    pub fn form_is_open(&self) -> bool {
+        self.form_open
+    }
+
+    /// The system dialog request, while one is out or its fallback shows.
+    pub fn path(&self) -> Option<&PathRequest> {
+        self.path.as_ref()
+    }
+
+    /// Whether the shell should be opening (or waiting on) the dialog.
+    pub fn path_is_opening(&self) -> bool {
+        self.path
+            .as_ref()
+            .is_some_and(|path| path.state.is_opening())
+    }
+
+    /// Ask the shell for a path. The returned id identifies the request, so
+    /// an answer from an older dialog is ignored.
+    pub fn begin_path_request(&mut self, target: PathTarget) -> u64 {
+        self.next_path_id = self.next_path_id.wrapping_add(1).max(1);
+        let start = match target {
+            PathTarget::CampaignFormMaps => self
+                .form
+                .maps_path()
+                .filter(|path| path.is_dir())
+                .map(Path::to_path_buf),
+            PathTarget::ImportIntoCampaign(index) => self
+                .index
+                .campaigns
+                .get(index)
+                .map(|campaign| campaign.path.clone()),
+            PathTarget::ImportImageIntoOpened => self
+                .opened_campaign()
+                .map(|campaign| campaign.maps_dir.clone()),
+            PathTarget::ImportNewCampaign
+            | PathTarget::ImportImageNewCampaign
+            | PathTarget::LibraryRoot
+            | PathTarget::OpenMap => None,
+        }
+        .or_else(|| std::env::current_dir().ok())
+        .unwrap_or_else(|| PathBuf::from("."));
+        self.path = Some(PathRequest::new(self.next_path_id, target, start));
+        self.next_path_id
+    }
+
+    /// Take the request an answer belongs to, or `None` when it is stale.
+    pub fn take_path(&mut self, id: u64) -> Option<PathRequest> {
+        if self.path.as_ref().is_some_and(|path| path.id == id) {
+            self.path.take()
+        } else {
+            None
+        }
+    }
+
+    /// Put a request back after the dialog returned a path the target cannot
+    /// use, so the typed fallback can be corrected instead of losing it.
+    pub fn reject_path(&mut self, mut request: PathRequest, path: &Path, error: String) {
+        request.state = PathState::Unavailable {
+            reason: "The system dialog returned a path this action cannot use.".to_string(),
+            typed: path.display().to_string(),
+            error: Some(error),
+        };
+        self.path = Some(request);
+    }
+
+    /// The dialog could not open: show why and offer the typed fallback.
+    pub fn mark_path_unavailable(&mut self, id: u64, reason: &str) {
+        if let Some(request) = self.path.as_mut().filter(|request| request.id == id) {
+            request.state = PathState::Unavailable {
+                reason: reason.to_string(),
+                typed: String::new(),
+                error: None,
+            };
+        }
+    }
+
+    /// Clear a request when its dialog was cancelled.
+    pub fn clear_path(&mut self, id: u64) {
+        if self.path.as_ref().is_some_and(|path| path.id == id) {
+            self.path = None;
+        }
+    }
+
+    /// Record what the fallback's field holds.
+    pub fn set_typed_path(&mut self, text: &str) {
+        if let Some(PathRequest {
+            state: PathState::Unavailable { typed, error, .. },
+            ..
+        }) = self.path.as_mut()
+        {
+            *typed = text.to_string();
+            *error = None;
+        }
+    }
+
+    /// Show why a typed path was refused.
+    pub fn set_typed_error(&mut self, message: String) {
+        if let Some(PathRequest {
+            state: PathState::Unavailable { error, .. },
+            ..
+        }) = self.path.as_mut()
+        {
+            *error = Some(message);
+        }
+    }
+
+    /// The fallback request the typed path belongs to.
+    pub fn typed_path_id(&self) -> Option<u64> {
+        self.path
+            .as_ref()
+            .filter(|request| request.is_unavailable())
+            .map(|request| request.id)
+    }
+
+    /// The path the fallback field names, checked against the request's kind.
+    pub fn typed_path_candidate(&self) -> Result<PathBuf, String> {
+        let request = self
+            .path
+            .as_ref()
+            .ok_or("the system dialog is not asking for a path")?;
+        let PathState::Unavailable { typed, .. } = &request.state else {
+            return Err("the system dialog is still open".to_string());
+        };
+        let text = typed.trim();
+        if text.is_empty() {
+            return Err("type a path first".to_string());
+        }
+        let path = path::expand_home(text);
+        path::check_path(request.kind, &path)?;
+        Ok(path)
+    }
+
+    /// Delete the campaign the confirmation names, gated on its typed name.
+    ///
+    /// The directory is moved to the platform's trash; when there is no
+    /// trash the library refuses and this returns that error, so nothing is
+    /// unlinked. The open campaign closes first so the screen does not draw
+    /// a project whose folder is gone.
+    pub fn delete_confirmed_campaign(&mut self) -> Result<String, String> {
+        let Some(HomeConfirm::DeleteCampaign {
+            campaign,
+            name,
+            typed,
+        }) = self.confirm.clone()
+        else {
+            return Err("no campaign delete is waiting".to_string());
+        };
+        if typed.trim() != name {
+            return Err(format!("type {name} to delete it"));
+        }
+        let Some(entry) = self
+            .index
+            .campaigns
+            .iter()
+            .find(|entry| same_path(&entry.path, &campaign))
+            .cloned()
+        else {
+            return Err("that campaign is no longer in the list".to_string());
+        };
+        let report = self
+            .library
+            .delete_campaign(&entry)
+            .map_err(|error| error.to_string())?;
+        if self
+            .opened
+            .as_deref()
+            .is_some_and(|path| same_path(path, &campaign))
+        {
+            self.opened = None;
+        }
+        self.missing_campaign = None;
+        self.confirm = None;
+        self.menu = None;
+        self.refresh();
+        let message = format!("moved {} to the system trash", report.name);
+        self.notice = Some(message.clone());
+        self.error = None;
+        Ok(message)
+    }
+
+    /// Rename the campaign the form names.
+    ///
+    /// The library's `rename` is one directory rename with the same name
+    /// rules a create uses; its error is shown in the form and the form
+    /// stays open, so a taken name can be corrected rather than retyped
+    /// from the start.
+    pub fn rename_campaign(&mut self) -> Result<String, String> {
+        let Some(rename) = self.rename.clone() else {
+            return Err("the rename form is not open".to_string());
+        };
+        let Some(entry) = self
+            .index
+            .campaigns
+            .iter()
+            .find(|entry| same_path(&entry.path, &rename.campaign))
+            .cloned()
+        else {
+            let message = "that campaign is no longer in the list".to_string();
+            if let Some(form) = self.rename.as_mut() {
+                form.error = Some(message.clone());
+            }
+            return Err(message);
+        };
+        let renamed = match self.library.rename(&entry, &rename.name) {
+            Ok(path) => path,
+            Err(error) => {
+                let message = error.to_string();
+                if let Some(form) = self.rename.as_mut() {
+                    form.error = Some(message.clone());
+                }
+                return Err(message);
+            }
+        };
+        let was_open = self
+            .opened
+            .as_deref()
+            .is_some_and(|path| same_path(path, &entry.path));
+        self.rename = None;
+        self.refresh();
+        if was_open {
+            self.opened = Some(renamed.clone());
+            self.rebuild_opened(None);
+        }
+        if let Some(index) = self.campaign_position(&renamed) {
+            self.campaign_selection = index;
+        }
+        let message = format!("renamed {} to {}", entry.name, rename.name.trim());
+        self.notice = Some(message.clone());
+        self.error = None;
+        Ok(message)
+    }
+
+    /// Close the form, or the dialog's fallback.
+    ///
+    /// Closing the fallback keeps the form underneath exactly as it was:
+    /// cancelling a folder choice must not throw away the name already typed.
+    pub fn close_modal(&mut self) {
+        if self.confirm.take().is_some() || self.rename.take().is_some() {
+            return;
+        }
+        if self.menu.take().is_some() {
+            return;
+        }
+        if self.path.as_ref().is_some_and(PathRequest::is_unavailable) {
+            self.path = None;
+            return;
+        }
+        self.form_open = false;
+        self.path = None;
+    }
+
+    /// Copy the images in `source` into a new campaign under the first root.
+    ///
+    /// The folder becomes a campaign named after it, with its images in
+    /// `maps/`. It copies, never moves, never overwrites an existing campaign
+    /// or file, and invents no session, fog or tokens: the images are all it
+    /// writes. A campaign directory of the same name becomes `name (2)`.
+    pub fn import_new(&mut self, source: &Path) -> Result<String, String> {
+        self.import_new_from(source)
+    }
+
+    /// Copy a chosen folder into a new campaign under the first root.
+    pub fn import_new_from(&mut self, source: &Path) -> Result<String, String> {
+        let sources = collect_sources(source)?;
+        let root = self
+            .library
+            .roots()
+            .first()
+            .cloned()
+            .ok_or("no campaign folder is configured")?;
+        let name = source_name(source);
+        let directory = free_campaign_directory(&root, &name);
+        let report = import_into_campaign(&directory, &sources);
+        self.after_import(report, Some(directory))
+    }
+
+    /// Copy the images in `source` into an existing campaign's maps folder.
+    pub fn import_into(&mut self, campaign: usize, source: &Path) -> Result<String, String> {
+        self.import_into_path(campaign, source)
+    }
+
+    /// Copy a chosen folder's images into one campaign.
+    pub fn import_into_path(&mut self, campaign: usize, source: &Path) -> Result<String, String> {
+        let sources = collect_sources(source)?;
+        let entry = self
+            .index
+            .campaigns
+            .get(campaign)
+            .cloned()
+            .ok_or("no campaign at that position")?;
+        let report = self.library.import(&entry, &sources);
+        self.after_import(report, Some(entry.path))
+    }
+
+    /// Copy one image into the open campaign.
+    ///
+    /// The image is the one thing an import needs; the campaign is the one
+    /// that is open, so the screen can offer this without a second choice.
+    /// It copies, never moves, never overwrites, and opens the campaign it
+    /// landed in with the new map selected.
+    pub fn import_image_into_opened(&mut self, source: &Path) -> Result<String, String> {
+        let index = self
+            .opened_index()
+            .ok_or("open a campaign before importing a map")?;
+        self.import_into_path(index, source)
+    }
+
+    fn after_import(
+        &mut self,
+        report: ImportReport,
+        open: Option<PathBuf>,
+    ) -> Result<String, String> {
+        let message = describe_import(&report);
+        let copied: Vec<PathBuf> = report
+            .copied()
+            .filter_map(|outcome| outcome.destination().map(Path::to_path_buf))
+            .collect();
+        let opened = open.or_else(|| self.opened.clone());
+        self.index = self.library.scan();
+        self.opened = opened.and_then(|path| {
+            let index = self.campaign_position(&path)?;
+            Some(self.index.campaigns[index].path.clone())
+        });
+        if self.opened.is_some() {
+            self.missing_campaign = None;
+        }
+        if let Some(index) = self.opened_index() {
+            self.campaign_selection = index;
+        }
+        self.section = HomeSection::Maps;
+        self.rebuild_opened(None);
+        if let Some(first) = copied.first() {
+            if let Some(index) = self.rows.iter().position(|row| {
+                self.map(*row)
+                    .is_some_and(|map| same_path(&map.path, first))
+            }) {
+                self.selection = index;
+            }
+        }
+        self.focus = if self.rows.is_empty() {
+            HomeFocus::Sections
+        } else {
+            HomeFocus::Cards
+        };
+        self.notice = Some(message.clone());
+        self.error = None;
+        if report.copied_count() == 0 {
+            // Nothing arrived, so this is not a success line. The reason is
+            // already in the message; the screen shows it as the error.
+            self.error = Some(message.clone());
+            return Err(message);
+        }
+        Ok(message)
+    }
+}
+
+/// The images directly inside a folder, or the one image a file names.
+pub(crate) fn collect_sources(source: &Path) -> Result<Vec<PathBuf>, String> {
+    if source.is_file() {
+        if !is_image_path(source) {
+            return Err(format!("{} is not an image", source.display()));
+        }
+        return Ok(vec![source.to_path_buf()]);
+    }
+    let entries =
+        std::fs::read_dir(source).map_err(|error| format!("{}: {error}", source.display()))?;
+    let mut files: Vec<PathBuf> = entries
+        .filter_map(|entry| entry.ok())
+        .map(|entry| entry.path())
+        .filter(|path| path.is_file() && is_image_path(path))
+        .collect();
+    files.sort();
+    if files.is_empty() {
+        return Err(format!("no map images in {}", source.display()));
+    }
+    Ok(files)
+}
+
+/// The name a campaign takes from the source it was made from.
+///
+/// A folder gives its own name. An image gives the folder it sits in, which
+/// is what a DM's map set is usually called, falling back to the image's own
+/// name when that folder is the home directory.
+fn source_name(source: &Path) -> String {
+    if source.is_file() {
+        let home = std::env::var_os("HOME").map(PathBuf::from);
+        if let Some(parent) = source.parent().filter(|path| !path.as_os_str().is_empty()) {
+            if home.as_deref() != Some(parent) {
+                if let Some(name) = parent.file_name() {
+                    return name.to_string_lossy().into_owned();
+                }
+            }
+        }
+        return source
+            .file_stem()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "campaign".to_string());
+    }
+    source
+        .file_name()
+        .or_else(|| source.file_stem())
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "campaign".to_string())
+}
+
+/// The first free `root/name`, `root/name (2)`, ... so an import never
+/// overwrites a campaign that is already there.
+fn free_campaign_directory(root: &Path, name: &str) -> PathBuf {
+    let original = root.join(name);
+    if std::fs::symlink_metadata(&original).is_err() {
+        return original;
+    }
+    let mut number = 2_u64;
+    loop {
+        let candidate = root.join(format!("{name} ({number})"));
+        if std::fs::symlink_metadata(&candidate).is_err() {
+            return candidate;
+        }
+        number += 1;
+    }
+}
+
+/// What an import did, in one sentence the start screen can show.
+pub(crate) fn describe_import(report: &ImportReport) -> String {
+    let copied = report.copied_count();
+    let total = report.outcomes.len();
+    let renamed = report
+        .copied()
+        .filter(|outcome| {
+            matches!(
+                outcome.status,
+                pw_store::library::ImportStatus::Copied { renamed: true, .. }
+            )
+        })
+        .count();
+    let image_word = if total == 1 { "image" } else { "images" };
+    let mut message = format!(
+        "Copied {copied} of {total} {image_word} into {}",
+        report.maps_dir.display()
+    );
+    if renamed > 0 {
+        message.push_str(&format!(" ({renamed} renamed to avoid overwriting)"));
+    }
+    if let Some(skipped) = report.skipped().next() {
+        message.push_str(&format!(
+            "; skipped {}: {}",
+            skipped.source.display(),
+            skipped.reason().unwrap_or("no reason")
+        ));
+    }
+    message
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_campaign_import_never_overwrites_a_folder() {
+        let directory =
+            std::env::temp_dir().join(format!("planeweaver-home-free-name-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(directory.join("Tomb")).unwrap();
+
+        assert_eq!(
+            free_campaign_directory(&directory, "Tomb"),
+            directory.join("Tomb (2)")
+        );
+        assert_eq!(
+            free_campaign_directory(&directory, "Cave"),
+            directory.join("Cave")
+        );
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn moving_the_highlight_wraps_at_both_ends() {
+        let mut home = HomeState {
+            library: CampaignLibrary::new(Vec::new(), std::env::temp_dir().join("none")),
+            index: LibraryIndex::default(),
+            opened: None,
+            section: HomeSection::Maps,
+            focus: HomeFocus::Campaigns,
+            campaign_selection: 0,
+            rows: vec![
+                HomeRow {
+                    campaign: 0,
+                    map: 0,
+                },
+                HomeRow {
+                    campaign: 0,
+                    map: 1,
+                },
+            ],
+            selection: 0,
+            characters: Vec::new(),
+            notes: Vec::new(),
+            import_source: String::new(),
+            notice: None,
+            error: None,
+            form_open: false,
+            path: None,
+            form: CampaignForm::default(),
+            menu: None,
+            confirm: None,
+            rename: None,
+            missing_campaign: None,
+            action: 0,
+            next_path_id: 0,
+        };
+        home.move_selection(-1);
+        assert_eq!(home.selection, 1);
+        home.move_selection(1);
+        assert_eq!(home.selection, 0);
+        home.select(7);
+        assert_eq!(home.selection, 0, "an index that is not there is ignored");
+    }
+
+    fn write_image(path: &Path) {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).unwrap();
+        }
+        image::RgbaImage::from_raw(2, 2, vec![90; 16])
+            .unwrap()
+            .save(path)
+            .unwrap();
+    }
+
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new(name: &str) -> Self {
+            let path = std::env::temp_dir().join(format!(
+                "planeweaver-home-{}-{name}-{}",
+                std::process::id(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|duration| duration.as_nanos())
+                    .unwrap_or(0)
+            ));
+            let _ = std::fs::remove_dir_all(&path);
+            std::fs::create_dir_all(&path).unwrap();
+            Self(path)
+        }
+
+        fn path(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn app_with_library(root: &Path, thumbs: &Path) -> App {
+        App::new_with_library(
+            crate::Args::parse(std::iter::empty()).unwrap().unwrap(),
+            CampaignLibrary::new(vec![root.to_path_buf()], thumbs.to_path_buf()),
+        )
+    }
+
+    /// The start screen with a library whose deleted campaigns go to a
+    /// temporary trash, so no test can touch the real one.
+    fn app_with_trash(root: &Path, trash: &Path) -> App {
+        App::new_with_library(
+            crate::Args::parse(std::iter::empty()).unwrap().unwrap(),
+            CampaignLibrary::new(vec![root.to_path_buf()], root.join("thumbs"))
+                .with_trash_home(trash),
+        )
+    }
+
+    #[test]
+    fn the_folder_gone_state_survives_a_refresh() {
+        let directory = TempDir::new("missing-campaign");
+        let root = directory.path().join("campaigns");
+        write_image(&root.join("Tomb/maps/crypt.png"));
+        let mut app = app_with_library(&root, &directory.path().join("thumbs"));
+        assert!(app.home_open_campaign(0));
+        let folder = root.join("Tomb");
+
+        std::fs::remove_dir_all(&folder).unwrap();
+        app.refresh_home();
+        {
+            let home = app.home().unwrap();
+            assert_eq!(home.missing_campaign.as_deref(), Some(folder.as_path()));
+            assert_eq!(
+                home.opened.as_deref(),
+                Some(folder.as_path()),
+                "the screen keeps naming what was open"
+            );
+            assert!(home.opened_index().is_none(), "the scan no longer finds it");
+            assert!(home.rows.is_empty());
+        }
+
+        // A second scan is the screen's Scan again: the fact is not lost.
+        app.refresh_home();
+        let home = app.home().unwrap();
+        assert_eq!(home.missing_campaign.as_deref(), Some(folder.as_path()));
+        assert_eq!(home.opened.as_deref(), Some(folder.as_path()));
+
+        // Escape closes the missing campaign and the state with it.
+        app.home_close_campaign();
+        assert!(app.home().unwrap().missing_campaign.is_none());
+    }
+
+    #[test]
+    fn renaming_a_campaign_from_the_screen_keeps_its_maps() {
+        let directory = TempDir::new("rename-screen");
+        let root = directory.path().join("campaigns");
+        write_image(&root.join("Tomb/maps/crypt.png"));
+        std::fs::create_dir_all(root.join("Tomb2/maps")).unwrap();
+        let mut app = app_with_library(&root, &directory.path().join("thumbs"));
+
+        assert!(app.home_open_rename(0));
+        app.home_set_rename_name("The Hollow Crown");
+        app.home_submit_rename().expect("the rename succeeds");
+        assert!(root.join("The Hollow Crown/maps/crypt.png").is_file());
+        assert!(!root.join("Tomb").exists());
+        assert!(app
+            .home()
+            .unwrap()
+            .notice
+            .as_deref()
+            .is_some_and(|notice| notice.contains("The Hollow Crown")));
+
+        // A taken name is refused and the form keeps the error.
+        assert!(app.home_open_rename(0));
+        app.home_set_rename_name("Tomb2");
+        let error = app.home_submit_rename().unwrap_err();
+        assert!(error.contains("already exists"), "{error}");
+        assert_eq!(
+            app.home()
+                .unwrap()
+                .rename
+                .as_ref()
+                .unwrap()
+                .error
+                .as_deref(),
+            Some(error.as_str())
+        );
+        assert!(root.join("The Hollow Crown/maps/crypt.png").is_file());
+    }
+
+    #[test]
+    fn deleting_a_campaign_goes_to_the_trash_only_after_the_typed_name() {
+        let directory = TempDir::new("delete-campaign-screen");
+        let root = directory.path().join("campaigns");
+        let folder = root.join("The Hollow Crown");
+        write_image(&folder.join("maps/crypt.png"));
+        std::fs::write(folder.join("notes.md"), b"a note").unwrap();
+        let trash = directory.path().join("trash");
+        let mut app = app_with_trash(&root, &trash);
+        assert!(app.home_open_campaign(0));
+
+        assert!(app.home_confirm_delete_campaign(0));
+        app.home_set_confirm_typed("The Hollow");
+        assert!(!app.home().unwrap().confirm_ready());
+        assert!(app.home_confirm_delete().is_err());
+        assert!(folder.is_dir(), "a wrong name deletes nothing");
+
+        app.home_set_confirm_typed("The Hollow Crown");
+        assert!(app.home().unwrap().confirm_ready());
+        app.home_confirm_delete().expect("the campaign is deleted");
+        assert!(!folder.exists());
+        assert!(trash
+            .join("files/The Hollow Crown/maps/crypt.png")
+            .is_file());
+        assert!(trash.join("files/The Hollow Crown/notes.md").is_file());
+        assert!(app.home().unwrap().opened.is_none(), "the campaign closed");
+        assert!(app.home().unwrap().campaigns().is_empty());
+    }
+
+    #[test]
+    fn a_map_deleted_from_the_screen_restores_from_the_same_confirm() {
+        let directory = TempDir::new("delete-map-screen");
+        let root = directory.path().join("campaigns");
+        let map = root.join("Tomb/maps/crypt.png");
+        write_image(&map);
+        let mut app = app_with_library(&root, &directory.path().join("thumbs"));
+        assert!(app.home_open_campaign(0));
+        let row = app.home().unwrap().rows[0];
+
+        assert!(app.home_confirm_delete_map(row));
+        app.home_confirm_delete()
+            .expect("the map moves to the trash");
+        assert!(!map.exists());
+        let trash = app.home_trash();
+        assert_eq!(trash.len(), 1, "the delete is recoverable");
+        assert_eq!(trash[0].name(), "crypt");
+
+        app.home_restore_map(&trash[0].id)
+            .expect("the map comes back");
+        assert!(map.is_file());
+        assert!(app.home_trash().is_empty());
+    }
+
+    #[test]
+    fn the_new_keys_never_reach_the_document() {
+        let directory = TempDir::new("home-keys");
+        let root = directory.path().join("campaigns");
+        write_image(&root.join("Tomb/maps/crypt.png"));
+        std::fs::create_dir_all(root.join("Tomb2/maps")).unwrap();
+        let mut app = app_with_library(&root, &directory.path().join("thumbs"));
+        assert!(app.home_open_campaign(0));
+        let revision = app.document.revision.counter;
+
+        // `,` opens the editor's Settings, scoped to Appearance and Library.
+        assert!(!app.handle_key(crate::Key::Comma));
+        assert!(app.settings_open);
+        assert_eq!(app.settings_scope(), SettingsScope::Global);
+        assert!(!app.handle_key(crate::Key::Escape));
+        assert!(!app.settings_open);
+
+        // Delete opens the selected map's confirmation.
+        assert!(!app.handle_key(crate::Key::Delete));
+        assert!(matches!(
+            app.home().unwrap().confirm,
+            Some(HomeConfirm::DeleteMap { .. })
+        ));
+        assert!(!app.handle_key(crate::Key::Escape));
+        assert!(app.home().unwrap().confirm.is_none());
+
+        // F2 opens the rename form for the selected campaign.
+        assert!(!app.handle_key(crate::Key::F2));
+        assert!(app.home().unwrap().rename.is_some());
+        assert!(!app.handle_key(crate::Key::Escape));
+
+        // Shift+F10 opens the overflow menu of the group with the arrows.
+        app.modifiers.shift = true;
+        assert!(!app.handle_key(crate::Key::F10));
+        assert!(app.home().unwrap().menu.is_some());
+        app.modifiers.shift = false;
+        assert!(!app.handle_key(crate::Key::Escape));
+        assert!(app.home().unwrap().menu.is_none());
+
+        assert_eq!(
+            app.document.revision.counter, revision,
+            "no start-screen key reached the document"
+        );
+        assert_eq!(app.screen, crate::Screen::Home);
+    }
+
+    #[test]
+    fn a_chosen_folder_imports_into_a_new_campaign() {
+        let directory = TempDir::new("chosen-new");
+        let root = directory.path().join("campaigns");
+        let source = directory.path().join("Cave");
+        std::fs::create_dir_all(&root).unwrap();
+        write_image(&source.join("one.png"));
+
+        let mut app = app_with_library(&root, &directory.path().join("thumbs"));
+        let id = app
+            .home_request_path(PathTarget::ImportNewCampaign)
+            .expect("the start screen takes the request");
+        assert!(app.home_path_opening());
+        app.home_path_chosen(id, &source)
+            .expect("the chosen folder is imported");
+
+        assert!(root.join("Cave/maps/one.png").is_file());
+        assert!(source.join("one.png").is_file(), "the source is not moved");
+        assert!(app.home_pending_path().is_none(), "the request is finished");
+        assert_eq!(app.home().unwrap().map_count(), 1);
+
+        // The same folder again makes `Cave (2)`: a chosen path does not turn
+        // off the import's never-overwrite rule.
+        let id = app
+            .home_request_path(PathTarget::ImportNewCampaign)
+            .unwrap();
+        app.home_path_chosen(id, &source).unwrap();
+        assert!(root.join("Cave (2)/maps/one.png").is_file());
+        assert!(root.join("Cave/maps/one.png").is_file());
+    }
+
+    #[test]
+    fn a_chosen_folder_imports_into_an_existing_campaign() {
+        let directory = TempDir::new("chosen-into");
+        let root = directory.path().join("campaigns");
+        let source = directory.path().join("more");
+        std::fs::create_dir_all(root.join("Tomb/maps")).unwrap();
+        std::fs::create_dir_all(&root).unwrap();
+        write_image(&root.join("Tomb/maps/first.png"));
+        write_image(&source.join("second.png"));
+
+        let mut app = app_with_library(&root, &directory.path().join("thumbs"));
+        let id = app
+            .home_request_path(PathTarget::ImportIntoCampaign(0))
+            .unwrap();
+        app.home_path_chosen(id, &source).unwrap();
+
+        assert!(root.join("Tomb/maps/second.png").is_file());
+        assert!(root.join("Tomb/maps/first.png").is_file());
+        assert_eq!(app.home().unwrap().map_count(), 2);
+    }
+
+    #[test]
+    fn a_chosen_image_opens_the_editor() {
+        let directory = TempDir::new("chosen-image");
+        let root = directory.path().join("campaigns");
+        std::fs::create_dir_all(&root).unwrap();
+        let image = directory.path().join("crypt.png");
+        write_image(&image);
+
+        let mut app = app_with_library(&root, &directory.path().join("thumbs"));
+        let id = app.home_request_path(PathTarget::OpenMap).unwrap();
+        app.home_path_chosen(id, &image).unwrap();
+
+        assert_eq!(app.screen, Screen::Editor);
+        assert!(app
+            .map_path
+            .as_deref()
+            .is_some_and(|path| path.ends_with("crypt.png")));
+    }
+
+    #[test]
+    fn a_cancelled_dialog_changes_nothing() {
+        let directory = TempDir::new("cancelled");
+        let root = directory.path().join("campaigns");
+        std::fs::create_dir_all(root.join("Tomb/maps")).unwrap();
+        write_image(&root.join("Tomb/maps/first.png"));
+        let mut app = app_with_library(&root, &directory.path().join("thumbs"));
+
+        app.home_open_campaign_form();
+        app.home_form_set_name("Quiet Tomb");
+        let rows = app.home().unwrap().rows.len();
+        let notice = app.home().unwrap().notice.clone();
+        let id = app.home_request_path(PathTarget::CampaignFormMaps).unwrap();
+        app.home_path_cancelled(id);
+
+        let home = app.home().unwrap();
+        assert!(home.path.is_none(), "the request is gone");
+        assert!(home.form_open, "the form stays open");
+        assert_eq!(home.form.name, "Quiet Tomb", "the draft is untouched");
+        assert_eq!(home.rows.len(), rows);
+        assert_eq!(home.notice, notice);
+    }
+
+    #[test]
+    fn an_unavailable_dialog_falls_back_without_losing_the_form() {
+        let directory = TempDir::new("unavailable");
+        let root = directory.path().join("campaigns");
+        let source = directory.path().join("Cave");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir_all(&source).unwrap();
+        write_image(&source.join("one.png"));
+        let mut app = app_with_library(&root, &directory.path().join("thumbs"));
+
+        app.home_open_campaign_form();
+        app.home_form_set_name("Tomb");
+        let id = app.home_request_path(PathTarget::CampaignFormMaps).unwrap();
+        app.home_path_unavailable(id, "there is no desktop portal");
+
+        let home = app.home().unwrap();
+        assert!(
+            home.path().is_some_and(PathRequest::is_unavailable),
+            "the fallback is showing"
+        );
+        assert!(home.form_open, "the form is still there");
+        assert_eq!(home.form.name, "Tomb", "the name survived the failure");
+        assert!(app.home_modal_open(), "the fallback is in front");
+
+        // A bad path is reported and leaves the field and the form alone.
+        app.home_set_typed_path(directory.path().join("gone").to_str().unwrap());
+        assert!(app.home_accept_typed_path().is_err());
+        assert_eq!(app.home().unwrap().form.name, "Tomb");
+        assert!(app
+            .home()
+            .unwrap()
+            .path()
+            .is_some_and(PathRequest::is_unavailable));
+
+        app.home_set_typed_path(source.to_str().unwrap());
+        app.home_accept_typed_path()
+            .expect("the typed folder is used");
+        let home = app.home().unwrap();
+        assert!(home.path.is_none(), "the fallback closed");
+        assert!(home.form_open, "the form returned");
+        assert_eq!(home.form.maps_source, source.display().to_string());
+
+        // The form still creates the campaign with the chosen folder.
+        app.home_form_create().expect("the campaign is created");
+        assert!(root.join("Tomb/maps/one.png").is_file());
+    }
+}

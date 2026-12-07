@@ -1,0 +1,75 @@
+[package]
+name = "pw-desktop"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "The Planeweaver desktop client."
+
+[features]
+# The Wasm extension loader. Off by default because Wasmtime is large: see
+# `docs/adr/0012-wasm-loader-and-abi-v2.md` for the measured release-binary
+# cost. `--list-extensions DIR` is the command that uses it.
+wasm-extensions = ["pw-extension-host/wasm"]
+
+[lib]
+name = "pw_desktop"
+path = "src/lib.rs"
+
+[[bin]]
+name = "planeweaver"
+path = "src/main.rs"
+
+[dependencies]
+pw-app = { workspace = true }
+pw-core = { workspace = true }
+pw-viewer = { workspace = true }
+pw-store = { workspace = true }
+pw-capture = { workspace = true }
+pw-cast = { workspace = true }
+pw-extension-api = { workspace = true }
+pw-extension-host = { workspace = true }
+pw-backend-client = { workspace = true }
+pw-render = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tracing = { workspace = true }
+uuid = { workspace = true }
+# The renderer is the only place that talks to a GPU, and the desktop
+# client has to create the device it draws on.
+wgpu = "30"
+# To create a device without an async runtime.
+pollster = "1"
+# To open a real battle map, which is what makes the window useful.
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "bmp", "gif", "tiff"] }
+# The shell's windowing and chrome. GPUI is the only shell.
+gpui-kit = { version = "=0.12.0" }
+libc = "0.2"
+# The operating system's own file dialog. The xdg-portal backend is the real
+# chooser on Wayland through D-Bus, so the build does not need GTK headers;
+# the same crate is the Windows and macOS answer later. This is the shell's
+# dependency: `cargo tree -p pw-app` stays free of it and of every window.
+rfd = { version = "0.15", default-features = false, features = ["xdg-portal", "async-std"] }
+
+[dev-dependencies]
+# The modal's own input test runs GPUI headless: a real window, real
+# hitboxes, and simulated presses, so a click on the form is proven to
+# reach the form instead of the scrim behind it.
+gpui-kit = { version = "=0.12.0", features = ["test-support"] }
+
+# The executable's icon and version resource. This is a build dependency on
+# every host because a cross release from Linux decides from the target, not
+# the host; on Linux winresource uses llvm-rc. A non-Windows target still does
+# not run the resource step.
+[build-dependencies]
+winresource = "0.1"
+
+# Attach the GUI-subsystem process to the console it was started from and
+# reopen CONOUT$/CONIN$. windows-sys is already in the dependency graph; the
+# features below are only compiled for a Windows target.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Console",
+] }

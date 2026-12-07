@@ -1,0 +1,855 @@
+//! The settings panel and the drafts it edits.
+
+use super::panel::*;
+use super::*;
+use crate::gpui_shell::home::folder_label;
+
+use std::rc::Rc;
+use std::sync::OnceLock;
+
+use gpui_kit::component::popover::{Popover, PopoverState};
+use gpui_kit::component::theme::ThemeConfig;
+
+/// Every theme file gpui-kit v0.12.0 ships, vendored from its `themes/`
+/// directory so the list is complete without a network call at runtime.
+const SHIPPED_THEMES: [(&str, &str); 21] = [
+    ("adventure.json", include_str!("themes/adventure.json")),
+    ("alduin.json", include_str!("themes/alduin.json")),
+    ("asciinema.json", include_str!("themes/asciinema.json")),
+    ("aurora.json", include_str!("themes/aurora.json")),
+    ("ayu.json", include_str!("themes/ayu.json")),
+    ("catppuccin.json", include_str!("themes/catppuccin.json")),
+    ("everforest.json", include_str!("themes/everforest.json")),
+    ("fahrenheit.json", include_str!("themes/fahrenheit.json")),
+    ("flexoki.json", include_str!("themes/flexoki.json")),
+    ("gruvbox.json", include_str!("themes/gruvbox.json")),
+    ("harper.json", include_str!("themes/harper.json")),
+    ("hybrid.json", include_str!("themes/hybrid.json")),
+    ("jellybeans.json", include_str!("themes/jellybeans.json")),
+    ("kibble.json", include_str!("themes/kibble.json")),
+    (
+        "macos-classic.json",
+        include_str!("themes/macos-classic.json"),
+    ),
+    ("mellifluous.json", include_str!("themes/mellifluous.json")),
+    ("molokai.json", include_str!("themes/molokai.json")),
+    ("solarized.json", include_str!("themes/solarized.json")),
+    ("spaceduck.json", include_str!("themes/spaceduck.json")),
+    ("tokyonight.json", include_str!("themes/tokyonight.json")),
+    ("twilight.json", include_str!("themes/twilight.json")),
+];
+
+/// The theme files that could not be added, with the parser's reason.
+static THEME_FAILURES: OnceLock<Vec<(String, String)>> = OnceLock::new();
+
+/// Load every theme gpui-kit ships into the registry.
+///
+/// A file that does not parse is not silently dropped: it is kept with the
+/// reason and named in Settings. Loading is idempotent, and a theme whose
+/// name is already registered is left alone.
+pub(crate) fn load_shipped_themes(cx: &mut App) -> Vec<(String, String)> {
+    let mut failures = Vec::new();
+    for (file, body) in SHIPPED_THEMES {
+        if let Err(error) = ThemeRegistry::global_mut(cx).load_themes_from_str(body) {
+            failures.push((file.to_string(), error.to_string()));
+        }
+    }
+    let _ = THEME_FAILURES.set(failures.clone());
+    failures
+}
+
+/// The theme files that could not be added, for the panel to name.
+pub(crate) fn theme_failures() -> &'static [(String, String)] {
+    THEME_FAILURES.get().map(Vec::as_slice).unwrap_or_default()
+}
+
+/// One entry in the theme menu: its name, its mode and the config to apply.
+type ThemeEntry = (SharedString, ThemeMode, Rc<ThemeConfig>);
+
+/// The theme control and its menu.
+///
+/// The trigger is an ordinary button; the list is a popover anchored under
+/// it. A popover is drawn in its own layer, so opening it does not push the
+/// rest of Settings down: the panel's layout is the same open and closed.
+/// The list scrolls, marks the active theme and is reached with the keyboard
+/// through the trigger and the menu's tab group.
+pub(crate) fn theme_menu(
+    themes: Vec<ThemeEntry>,
+    active: SharedString,
+    open: Rc<std::cell::Cell<bool>>,
+    cx: &App,
+) -> impl IntoElement {
+    let active_mode = themes
+        .iter()
+        .find(|(name, _, _)| *name == active)
+        .map(|(_, mode, _)| *mode)
+        .unwrap_or(ThemeMode::Dark);
+    let icon = if active_mode.is_dark() {
+        "icons/moon.svg"
+    } else {
+        "icons/sun.svg"
+    };
+    let trigger = Button::new("pw-theme-select")
+        .outline()
+        .w_full()
+        .h(px(32.0))
+        .child(
+            div()
+                .w_full()
+                .flex()
+                .items_center()
+                .gap(px(8.0))
+                .child(
+                    Icon::default()
+                        .path(icon)
+                        .w(px(14.0))
+                        .h(px(14.0))
+                        .text_color(cx.theme().muted_foreground),
+                )
+                .child(chrome_text(active.clone())),
+        )
+        .dropdown_caret(true)
+        .tooltip("Choose a theme")
+        .accessibility_label(format!("Theme: {active}. Choose a theme."))
+        .debug_selector(|| "pw-theme-trigger".into());
+
+    let open_for_change = open.clone();
+    let content_themes = themes;
+    let content_active = active;
+    let content_open = open.clone();
+    let menu =
+        move |_state: &mut PopoverState, _window: &mut Window, cx: &mut Context<PopoverState>| {
+            let theme = cx.theme();
+            let mut list = div()
+                .flex()
+                .flex_col()
+                .gap(px(2.0))
+                .w_full()
+                .max_h(px(300.0))
+                .id("pw-theme-list")
+                .overflow_y_scrollbar()
+                .debug_selector(|| "pw-theme-list".into());
+            for (index, (name, mode, config)) in content_themes.iter().enumerate() {
+                let selected = content_active == *name;
+                let config = Rc::clone(config);
+                let name_for_tooltip = name.clone();
+                let open = content_open.clone();
+                let mut row = Button::new(("pw-theme-option", index))
+                    .w_full()
+                    .h(px(28.0))
+                    .selected(selected)
+                    .debug_selector(move || format!("pw-theme-option-{index}"))
+                    .child(
+                        div()
+                            .w_full()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.0))
+                            .child(
+                                Icon::default()
+                                    .path(if mode.is_dark() {
+                                        "icons/moon.svg"
+                                    } else {
+                                        "icons/sun.svg"
+                                    })
+                                    .w(px(13.0))
+                                    .h(px(13.0))
+                                    .text_color(if selected {
+                                        cx.theme().primary_foreground
+                                    } else {
+                                        cx.theme().muted_foreground
+                                    }),
+                            )
+                            .child(chrome_text(name.clone())),
+                    )
+                    .tooltip(format!("Use the {name_for_tooltip} theme"))
+                    .accessibility_label(format!("Use the {name_for_tooltip} theme"))
+                    .on_click(move |_, _, cx| {
+                        Theme::update(cx, |theme| theme.apply_config(&config));
+                        // A theme config resets every colour, and switching
+                        // mode may re-apply it after the closure; the boundary
+                        // tokens are raised in an edit of their own.
+                        Theme::update(cx, apply_boundary_tokens);
+                        open.set(false);
+                        cx.refresh_windows();
+                    });
+                row = if selected { row.primary() } else { row.ghost() };
+                list = list.child(row);
+            }
+            div()
+                .w(px(320.0))
+                .p(px(4.0))
+                .rounded(px(10.0))
+                .bg(theme.popover)
+                .border_1()
+                .border_color(theme.border)
+                .shadow_lg()
+                .debug_selector(|| "pw-theme-menu".into())
+                .child(list)
+        };
+
+    Popover::new("pw-theme-popover")
+        .appearance(false)
+        .anchor(Anchor::TopLeft)
+        .trigger_style(StyleRefinement::default().w_full())
+        .trigger(trigger)
+        .open(open_for_change.get())
+        .on_open_change(move |is_open, _, cx| {
+            open_for_change.set(*is_open);
+            cx.refresh_windows();
+        })
+        .content(menu)
+}
+
+impl DmView {
+    /// The theme as one closed control: its button opens the list.
+    ///
+    /// The list is read from the registry rather than written here, so a
+    /// theme added later appears without a second table.
+    fn theme_selector(&self, cx: &mut Context<Self>) -> AnyElement {
+        let themes: Vec<_> = ThemeRegistry::global(cx)
+            .sorted_themes()
+            .into_iter()
+            .map(|theme| (theme.name.clone(), theme.mode, Rc::clone(theme)))
+            .collect();
+        let active = Theme::global(cx).theme_name().clone();
+        theme_menu(themes, active, self.theme_menu_open.clone(), cx).into_any_element()
+    }
+}
+
+impl DmView {
+    /// The global sheet's Library section: the folders Planeweaver scans.
+    ///
+    /// The rows are a draft. Removing one costs nothing until Apply, and the
+    /// configuration file is named with a way to look at it, so the file is
+    /// not a secret the app owns.
+    fn library_roots_section(&self, model: &Entity<Model>, cx: &mut Context<Self>) -> AnyElement {
+        let roots = model.read(cx).app.settings_roots.clone();
+        let mut list = div().flex().flex_col().gap(px(6.0));
+        for (index, root) in roots.iter().enumerate() {
+            let path = root.clone();
+            let label = folder_label(root);
+            let model_for_remove = model.clone();
+            let remove = Button::new(("pw-settings-root-remove", index))
+                .ghost()
+                .w(px(24.0))
+                .h(px(24.0))
+                .icon(
+                    Icon::default()
+                        .path("icons/x.svg")
+                        .w(px(13.0))
+                        .h(px(13.0))
+                        .text_color(cx.theme().muted_foreground),
+                )
+                .tooltip(format!("Stop looking in {}", path.display()))
+                .accessibility_label(format!("Stop looking in {}", path.display()))
+                .on_click(move |_, _, cx| {
+                    model_for_remove.update(cx, |model, cx| {
+                        model.app.settings_remove_root(index);
+                        cx.notify();
+                    });
+                })
+                .into_any_element();
+            list = list.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .h(px(32.0))
+                    .px(px(8.0))
+                    .rounded(px(6.0))
+                    .bg(cx.theme().muted)
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(px(11.0))
+                            // On the muted fill, the light theme's muted ink
+                            // is 4.2:1; the folder's own name uses foreground.
+                            .text_color(cx.theme().foreground)
+                            .child(label),
+                    )
+                    .child(remove),
+            );
+        }
+        if roots.is_empty() {
+            list = list.child(
+                div()
+                    .text_size(px(11.0))
+                    .text_color(cx.theme().foreground)
+                    .child("No folder is configured; Apply needs at least one."),
+            );
+        }
+
+        let model_for_add = model.clone();
+        let add = Button::new("pw-settings-add-root")
+            .ghost()
+            .h(px(30.0))
+            .icon(
+                Icon::default()
+                    .path("icons/plus.svg")
+                    .w(px(14.0))
+                    .h(px(14.0)),
+            )
+            .label("Add folder…")
+            .tooltip("Choose another folder of campaigns")
+            .accessibility_label("Add a folder for Planeweaver to look in")
+            .on_click(move |_, _, cx| {
+                model_for_add.update(cx, |model, cx| {
+                    model.home_choose_path(crate::PathTarget::LibraryRoot, cx);
+                });
+            })
+            .into_any_element();
+
+        let config = pw_store::library::library_config_path();
+        let config_label = folder_label(&config);
+        let model_for_reveal = model.clone();
+        let config_for_reveal = config.clone();
+        let reveal = Button::new("pw-settings-reveal-config")
+            .ghost()
+            .h(px(30.0))
+            .icon(
+                Icon::default()
+                    .path("icons/folder-open.svg")
+                    .w(px(14.0))
+                    .h(px(14.0)),
+            )
+            .label("Reveal in file manager")
+            .tooltip("Show the configuration file in your file manager")
+            .accessibility_label("Reveal the library configuration in your file manager")
+            .on_click(move |_, _, cx| {
+                model_for_reveal.update(cx, |model, cx| {
+                    model.reveal_in_file_manager(config_for_reveal.clone(), cx);
+                });
+            })
+            .into_any_element();
+
+        panel_section(
+            "Library",
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(6.0))
+                .child(
+                    panel_hint(
+                        "The folders Planeweaver looks in for campaigns. The first one is \
+                         where a new campaign is made.",
+                        cx,
+                    )
+                    .into_any_element(),
+                )
+                .child(list)
+                .child(add)
+                .child(
+                    panel_hint(format!("The configuration file is {}", config_label), cx)
+                        .into_any_element(),
+                )
+                .child(reveal)
+                .into_any_element(),
+            cx,
+        )
+    }
+
+    pub(crate) fn settings_panel(
+        &mut self,
+        model: &Entity<Model>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let scope = model.read(cx).app.settings_scope();
+        let (map_width, map_height, current_columns, current_rows, current_grid, current_preset) = {
+            let model = model.read(cx);
+            let app = &model.app;
+            let (columns, rows) = app.document.fog_resolution();
+            (
+                app.document.size().0,
+                app.document.size().1,
+                columns,
+                rows,
+                app.document.grid.square_size,
+                app.fog_preset(),
+            )
+        };
+        let (grid_to_dm, grid_to_players, measure_metres) = {
+            let model = model.read(cx);
+            (
+                model.app.settings_grid_to_dm,
+                model.app.settings_grid_to_players,
+                model.app.settings_measure_metres,
+            )
+        };
+        let mut body = div().flex().flex_col().gap(px(PANEL_SECTION_GAP));
+
+        // The global sheet's own result, when Apply wrote or refused.
+        if scope == crate::SettingsScope::Global {
+            if let Some(notice) = model.read(cx).app.settings_notice.clone() {
+                body = body.child(panel_status(StatusTone::Success, notice, cx));
+            }
+            if let Some(error) = model.read(cx).app.settings_error.clone() {
+                body = body.child(panel_status(StatusTone::Error, error, cx));
+            }
+        }
+
+        // A theme file that would not parse is a panel-level error, so it is
+        // the first thing in the body, as a status row with its reason.
+        for (file, reason) in theme_failures() {
+            body = body.child(panel_status(
+                StatusTone::Error,
+                format!("{file} could not be added: {reason}"),
+                cx,
+            ));
+        }
+
+        // Appearance.
+        let theme_count = ThemeRegistry::global(cx).themes().len();
+        body = body.child(panel_section(
+            "Appearance",
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(6.0))
+                .child(self.theme_selector(cx))
+                .child(
+                    panel_hint(
+                        format!(
+                            "{theme_count} themes from gpui-kit. The chrome and the start \
+                             screen follow the chosen theme; the map keeps its dark field."
+                        ),
+                        cx,
+                    )
+                    .into_any_element(),
+                )
+                .into_any_element(),
+            cx,
+        ));
+
+        // The start screen has no document, so its sheet ends at what is
+        // global: the folders the campaigns are found in, and Apply.
+        if scope == crate::SettingsScope::Global {
+            body = body.child(self.library_roots_section(model, cx));
+            let model_for_apply = model.clone();
+            let apply = Button::new("pw-settings-apply-roots")
+                .primary()
+                .flex_1()
+                .child(chrome_text("Apply"))
+                .accessibility_label("Apply the folders Planeweaver looks in")
+                .on_click(move |_, _, cx| {
+                    model_for_apply.update(cx, |model, cx| {
+                        let _ = model.app.apply_library_roots();
+                        cx.notify();
+                    });
+                })
+                .into_any_element();
+            let model_for_reset = model.clone();
+            let reset = Button::new("pw-settings-reset-roots")
+                .ghost()
+                .flex_1()
+                .child(chrome_text("Reset"))
+                .tooltip("Discard the draft folders and read the screen's own again")
+                .accessibility_label("Reset the folders to the ones in use")
+                .on_click(move |_, _, cx| {
+                    model_for_reset.update(cx, |model, cx| {
+                        model.app.reset_settings_roots();
+                        cx.notify();
+                    });
+                })
+                .into_any_element();
+            return self.panel_card(
+                Panel::Settings,
+                "Settings",
+                body.into_any_element(),
+                Some(panel_footer(vec![apply, reset], cx)),
+                cx,
+            );
+        }
+
+        // Grid: the square size, the two grid switches, and the map's own
+        // size as the context those numbers belong to.
+        let squares_across = if current_grid > 0 {
+            (map_width / current_grid as f32).round().max(1.0) as u32
+        } else {
+            0
+        };
+        let grid_description = if squares_across > 0 {
+            format!("Now {current_grid} px. The grid is {squares_across} squares across the map.")
+        } else {
+            format!("Now {current_grid} px.")
+        };
+        let model_for_dm = model.clone();
+        let model_for_players = model.clone();
+        body = body.child(panel_section(
+            "Grid",
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(8.0))
+                .child(panel_field(
+                    "Square size in pixels",
+                    Input::new(&self.grid_input).into_any_element(),
+                    Some(grid_description),
+                    cx,
+                ))
+                .child(
+                    panel_hint(format!("The map is {map_width} × {map_height} px."), cx)
+                        .into_any_element(),
+                )
+                .child(
+                    Checkbox::new("pw-grid-dm")
+                        .label("Show the grid to the DM")
+                        .checked(grid_to_dm)
+                        .on_change(move |checked, _, cx| {
+                            let checked = *checked;
+                            model_for_dm
+                                .update(cx, |model, _| model.app.settings_grid_to_dm = checked);
+                        }),
+                )
+                .child(
+                    Checkbox::new("pw-grid-players")
+                        .label("Show the grid to the players")
+                        .checked(grid_to_players)
+                        .on_change(move |checked, _, cx| {
+                            let checked = *checked;
+                            model_for_players.update(cx, |model, _| {
+                                model.app.settings_grid_to_players = checked
+                            });
+                        }),
+                )
+                .into_any_element(),
+            cx,
+        ));
+
+        // Measure: one binary, drawn like the two grid binaries above it.
+        let model_for_measure = model.clone();
+        body = body.child(panel_section(
+            "Measure",
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(6.0))
+                .child(
+                    Checkbox::new("pw-measure-metres")
+                        .label("Measure in metres")
+                        .checked(measure_metres)
+                        .on_change(move |checked, _, cx| {
+                            let checked = *checked;
+                            model_for_measure
+                                .update(cx, |model, _| model.app.settings_measure_metres = checked);
+                        }),
+                )
+                .child(
+                    panel_hint(
+                        "One grid square is 5 ft (1.524 m). Off measures in feet; the choice \
+                         is saved with the map's settings.",
+                        cx,
+                    )
+                    .into_any_element(),
+                )
+                .into_any_element(),
+            cx,
+        ));
+
+        // Fog resolution: three equal segments, the current one in primary.
+        let mut presets = div().flex().gap(px(6.0)).w_full();
+        for preset in FogPreset::ALL {
+            let selected = current_preset == Some(preset);
+            let model_for_preset = model.clone();
+            let mut button = Button::new(("pw-fog-preset", preset as usize))
+                .flex_1()
+                .h(px(30.0))
+                .selected(selected)
+                .child(chrome_text(preset.label()))
+                .tooltip(preset.description())
+                .accessibility_label(format!("Fog preset: {}", preset.label()));
+            button = if selected {
+                button.primary()
+            } else {
+                button.outline()
+            };
+            presets = presets.child(button.on_click(move |_, _, cx| {
+                model_for_preset.update(cx, |model, cx| {
+                    model.app.apply_fog_preset(preset);
+                    model.schedule_save_wake(cx);
+                    cx.notify();
+                });
+            }));
+        }
+        let preset_note = match current_preset {
+            Some(preset) => format!("the {} preset", preset.label()),
+            None => "a custom resolution".to_string(),
+        };
+        body = body.child(panel_section(
+            "Fog resolution",
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(6.0))
+                .child(presets)
+                .child(
+                    panel_hint(
+                        format!(
+                            "Now {current_columns} × {current_rows} cells, {preset_note}. Fast \
+                             is a quarter of the map, Balanced half, Sharp the map itself. A \
+                             choice resamples the existing fog once; it is not a stroke and is \
+                             not in Ctrl+Z."
+                        ),
+                        cx,
+                    )
+                    .into_any_element(),
+                )
+                .into_any_element(),
+            cx,
+        ));
+
+        // Token defaults.
+        body = body.child(panel_section(
+            "Tokens",
+            panel_field(
+                "Default size in grid cells",
+                Input::new(&self.token_size_input).into_any_element(),
+                Some(
+                    "For new tokens only. A token already on the map keeps its own size."
+                        .to_string(),
+                ),
+                cx,
+            ),
+            cx,
+        ));
+
+        // The rules the rest of the panel does not set.
+        body = body.child(panel_section(
+            "Rules",
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(6.0))
+                .child(
+                    panel_hint(
+                        "Fog opacity is fixed: 50% for the DM and opaque for the players. It \
+                         is a rule, not a setting.",
+                        cx,
+                    )
+                    .into_any_element(),
+                )
+                .child(
+                    panel_hint(
+                        "Ctrl+Z undoes fog edits. Grid and fog-resolution changes are \
+                         migrations of the document, not fog strokes, and are not in that \
+                         undo.",
+                        cx,
+                    )
+                    .into_any_element(),
+                )
+                .into_any_element(),
+            cx,
+        ));
+
+        // The foot: the only primary in the panel, outside the scroll region so
+        // it is always in the same place.
+        let model_for_apply = model.clone();
+        let apply = Button::new("pw-settings-apply")
+            .primary()
+            .flex_1()
+            .child(chrome_text("Apply"))
+            .accessibility_label("Apply settings")
+            .on_click(move |_, _, cx| {
+                model_for_apply.update(cx, |model, cx| {
+                    model.app.apply_settings();
+                    model.schedule_save_wake(cx);
+                    cx.notify();
+                });
+            })
+            .into_any_element();
+        let model_for_reset = model.clone();
+        let grid_input = self.grid_input.clone();
+        let token_input = self.token_size_input.clone();
+        let reset = Button::new("pw-settings-reset")
+            .ghost()
+            .flex_1()
+            .child(chrome_text("Reset"))
+            .tooltip("Discard the drafts and read the map's saved settings again")
+            .accessibility_label("Reset settings to the map's saved values")
+            .on_click(move |_, window, cx| {
+                let (grid, token) = model_for_reset.update(cx, |model, cx| {
+                    model.app.reset_settings_drafts();
+                    cx.notify();
+                    (
+                        model.app.settings_grid_size.to_string(),
+                        cells_text(TokenSize::from_pixels(
+                            model.app.settings_token_size,
+                            &model.app.document.grid,
+                        )),
+                    )
+                });
+                grid_input.update(cx, |state, cx| state.set_value(&grid, window, cx));
+                token_input.update(cx, |state, cx| state.set_value(&token, window, cx));
+            })
+            .into_any_element();
+        let footer = panel_footer(vec![apply, reset], cx);
+
+        self.panel_card(
+            Panel::Settings,
+            "Settings",
+            body.into_any_element(),
+            Some(footer),
+            cx,
+        )
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum SettingsField {
+    Grid,
+    TokenSize,
+}
+
+impl Model {
+    pub(crate) fn set_settings_field(&mut self, field: SettingsField, text: &str) {
+        let text = text.trim();
+        match field {
+            SettingsField::Grid => {
+                if let Ok(value) = text.parse::<u32>() {
+                    self.app.settings_grid_size = value;
+                }
+            }
+            SettingsField::TokenSize => {
+                if let Ok(value) = text.trim().parse::<f32>() {
+                    // The field is in cells, the same unit a token is
+                    // measured in; the application keeps the pixel diameter
+                    // it has always placed new tokens with.
+                    self.app.settings_token_size =
+                        TokenSize::from_cells(value).diameter(&self.app.document.grid);
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui_kit::{point, size, TestAppContext};
+
+    struct MenuProbe {
+        open: Rc<std::cell::Cell<bool>>,
+    }
+
+    impl Render for MenuProbe {
+        fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let themes: Vec<_> = ThemeRegistry::global(cx)
+                .sorted_themes()
+                .into_iter()
+                .map(|theme| (theme.name.clone(), theme.mode, Rc::clone(theme)))
+                .collect();
+            let active = Theme::global(cx).theme_name().clone();
+            div()
+                .w(px(420.0))
+                .p(px(16.0))
+                .flex()
+                .flex_col()
+                .gap(px(12.0))
+                .child(theme_menu(themes, active, self.open.clone(), cx))
+                .child(
+                    div()
+                        .w_full()
+                        .h(px(30.0))
+                        .debug_selector(|| "pw-after-menu".into()),
+                )
+        }
+    }
+
+    fn draw(cx: &mut gpui_kit::VisualTestContext) {
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+        });
+    }
+
+    #[::core::prelude::v1::test]
+    fn the_theme_menu_overlays_without_moving_the_panel() {
+        let mut app_cx = TestAppContext::single();
+        app_cx.update(gpui_kit::init);
+        app_cx.update(|cx| {
+            load_shipped_themes(cx);
+        });
+        let open = Rc::new(std::cell::Cell::new(false));
+        let (_view, cx) = app_cx.add_window_view({
+            let open = open.clone();
+            move |_window, _cx| MenuProbe { open }
+        });
+        cx.simulate_resize(size(px(440.0), px(400.0)));
+        draw(cx);
+
+        let marker = cx.debug_bounds("pw-after-menu").expect("the panel body");
+        assert!(
+            cx.debug_bounds("pw-theme-menu").is_none(),
+            "the menu starts closed"
+        );
+        let trigger = cx.debug_bounds("pw-theme-trigger").expect("the trigger");
+
+        cx.simulate_click(trigger.center(), Default::default());
+        draw(cx);
+        draw(cx);
+        assert!(open.get(), "the trigger opens the menu");
+        let menu = cx.debug_bounds("pw-theme-menu").expect("the open menu");
+        assert!(cx.debug_bounds("pw-theme-list").is_some());
+        assert!(
+            menu.size.height <= px(320.0),
+            "the menu is bounded, not the whole theme list: {:?}",
+            menu.size
+        );
+        assert_eq!(
+            cx.debug_bounds("pw-after-menu").expect("the panel body"),
+            marker,
+            "opening the menu must not move the panel's content"
+        );
+
+        cx.simulate_click(point(px(4.0), px(4.0)), Default::default());
+        draw(cx);
+        assert!(!open.get(), "a press outside closes the menu");
+        assert!(cx.debug_bounds("pw-theme-menu").is_none());
+        assert_eq!(
+            cx.debug_bounds("pw-after-menu").expect("the panel body"),
+            marker,
+            "closing the menu must not move the panel's content"
+        );
+
+        // The trigger is the first tab stop; Enter on it opens the menu,
+        // whose rows are in a tab group and are buttons of their own.
+        cx.update(|window, cx| window.focus_next(cx));
+        cx.simulate_keystrokes("enter");
+        draw(cx);
+        draw(cx);
+        assert!(open.get(), "Enter on the focused trigger opens the menu");
+        assert!(cx.debug_bounds("pw-theme-menu").is_some());
+    }
+
+    #[::core::prelude::v1::test]
+    fn every_shipped_theme_loads_and_keeps_its_name() {
+        let app_cx = TestAppContext::single();
+        app_cx.update(gpui_kit::init);
+        app_cx.update(|cx| {
+            let failures = load_shipped_themes(cx);
+            assert!(failures.is_empty(), "theme files failed: {failures:?}");
+            let names: Vec<String> = ThemeRegistry::global(cx)
+                .themes()
+                .keys()
+                .map(|name| name.to_string())
+                .collect();
+            // The two defaults plus the 36 themes in gpui-kit's themes/.
+            assert_eq!(names.len(), 38, "registered themes: {names:?}");
+            for expected in [
+                "Default Dark",
+                "Default Light",
+                "Catppuccin Mocha",
+                "Tokyo Night",
+                "Gruvbox Dark",
+                "Solarized Light",
+                "macOS Classic Dark",
+            ] {
+                assert!(
+                    names.iter().any(|name| name == expected),
+                    "{expected} is missing from {names:?}"
+                );
+            }
+        });
+    }
+}

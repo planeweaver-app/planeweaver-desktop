@@ -1,0 +1,47 @@
+[package]
+name = "planeweaver-cast"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.89"
+license = "Apache-2.0"
+publish = false
+description = "Renders the players' view of a Planeweaver map and streams it to a Cast receiver, so the table needs no HDMI cable."
+
+# A deliberately separate workspace, exactly like tools/cast-matrix: the main
+# workspace must keep building on stable Rust and must not grow a dependency on
+# tvpipe (a young crate) in its own lockfile. This tool is not a product crate,
+# so it does not belong in the main workspace either.
+[workspace]
+
+[dependencies]
+# Pinned to the exact version the ADR verified (docs/adr/0005-casting-protocols.md).
+# airplay + cast + player + h264 only. `fairplay` is deliberately NOT enabled:
+# it pulls in tvpipe-fairplay (LGPL-3.0), statically linked, with relinkability
+# obligations. `aac` is also left out: the players get a picture, not sound.
+tvpipe = { version = "=0.4.1", default-features = false, features = ["airplay", "cast", "player", "h264"] }
+# The production model, so "which receiver" means the same thing here as in the
+# application: pw_cast::Receiver / ReceiverKind / Receiver::at_address.
+pw-cast = { path = "../../crates/pw-cast" }
+pw-core = { path = "../../crates/pw-core" }
+pw-viewer = { path = "../../crates/pw-viewer" }
+pw-render = { path = "../../crates/pw-render" }
+pw-store = { path = "../../crates/pw-store" }
+# The headless renderer needs a device. The desktop client creates it from its
+# window; a cast has no window, so this crate creates one without a surface.
+wgpu = "30"
+pollster = "1"
+# To open the map and the token images, with the same formats the app accepts.
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "bmp", "gif", "tiff"] }
+uuid = { version = "1", features = ["v4"] }
+serde_json = "1"
+# To catch SIGINT/SIGTERM and tear the Cast session down instead of vanishing.
+libc = "0.2"
+
+# The built-in H.264 encoder is unusably slow at debug opt-level 0. This is
+# documented by tvpipe itself ("Debug builds"). ring is the crypto backend and
+# is slow for the same reason.
+[profile.dev.package.tvpipe]
+opt-level = 3
+
+[profile.dev.package.ring]
+opt-level = 3

@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Info.plist fragment for a Planeweaver.app bundle. UNVERIFIED: no macOS
+  machine was used; `planeweaver.icns` is packed here by
+  `assets/branding/generate.py` and has not been opened by Finder or
+  `iconutil`. Merge these keys into the bundle's Info.plist and put
+  `assets/icons/planeweaver.icns` at `Contents/Resources/planeweaver.icns`.
+-->
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key>
+  <string>Planeweaver</string>
+  <key>CFBundleDisplayName</key>
+  <string>Planeweaver</string>
+  <key>CFBundleIdentifier</key>
+  <string>com.planeweaver.Planeweaver</string>
+  <key>CFBundleExecutable</key>
+  <string>planeweaver</string>
+  <key>CFBundleIconFile</key>
+  <string>planeweaver.icns</string>
+  <key>CFBundlePackageType</key>
+  <string>APPL</string>
+  <key>CFBundleShortVersionString</key>
+  <string>0.1.0</string>
+  <key>CFBundleVersion</key>
+  <string>0.1.0</string>
+  <key>LSMinimumSystemVersion</key>
+  <string>11.0</string>
+  <key>NSHighResolutionCapable</key>
+  <true/>
+  <key>NSPrincipalClass</key>
+  <string>NSApplication</string>
+</dict>
+</plist>

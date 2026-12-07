@@ -1,0 +1,76 @@
+{
+  "schema": "cast-matrix/manual-result/v1",
+  "receiver_model": "google-tv",
+  "description": "A real Google TV / Android TV device with Chromecast built in (Cast Streaming). Reported by the tester as 'Smart Projector'.",
+  "tester": "the user, by plugging the device in",
+  "date": "2026-11-30",
+  "environment": {
+    "os": "Linux 7.3.6-3-cachyos, Wayland/niri",
+    "host": "192.168.1.24 (eno1), 192.168.1.0/24",
+    "network": "the device answered at 192.168.1.51 on the Cast port 8009. A raw SSDP sweep for ssdp:all returned no responder at all, and tvpipe's _googlecast._tcp query (an ephemeral-port legacy-unicast resolver) returned nothing, so this harness's discovery found nothing while unicast worked. Measured again on 2026-12-06: the network does not block mDNS. avahi-browse lists the device, and the same _googlecast._tcp PTR query sent from source port 5353 is answered immediately; the device ignores the legacy-unicast form. planeweaver-cast now browses from 5353 and finds it; this harness still browses through tvpipe.",
+    "tvpipe": "0.4.1",
+    "harness": "tools/cast-matrix, with the --reconnect option added for this sitting"
+  },
+  "status": "partial",
+  "checks": {
+    "discovery": {
+      "result": "fail",
+      "notes": "This harness's `discover` finds nothing, because tvpipe asks from an ephemeral port and the device ignores that legacy-unicast form; no receiver answers a raw SSDP sweep for ssdp:all either. The device is nevertheless reachable by unicast at 192.168.1.51, and the harness takes an address as a target. Follow-up on 2026-12-06: mDNS is not blocked on this network (avahi-browse lists the device, and a query from source port 5353 is answered immediately), and planeweaver-cast now browses from 5353, so the product's Share > Chromecast tab does read the name 'Smart Projector'. The harness itself still needs the address."
+    },
+    "connect": {
+      "result": "pass",
+      "notes": "Cast Streaming connected. `connected: true`, `connected_after_ms` 375 to 1202 across three runs, `receivers[0].state` = \"connected\", `code` and `error` null, `end_reason` = \"eof\". The 20-second run: 601 frames written, 601 queued, 0 dropped by the writer, 29.1 fps sustained, 3.4 MB of video."
+    },
+    "picture": {
+      "result": "pending",
+      "notes": "The receiver accepted the session and the frames were pushed (550 pushed, 5 dropped by the device's own queue), but nobody has watched the television. This needs eyes: run the session and look at the projector for the moving gradient and the vertical bars, sharp at 1280x720."
+    },
+    "latency": {
+      "result": "pass",
+      "notes": "`delay_ms` 300, and the session connected in 375-1202 ms. The end-to-end delay (pointer to photon) is not measured, because that needs the projector and a camera."
+    },
+    "audio": {
+      "result": "not applicable",
+      "notes": "The harness sends video only: `audio_frames` is 0 and there is no audio track in the stream. The existing application casts video without audio, so the row does not apply."
+    },
+    "reconnect": {
+      "result": "pending",
+      "notes": "The row only a TV proves: a television sleeps, and a dongle does not. The harness has the option now (--reconnect SECS, a 40-second run with a 20-second reconnect window stayed connected with 1201 frames and none dropped), but the network could not be dropped mid-session: dropping an interface needs root, and no firewall rule could be added without it. So the reconnect path is enabled and exercised, but the drop itself was not made."
+    },
+    "pairing": {
+      "result": "not applicable",
+      "notes": "Cast Streaming needs no PIN. The device paired without one."
+    },
+    "network_drop": {
+      "result": "pending",
+      "notes": "The same reason: the network could not be interrupted during a session. The device's own queue did drop 5 of 550 pushed frames over 19 seconds, all of them 'dropped_waiting' - the receiver's backpressure, not a network loss."
+    },
+    "teardown": {
+      "result": "pass",
+      "notes": "The session ended cleanly with `end_reason` = \"eof\" and no error."
+    }
+  },
+  "failure_modes": {
+    "url_playback_only": {
+      "applicable": false,
+      "observed": "no",
+      "notes": "The device took a Cast Streaming session, so it is not a URL-only receiver. That was the first thing to check: a Google TV with only the Cast receiver app reports url_playback_only and would have refused this session."
+    },
+    "fairplay_required": {
+      "applicable": false,
+      "observed": "no",
+      "notes": "Cast Streaming does not use FairPlay; that is the AirPlay path."
+    },
+    "pin_pairing": {
+      "applicable": false,
+      "observed": "no",
+      "notes": "No PIN was asked for."
+    },
+    "mid-session_drop": {
+      "applicable": true,
+      "observed": "pending",
+      "notes": "The device dropped 5 of 550 pushed frames over 19 seconds, all of them \"dropped_waiting\": the device's queue was not ready. That is the receiver's own backpressure, not a network loss, and it is what the drop counters are for. A real network drop has not been tested."
+    }
+  },
+  "overall_notes": "The Cast Streaming path works against a real Google TV / Android TV: it connects in under a second, holds 29 fps at 1280x720 with nothing dropped by the writer, and tears down cleanly. The row is partial because two of its checks need a person looking at the television - the picture itself, and the reconnect after the projector sleeps - and because the network could not be dropped mid-session without root. One finding is worth carrying into the product: this harness's tvpipe browse (ephemeral source port) does not reach this device, so the receiver has to be selectable by address. Follow-up on 2026-12-06: the device ignores legacy-unicast queries rather than the network dropping mDNS; planeweaver-cast now asks from source port 5353 and finds the name 'Smart Projector'. The harness grew a --reconnect option for this sitting: tvpipe's reconnect window, which is what tests a receiver that drops out and comes back."
+}

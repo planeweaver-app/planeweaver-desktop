@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Planeweaver
+GenericName=Map Projection Tool
+Comment=Project tabletop battle maps and their fog to a second screen
+Exec=planeweaver %f
+Icon=planeweaver
+Terminal=false
+StartupNotify=true
+StartupWMClass=planeweaver
+Categories=Graphics;2DGraphics;RasterGraphics;
+Keywords=map;rpg;tabletop;projector;fog;dungeon;
+MimeType=image/png;image/jpeg;image/webp;image/bmp;image/gif;image/tiff;

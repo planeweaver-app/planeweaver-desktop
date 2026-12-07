@@ -1,0 +1,890 @@
+//! The start screen's methods on the application: opening it, the modal
+//! actions, and the one keyboard model that knows about both.
+//!
+//! These are thin translations from the shell's clicks and keys to the
+//! window-free state in [`super::HomeState`], its [`super::PathRequest`] and
+//! [`super::form::CampaignForm`]. Keeping them here leaves `mod.rs` to the
+//! campaign state and the screen's own list.
+
+use super::*;
+use std::path::{Path, PathBuf};
+
+impl App {
+    /// Become the start screen, reading the library the environment selects.
+    ///
+    /// The editor is what [`App::new`] builds; a shell that was started with
+    /// no map to show calls this instead. The document underneath is left
+    /// exactly as it was, so a map can still be opened from the cards.
+    pub fn open_home(&mut self) {
+        self.show_home(HomeState::load());
+    }
+
+    /// Become the start screen over a given campaign library.
+    pub fn open_home_with(&mut self, library: pw_store::library::CampaignLibrary) {
+        self.show_home(HomeState::new(library));
+    }
+
+    fn show_home(&mut self, home: HomeState) {
+        // The screen and the editor's library panel then read the same
+        // roots, thumbnail cache and import rules; opening a map from here
+        // never re-reads the configuration behind the screen's back.
+        self.campaign_library = Some(home.library.clone());
+        self.screen = Screen::Home;
+        self.home = Some(home);
+        self.close_panels();
+    }
+
+    /// Whether the start screen is the window.
+    pub fn is_home(&self) -> bool {
+        self.screen == Screen::Home
+    }
+
+    /// The start screen's state, when it is the window.
+    pub fn home(&self) -> Option<&HomeState> {
+        self.home.as_ref()
+    }
+
+    /// The start screen's state, for a field to change.
+    pub fn home_mut(&mut self) -> Option<&mut HomeState> {
+        self.home.as_mut()
+    }
+
+    /// Scan the campaign library again.
+    pub fn refresh_home(&mut self) {
+        if let Some(home) = self.home.as_mut() {
+            home.refresh();
+        }
+    }
+
+    /// Put the highlight on one card.
+    pub fn set_home_selection(&mut self, index: usize) {
+        if let Some(home) = self.home.as_mut() {
+            home.select(index);
+        }
+    }
+
+    /// Put the highlight on a card by the row it names.
+    pub fn home_select_row(&mut self, row: HomeRow) {
+        if let Some(home) = self.home.as_mut() {
+            if let Some(index) = home.rows.iter().position(|candidate| *candidate == row) {
+                home.select(index);
+            }
+        }
+    }
+
+    /// Move the highlight by `delta` cards.
+    pub fn home_move(&mut self, delta: isize) {
+        if let Some(home) = self.home.as_mut() {
+            home.move_selection(delta);
+        }
+    }
+
+    /// Open one campaign: its maps, characters and notes become the screen.
+    pub fn home_open_campaign(&mut self, index: usize) -> bool {
+        self.home
+            .as_mut()
+            .is_some_and(|home| home.open_campaign(index))
+    }
+
+    /// Open the campaign a path names, when the scan has it.
+    ///
+    /// The editor uses this on its way home: a DM who was painting a map of
+    /// a campaign comes back to that campaign, not to a bare list.
+    pub fn home_open_campaign_path(&mut self, path: &Path) -> bool {
+        let Some(home) = self.home.as_mut() else {
+            return false;
+        };
+        let Some(index) = home.campaign_position(path) else {
+            return false;
+        };
+        home.open_campaign(index)
+    }
+
+    /// Put the map cards' highlight on the map a path names, when the open
+    /// campaign holds it.
+    ///
+    /// The editor uses this on its way home: the DM comes back to the map
+    /// they were painting, not to the first card in the folder.
+    pub fn home_select_path(&mut self, path: &Path) -> bool {
+        let Some(home) = self.home.as_mut() else {
+            return false;
+        };
+        let index = home
+            .rows
+            .iter()
+            .position(|row| home.map(*row).is_some_and(|map| same_path(&map.path, path)));
+        match index {
+            Some(index) => {
+                home.select(index);
+                home.set_focus(HomeFocus::Cards);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Open the campaign the campaign list is pointing at.
+    pub fn home_open_selected_campaign(&mut self) -> bool {
+        self.home
+            .as_mut()
+            .is_some_and(HomeState::open_selected_campaign)
+    }
+
+    /// Close the open campaign and show the list on its own.
+    pub fn home_close_campaign(&mut self) {
+        if let Some(home) = self.home.as_mut() {
+            home.close_campaign();
+            home.notice = None;
+        }
+    }
+
+    /// Show one of the open campaign's collections.
+    pub fn home_set_section(&mut self, section: HomeSection) {
+        if let Some(home) = self.home.as_mut() {
+            home.set_section(section);
+        }
+    }
+
+    /// Move the section tab by one.
+    pub fn home_move_section(&mut self, delta: isize) {
+        if let Some(home) = self.home.as_mut() {
+            home.move_section(delta);
+        }
+    }
+
+    /// Step the keyboard group.
+    pub fn home_focus_next(&mut self, backwards: bool) {
+        if let Some(home) = self.home.as_mut() {
+            home.focus_next(backwards);
+        }
+    }
+
+    /// Put the arrows on one group.
+    pub fn home_set_focus(&mut self, focus: HomeFocus) {
+        if let Some(home) = self.home.as_mut() {
+            home.set_focus(focus);
+        }
+    }
+
+    /// Move the campaign list's highlight by one.
+    pub fn home_move_campaign(&mut self, delta: isize) {
+        if let Some(home) = self.home.as_mut() {
+            home.move_campaign(delta);
+        }
+    }
+
+    /// Point the campaign list at one row.
+    pub fn home_select_campaign(&mut self, index: usize) {
+        if let Some(home) = self.home.as_mut() {
+            home.select_campaign(index);
+        }
+    }
+
+    /// Whether the start screen has a modal in front.
+    pub fn home_modal_open(&self) -> bool {
+        self.home.as_ref().is_some_and(HomeState::is_modal_open)
+    }
+
+    /// Show the new-campaign form with a fresh draft.
+    pub fn home_open_campaign_form(&mut self) {
+        if let Some(home) = self.home.as_mut() {
+            home.open_campaign_form();
+        }
+    }
+
+    /// Open the Settings sheet over the start screen.
+    pub fn home_open_settings(&mut self) {
+        self.open_home_settings();
+    }
+
+    /// The library roots the global Settings sheet is editing.
+    pub fn home_settings_roots(&self) -> &[PathBuf] {
+        &self.settings_roots
+    }
+
+    /// Which sections the sheet draws.
+    pub fn settings_scope(&self) -> SettingsScope {
+        self.settings_scope
+    }
+
+    /// Open one campaign's overflow menu.
+    pub fn home_open_campaign_menu(&mut self, index: usize) -> bool {
+        self.home
+            .as_mut()
+            .is_some_and(|home| home.open_campaign_menu(index))
+    }
+
+    /// Open one map card's overflow menu.
+    pub fn home_open_map_menu(&mut self, row: HomeRow) -> bool {
+        self.home
+            .as_mut()
+            .is_some_and(|home| home.open_map_menu(row))
+    }
+
+    /// Open the overflow menu for whatever the keyboard is on.
+    pub fn home_open_selected_menu(&mut self) -> bool {
+        let Some(home) = self.home.as_ref() else {
+            return false;
+        };
+        match home.focus() {
+            HomeFocus::Cards => home
+                .rows
+                .get(home.selection)
+                .copied()
+                .is_some_and(|row| self.home_open_map_menu(row)),
+            _ => self.home_open_campaign_menu(home.campaign_selection),
+        }
+    }
+
+    /// Dismiss the open menu.
+    pub fn home_close_menu(&mut self) {
+        if let Some(home) = self.home.as_mut() {
+            home.close_menu();
+        }
+    }
+
+    /// Move between the top bar's Settings and New campaign controls.
+    pub fn home_move_action(&mut self, delta: isize) {
+        if let Some(home) = self.home.as_mut() {
+            home.move_action(delta);
+        }
+    }
+
+    /// Ask to delete the selected map card.
+    pub fn home_confirm_delete_map(&mut self, row: HomeRow) -> bool {
+        self.home
+            .as_mut()
+            .is_some_and(|home| home.open_delete_map_confirm(row))
+    }
+
+    /// Ask to delete one campaign, gated on its typed name.
+    pub fn home_confirm_delete_campaign(&mut self, index: usize) -> bool {
+        self.home
+            .as_mut()
+            .is_some_and(|home| home.open_delete_campaign_confirm(index))
+    }
+
+    /// Record what the confirmation's typed-name field holds.
+    pub fn home_set_confirm_typed(&mut self, text: &str) {
+        if let Some(home) = self.home.as_mut() {
+            home.set_confirm_typed(text);
+        }
+    }
+
+    /// Run the confirmation in front, if its button is enabled.
+    pub fn home_confirm_delete(&mut self) -> Result<(), String> {
+        let Some(confirm) = self.home.as_ref().and_then(|home| home.confirm.clone()) else {
+            return Err("nothing is waiting to be deleted".to_string());
+        };
+        if !confirm.typed_matches() {
+            return Err("type the campaign's name to confirm".to_string());
+        }
+        if let Some(path) = confirm.map_path() {
+            let entry = self
+                .home
+                .as_ref()
+                .and_then(|home| {
+                    home.campaigns()
+                        .iter()
+                        .find(|campaign| same_path(&campaign.path, confirm.campaign()))
+                })
+                .cloned();
+            let Some(entry) = entry else {
+                return Err("that campaign is no longer in the list".to_string());
+            };
+            let result = self.library_delete_map_in(&entry, path);
+            match result {
+                Ok(message) => {
+                    if let Some(home) = self.home.as_mut() {
+                        home.confirm = None;
+                        home.notice = Some(message);
+                        home.error = None;
+                        home.refresh();
+                    }
+                    Ok(())
+                }
+                Err(error) => {
+                    if let Some(home) = self.home.as_mut() {
+                        home.error = Some(error.clone());
+                    }
+                    Err(error)
+                }
+            }
+        } else {
+            let result = self
+                .home
+                .as_mut()
+                .expect("the confirmation came from the start screen")
+                .delete_confirmed_campaign();
+            self.finish_home_action(result)
+        }
+    }
+
+    /// Put one trashed map of the open campaign back.
+    pub fn home_restore_map(&mut self, id: &str) -> Result<(), String> {
+        let Some(campaign) = self
+            .home
+            .as_ref()
+            .and_then(|home| home.opened_campaign().cloned())
+        else {
+            return Err("open a campaign before restoring a map".to_string());
+        };
+        let result = self.library_restore_in(&campaign, id);
+        match result {
+            Ok(message) => {
+                if let Some(home) = self.home.as_mut() {
+                    home.notice = Some(message);
+                    home.error = None;
+                    home.refresh();
+                }
+                Ok(())
+            }
+            Err(error) => {
+                if let Some(home) = self.home.as_mut() {
+                    home.error = Some(error.clone());
+                }
+                Err(error)
+            }
+        }
+    }
+
+    /// Open the rename form for one campaign.
+    pub fn home_open_rename(&mut self, index: usize) -> bool {
+        self.home
+            .as_mut()
+            .is_some_and(|home| home.open_rename_campaign(index))
+    }
+
+    /// Record what the rename form's field holds.
+    pub fn home_set_rename_name(&mut self, name: &str) {
+        if let Some(home) = self.home.as_mut() {
+            home.set_rename_name(name);
+        }
+    }
+
+    /// Rename the campaign the form names.
+    pub fn home_submit_rename(&mut self) -> Result<(), String> {
+        let result = self
+            .home
+            .as_mut()
+            .ok_or("the start screen is not showing")?
+            .rename_campaign();
+        self.finish_home_action(result)
+    }
+
+    /// The folder of one campaign in the list, for the file manager.
+    pub fn home_campaign_folder(&self, index: usize) -> Option<PathBuf> {
+        self.home
+            .as_ref()?
+            .campaigns()
+            .get(index)
+            .map(|campaign| campaign.path.clone())
+    }
+
+    /// The file of one map card, for the file manager.
+    pub fn home_map_file(&self, row: HomeRow) -> Option<PathBuf> {
+        self.home.as_ref()?.map(row).map(|map| map.path.clone())
+    }
+
+    /// The open campaign's trash, newest first.
+    pub fn home_trash(&self) -> Vec<pw_store::library::TrashEntry> {
+        let Some(home) = self.home.as_ref() else {
+            return Vec::new();
+        };
+        home.opened_campaign()
+            .map(|campaign| home.library.trash(campaign))
+            .unwrap_or_default()
+    }
+
+    /// Close the form or the dialog fallback without doing anything.
+    pub fn home_close_modal(&mut self) {
+        if let Some(home) = self.home.as_mut() {
+            home.close_modal();
+        }
+    }
+
+    /// The new-campaign draft, when the start screen is up.
+    pub fn home_form(&self) -> Option<&CampaignForm> {
+        self.home.as_ref().map(|home| &home.form)
+    }
+
+    /// Set the form's name. Typing clears the previous error.
+    pub fn home_form_set_name(&mut self, name: &str) {
+        if let Some(home) = self.home.as_mut() {
+            home.form.name = name.to_string();
+            home.form.error = None;
+        }
+    }
+
+    /// Create the campaign the form describes, reporting failures in the form.
+    pub fn home_form_create(&mut self) -> Result<(), String> {
+        let Some(home) = self.home.as_mut() else {
+            return Err("the start screen is not showing".to_string());
+        };
+        match home.create_campaign() {
+            Ok(_) => Ok(()),
+            Err(error) => {
+                if let Some(home) = self.home.as_mut() {
+                    home.form.error = Some(error.clone());
+                }
+                Err(error)
+            }
+        }
+    }
+
+    /// Ask the shell to open the system file dialog for `target`.
+    ///
+    /// The application records the request and returns its id; the shell
+    /// opens the operating system's dialog and reports the answer back with
+    /// `home_path_chosen`, `home_path_cancelled` or `home_path_unavailable`.
+    pub fn home_request_path(&mut self, target: PathTarget) -> Option<u64> {
+        self.home
+            .as_mut()
+            .map(|home| home.begin_path_request(target))
+    }
+
+    /// The dialog request the shell should be opening.
+    pub fn home_pending_path(&self) -> Option<&PathRequest> {
+        self.home.as_ref()?.path()
+    }
+
+    /// Whether the dialog is still out.
+    pub fn home_path_opening(&self) -> bool {
+        self.home.as_ref().is_some_and(HomeState::path_is_opening)
+    }
+
+    /// Finish the request with the path the system dialog returned.
+    ///
+    /// A result for a request that is no longer in front (a dialog that was
+    /// cancelled or replaced) changes nothing.
+    pub fn home_path_chosen(&mut self, id: u64, path: &Path) -> Result<(), String> {
+        let request = {
+            let Some(home) = self.home.as_mut() else {
+                return Err("the start screen is not showing".to_string());
+            };
+            let Some(request) = home.take_path(id) else {
+                return Ok(());
+            };
+            if let Err(error) = path::check_path(request.kind, path) {
+                home.reject_path(request, path, error.clone());
+                return Err(error);
+            }
+            request
+        };
+        match request.target {
+            PathTarget::CampaignFormMaps => {
+                if let Some(home) = self.home.as_mut() {
+                    home.form.maps_source = path.display().to_string();
+                    home.form.error = None;
+                    home.form_open = true;
+                }
+                Ok(())
+            }
+            PathTarget::LibraryRoot => {
+                self.settings_add_root(path);
+                Ok(())
+            }
+            PathTarget::ImportNewCampaign => {
+                let result = self
+                    .home
+                    .as_mut()
+                    .expect("the request came from the start screen")
+                    .import_new_from(path);
+                self.finish_home_action(result)
+            }
+            PathTarget::ImportIntoCampaign(campaign) => {
+                let result = self
+                    .home
+                    .as_mut()
+                    .expect("the request came from the start screen")
+                    .import_into_path(campaign, path);
+                self.finish_home_action(result)
+            }
+            PathTarget::ImportImageNewCampaign => {
+                let result = self
+                    .home
+                    .as_mut()
+                    .expect("the request came from the start screen")
+                    .import_new_from(path);
+                self.finish_home_action(result)
+            }
+            PathTarget::ImportImageIntoOpened => {
+                let result = self
+                    .home
+                    .as_mut()
+                    .expect("the request came from the start screen")
+                    .import_image_into_opened(path);
+                self.finish_home_action(result)
+            }
+            PathTarget::OpenMap => self.home_open_path(path),
+        }
+    }
+
+    /// Take an OpenMap dialog result for the shell to load in the
+    /// background.
+    ///
+    /// Returns `None` when the pending request is for another target, so
+    /// the caller can hand it to [`App::home_path_chosen`] unchanged. The
+    /// path is validated and the request is cleared here, exactly as the
+    /// synchronous path does.
+    pub fn home_take_open_map(&mut self, id: u64, path: &Path) -> Result<Option<PathBuf>, String> {
+        let Some(home) = self.home.as_mut() else {
+            return Ok(None);
+        };
+        let is_open_map = home
+            .path
+            .as_ref()
+            .is_some_and(|request| request.id == id && request.target == PathTarget::OpenMap);
+        if !is_open_map {
+            return Ok(None);
+        }
+        let Some(request) = home.take_path(id) else {
+            return Ok(None);
+        };
+        if let Err(error) = path::check_path(request.kind, path) {
+            home.reject_path(request, path, error.clone());
+            return Err(error);
+        }
+        Ok(Some(path.to_path_buf()))
+    }
+
+    /// Take the typed fallback when it is opening a map.
+    ///
+    /// The dialog's typed path is the third way into the editor (the
+    /// library and the cards are the others), and it goes through the same
+    /// background load as the other two.
+    pub fn home_take_typed_open_map(&mut self) -> Result<Option<PathBuf>, String> {
+        let Some(home) = self.home.as_mut() else {
+            return Ok(None);
+        };
+        let is_open_map = home
+            .path
+            .as_ref()
+            .is_some_and(|request| request.target == PathTarget::OpenMap);
+        if !is_open_map {
+            return Ok(None);
+        }
+        let path = match home.typed_path_candidate() {
+            Ok(path) => path,
+            Err(error) => {
+                home.set_typed_error(error.clone());
+                return Err(error);
+            }
+        };
+        let Some(id) = home.typed_path_id() else {
+            return Err("the system dialog is not asking for a path".to_string());
+        };
+        self.home_take_open_map(id, &path)
+    }
+
+    /// The system dialog was cancelled: change nothing.
+    pub fn home_path_cancelled(&mut self, id: u64) {
+        if let Some(home) = self.home.as_mut() {
+            home.clear_path(id);
+        }
+    }
+
+    /// The system dialog could not open: say why and show its typed fallback.
+    pub fn home_path_unavailable(&mut self, id: u64, reason: &str) {
+        if let Some(home) = self.home.as_mut() {
+            home.mark_path_unavailable(id, reason);
+        }
+    }
+
+    /// What the fallback field holds.
+    pub fn home_set_typed_path(&mut self, text: &str) {
+        if let Some(home) = self.home.as_mut() {
+            home.set_typed_path(text);
+        }
+    }
+
+    /// Accept the typed path when the dialog could not open.
+    pub fn home_accept_typed_path(&mut self) -> Result<(), String> {
+        let Some(home) = self.home.as_mut() else {
+            return Err("the start screen is not showing".to_string());
+        };
+        let path = match home.typed_path_candidate() {
+            Ok(path) => path,
+            Err(error) => {
+                home.set_typed_error(error.clone());
+                return Err(error);
+            }
+        };
+        let Some(id) = home.typed_path_id() else {
+            return Err("the system dialog is not asking for a path".to_string());
+        };
+        self.home_path_chosen(id, &path)
+    }
+
+    fn finish_home_action(&mut self, result: Result<String, String>) -> Result<(), String> {
+        match result {
+            Ok(_) => {
+                if let Some(home) = self.home.as_mut() {
+                    home.error = None;
+                }
+                Ok(())
+            }
+            Err(error) => {
+                if let Some(home) = self.home.as_mut() {
+                    home.error = Some(error.clone());
+                }
+                Err(error)
+            }
+        }
+    }
+
+    pub fn set_home_error(&mut self, error: String) {
+        if let Some(home) = self.home.as_mut() {
+            home.error = Some(error);
+        }
+    }
+
+    /// Open a map by path and become the editor; a failure stays on the
+    /// start screen and is reported where the choice was made.
+    pub fn home_open_path(&mut self, path: &Path) -> Result<(), String> {
+        let loaded = match crate::library::load_map_for_open(path, self.document.grid.square_size) {
+            Ok(loaded) => loaded,
+            Err(error) => {
+                self.set_home_error(error.clone());
+                return Err(error);
+            }
+        };
+        self.adopt_loaded(path, loaded, true);
+        Ok(())
+    }
+
+    /// Open the highlighted map, and become the editor.
+    ///
+    /// A map that will not open leaves the start screen exactly where it was
+    /// and reports why; the transition only happens after the document has
+    /// been loaded.
+    pub fn open_home_map(&mut self) -> Result<(), String> {
+        let path = self
+            .home
+            .as_ref()
+            .and_then(HomeState::selected_path)
+            .map(Path::to_path_buf)
+            .ok_or_else(|| "no maps to open".to_string())?;
+        self.home_open_path(&path)
+    }
+
+    /// Import the folder an old caller put in `import_source` as a new
+    /// campaign.
+    pub fn home_import_new(&mut self) -> Result<String, String> {
+        let source = self
+            .home
+            .as_ref()
+            .map(|home| PathBuf::from(home.import_source.trim()))
+            .filter(|path| !path.as_os_str().is_empty())
+            .ok_or("type the folder to import first")?;
+        let result = self
+            .home
+            .as_mut()
+            .expect("the source came from the start screen")
+            .import_new(&source);
+        if let Err(error) = &result {
+            if let Some(home) = self.home.as_mut() {
+                home.error = Some(error.clone());
+            }
+        }
+        result
+    }
+
+    /// Import the folder an old caller put in `import_source` into one
+    /// campaign.
+    pub fn home_import_into(&mut self, campaign: usize) -> Result<String, String> {
+        let source = self
+            .home
+            .as_ref()
+            .map(|home| PathBuf::from(home.import_source.trim()))
+            .filter(|path| !path.as_os_str().is_empty())
+            .ok_or("type the folder to import first")?;
+        let result = self
+            .home
+            .as_mut()
+            .expect("the source came from the start screen")
+            .import_into(campaign, &source);
+        if let Err(error) = &result {
+            if let Some(home) = self.home.as_mut() {
+                home.error = Some(error.clone());
+            }
+        }
+        result
+    }
+
+    /// The start screen's whole keyboard model.
+    ///
+    /// Only navigation, opening, the screen's three actions, the modal in
+    /// front and quitting exist here. Every editing key is deliberately
+    /// absent, so the map's fog cannot change while the start screen is what
+    /// the DM is looking at.
+    ///
+    /// The screen keeps one focus handle and moves a group between the
+    /// campaign list, the tabs and the map cards; Tab steps the groups, the
+    /// arrows move inside the one that has them, and Enter acts on its
+    /// selected row. The importing and opening actions have their own keys,
+    /// so they are never mouse-only.
+    pub fn handle_home_key(&mut self, code: Key) -> bool {
+        // While the native dialog is out, the application window must not
+        // move its own selection behind the dialog.
+        if self.home_path_opening() {
+            return false;
+        }
+        // The Settings sheet owns Escape and its own key while it is open;
+        // nothing behind it moves.
+        if self.settings_open {
+            if matches!(code, Key::Escape | Key::Comma) {
+                self.close_settings();
+            }
+            return false;
+        }
+        let confirmation = self.home.as_ref().and_then(|home| home.confirm.clone());
+        if let Some(confirm) = confirmation {
+            match code {
+                Key::Escape => self.home_close_modal(),
+                Key::Enter if confirm.typed_matches() => {
+                    let _ = self.home_confirm_delete();
+                }
+                _ => {}
+            }
+            return false;
+        }
+        if self.home.as_ref().is_some_and(|home| home.rename.is_some()) {
+            match code {
+                Key::Escape => self.home_close_modal(),
+                Key::Enter => {
+                    let _ = self.home_submit_rename();
+                }
+                _ => {}
+            }
+            return false;
+        }
+        if self.home.as_ref().is_some_and(|home| home.menu.is_some()) {
+            if code == Key::Escape {
+                self.home_close_menu();
+                return false;
+            }
+            // A menu dismisses on any other key, and that key then acts on
+            // the screen, exactly as a press outside would.
+            self.home_close_menu();
+        }
+        if self.home_modal_open() {
+            let typed_fallback = self
+                .home
+                .as_ref()
+                .and_then(HomeState::path)
+                .is_some_and(PathRequest::is_unavailable);
+            match code {
+                Key::Escape => self.home_close_modal(),
+                Key::Enter => {
+                    if typed_fallback {
+                        let _ = self.home_accept_typed_path();
+                    } else if self.home.as_ref().is_some_and(HomeState::form_is_open) {
+                        let _ = self.home_form_create();
+                    }
+                }
+                _ => {}
+            }
+            return false;
+        }
+        let Some((focus, campaign_open, has_maps, section, action)) =
+            self.home.as_ref().map(|home| {
+                (
+                    home.focus,
+                    home.is_campaign_open(),
+                    !home.rows.is_empty(),
+                    home.section(),
+                    home.action(),
+                )
+            })
+        else {
+            return false;
+        };
+        match code {
+            Key::Q => return true,
+            Key::Escape => {
+                if campaign_open {
+                    self.home_close_campaign();
+                } else {
+                    return true;
+                }
+            }
+            Key::Tab => self.home_focus_next(false),
+            Key::ArrowLeft | Key::ArrowUp | Key::ArrowRight | Key::ArrowDown => {
+                let backwards = matches!(code, Key::ArrowLeft | Key::ArrowUp);
+                let delta = if backwards { -1 } else { 1 };
+                match focus {
+                    HomeFocus::Actions => self.home_move_action(delta),
+                    HomeFocus::Campaigns => self.home_move_campaign(delta),
+                    HomeFocus::Sections => self.home_move_section(delta),
+                    HomeFocus::Cards => self.home_move(delta),
+                }
+            }
+            Key::Enter => match focus {
+                HomeFocus::Actions => {
+                    if action == 0 {
+                        self.home_open_settings();
+                    } else {
+                        self.home_open_campaign_form();
+                    }
+                }
+                HomeFocus::Campaigns => {
+                    self.home_open_selected_campaign();
+                }
+                HomeFocus::Sections => {
+                    if section == HomeSection::Maps && has_maps {
+                        self.home_set_focus(HomeFocus::Cards);
+                    }
+                }
+                HomeFocus::Cards => {
+                    let _ = self.open_home_map();
+                }
+            },
+            // The Settings entry. The editor's own `,` never sees a key while
+            // the start screen is up, so the screen handles it here.
+            Key::Comma => self.home_open_settings(),
+            // Rename the campaign the rail points at.
+            Key::F2 => {
+                let index = self
+                    .home
+                    .as_ref()
+                    .map(|home| home.campaign_selection)
+                    .unwrap_or(0);
+                self.home_open_rename(index);
+            }
+            // Delete the selected map card, never a file behind a menu.
+            Key::Delete if focus == HomeFocus::Cards => {
+                if let Some(row) = self
+                    .home
+                    .as_ref()
+                    .and_then(|home| home.rows.get(home.selection).copied())
+                {
+                    self.home_confirm_delete_map(row);
+                }
+            }
+            // The context menu key, and Shift+F10, open the overflow menu of
+            // the group the keyboard is on.
+            Key::F10 if self.modifiers.shift => {
+                self.home_open_selected_menu();
+            }
+            Key::ContextMenu => {
+                self.home_open_selected_menu();
+            }
+            // The screen's actions, each with a key so none is mouse-only.
+            Key::N => self.home_open_campaign_form(),
+            Key::O => {
+                self.home_request_path(PathTarget::OpenMap);
+            }
+            Key::I => {
+                let target = if campaign_open {
+                    PathTarget::ImportImageIntoOpened
+                } else {
+                    PathTarget::ImportImageNewCampaign
+                };
+                self.home_request_path(target);
+            }
+            _ => {}
+        }
+        false
+    }
+}

@@ -1,0 +1,2814 @@
+//! The start screen's drawing: the campaign list, the open campaign's
+//! header and tabs, its maps, characters and notes, and the bottom hint.
+//!
+//! It reads one [`super::HomeSnapshot`] per frame and draws it with the
+//! theme's own tokens. Every control is labelled for assistive technology,
+//! and every essential action also has a key (Tab, the arrows, Enter, N, O,
+//! I, Escape), because the screen keeps one focus handle and moves a group
+//! between the list, the tabs and the cards.
+
+use super::*;
+use crate::{CampaignForm, HomeFocus, HomeSection, PathRequest, PathTarget};
+use std::path::{Path, PathBuf};
+
+/// One campaign as the list on the left draws it.
+struct CampaignLine {
+    name: String,
+    meta: String,
+    kind: pw_store::library::CampaignKind,
+    /// The scan could not find this campaign's folder. The row is a memory
+    /// of what was open, drawn greyed with a warning icon.
+    missing: bool,
+}
+
+/// One map card of the open campaign.
+struct MapLine {
+    row: crate::HomeRow,
+    name: String,
+    meta: String,
+}
+
+/// One character row.
+struct CharacterLine {
+    name: String,
+    initials: String,
+    detail: String,
+}
+
+/// One note row.
+struct NoteLine {
+    title: String,
+    excerpt: String,
+}
+
+/// The open campaign's identity and counts, for its header.
+struct OpenedLine {
+    name: String,
+    kind: &'static str,
+    folder: String,
+    /// The folder itself, for Reveal in file manager.
+    path: PathBuf,
+    maps: usize,
+    characters: usize,
+    notes: usize,
+}
+
+/// The campaign whose folder the last scan could not find.
+struct MissingLine {
+    name: String,
+    folder: String,
+}
+
+/// One trashed map, for the Recently deleted section.
+struct TrashLine {
+    id: String,
+    name: String,
+}
+
+/// The campaign the list is pointing at, as the no-campaign pane previews it.
+struct CampaignPreview {
+    /// Where the campaign sits in the library's list.
+    index: usize,
+    name: String,
+    meta: String,
+    maps: usize,
+    folder: String,
+    /// The campaign's first map, for the picture; `None` when it has none.
+    row: Option<crate::HomeRow>,
+}
+
+/// Everything the start screen draws, read from the model once per frame.
+///
+/// The note and character lists are flattened to the few strings a row
+/// shows: a note's body can be long, and cloning every body into the frame
+/// would be work for nothing.
+struct HomeSnapshot {
+    campaigns: Vec<CampaignLine>,
+    opened: Option<usize>,
+    selection: usize,
+    section: HomeSection,
+    focus: HomeFocus,
+    maps: Vec<MapLine>,
+    map_selection: usize,
+    characters: Vec<CharacterLine>,
+    notes: Vec<NoteLine>,
+    opened_line: Option<OpenedLine>,
+    preview: Option<CampaignPreview>,
+    /// The open campaign's folder is gone: the pane says so instead of
+    /// falling back to the welcome preview.
+    missing: Option<MissingLine>,
+    /// The open campaign's trash, newest first.
+    trash: Vec<TrashLine>,
+    roots: Vec<PathBuf>,
+    scan_errors: Vec<pw_store::library::ScanFailure>,
+    notice: Option<String>,
+    error: Option<String>,
+    form_open: bool,
+    path: Option<PathRequest>,
+    form: CampaignForm,
+    /// Which overflow menu is open, and on what.
+    menu: Option<crate::HomeMenu>,
+    /// The confirmation in front, when one is.
+    confirm: Option<crate::HomeConfirm>,
+    /// The rename form's draft, when it is in front.
+    rename: Option<crate::CampaignRename>,
+    /// Which top-bar action the keyboard is on.
+    action: usize,
+    /// The map cards' preview height, shorter at the minimum window.
+    preview_height: f32,
+}
+
+/// The sidebar's width, the page's padding and the corner gap.
+const HOME_SIDEBAR: f32 = 248.0;
+const HOME_PAD: f32 = 24.0;
+const HOME_GAP: f32 = 16.0;
+/// One map card: the library's preview in a 200-wide card.
+const MAP_CARD_WIDTH: f32 = 200.0;
+const MAP_PREVIEW_HEIGHT: f32 = 104.0;
+/// At the 1000 x 620 minimum the grid is shorter, so a second row of cards
+/// fits whole instead of being cut through its caption.
+const MAP_PREVIEW_HEIGHT_SHORT: f32 = 84.0;
+
+/// How a map's own state is worded under its name.
+fn map_meta(map: &pw_store::library::MapEntry) -> String {
+    let state = if map.has_saved_state() {
+        "Saved session"
+    } else {
+        "New map"
+    };
+    match &map.folder {
+        Some(folder) => format!("{folder} · {state}"),
+        None => state.to_string(),
+    }
+}
+
+/// `1 map`, `4 maps`: the count in the words a person would say.
+fn count_label(count: usize, noun: &str) -> String {
+    if count == 1 {
+        format!("1 {noun}")
+    } else {
+        format!("{count} {noun}s")
+    }
+}
+
+/// The two letters an avatar stands for.
+fn initials(name: &str) -> String {
+    let mut letters = name
+        .split_whitespace()
+        .filter_map(|word| word.chars().next());
+    match (letters.next(), letters.next_back()) {
+        (Some(first), Some(last)) => {
+            format!("{}{}", first.to_uppercase(), last.to_uppercase())
+        }
+        (Some(first), None) => first.to_uppercase().to_string(),
+        _ => String::new(),
+    }
+}
+
+/// One line under a note's title: its first written line, without the
+/// heading marks. A leading heading that repeats the title is skipped, so a
+/// note that starts with `# The Gate` says something new on this row.
+fn note_excerpt(title: &str, body: &str) -> String {
+    let mut lines = body.lines().map(str::trim).filter(|line| !line.is_empty());
+    let first = lines.next();
+    let line = match first {
+        Some(line)
+            if line
+                .trim_start_matches('#')
+                .trim()
+                .eq_ignore_ascii_case(title) =>
+        {
+            lines.next()
+        }
+        other => other,
+    };
+    line.map(plain_excerpt)
+        .filter(|line| !line.is_empty())
+        .unwrap_or_else(|| "No text yet".to_string())
+}
+
+/// A note's first line as it reads, without the Markdown that would only
+/// make noise in a one-line preview.
+///
+/// `[[Rowan|the captain]]` becomes `the captain`, `[[The Keep]]` becomes
+/// `The Keep`, and emphasis marks fall away. Anything else is left alone:
+/// this is a preview, not a renderer.
+fn plain_excerpt(line: &str) -> String {
+    let line = line.trim_start_matches('#').trim();
+    let mut out = String::with_capacity(line.len());
+    let mut rest = line;
+    while let Some(start) = rest.find("[[") {
+        out.push_str(&rest[..start]);
+        let after = &rest[start + 2..];
+        let Some(end) = after.find("]]") else {
+            out.push_str(&rest[start..]);
+            rest = "";
+            break;
+        };
+        let inner = &after[..end];
+        let label = inner
+            .split_once('|')
+            .map(|(_, label)| label)
+            .unwrap_or_else(|| inner.split('#').next().unwrap_or(inner));
+        out.push_str(label.trim());
+        rest = &after[end + 2..];
+    }
+    out.push_str(rest);
+    out.replace("**", "").replace("__", "")
+}
+
+/// An attribute's value as a person reads it.
+fn attribute_text(value: &pw_core::character::AttributeValue) -> String {
+    match value {
+        pw_core::character::AttributeValue::Text(text) => text.clone(),
+        pw_core::character::AttributeValue::Number(number) => {
+            if number.fract() == 0.0 {
+                format!("{number:.0}")
+            } else {
+                format!("{number}")
+            }
+        }
+    }
+}
+
+/// A character's first few attributes, in one quiet line.
+fn character_detail(character: &pw_core::character::Character) -> String {
+    if character.attributes.is_empty() {
+        return "No details yet".to_string();
+    }
+    character
+        .attributes
+        .iter()
+        .take(3)
+        .map(|attribute| format!("{} {}", attribute.key, attribute_text(&attribute.value)))
+        .collect::<Vec<_>>()
+        .join(" · ")
+}
+
+/// One row of a start-screen overflow menu.
+///
+/// The menu's danger row keeps its words in `foreground`: Default Light's
+/// danger ink is 3.8:1 on the popover, below the 4.5:1 body-text floor. The
+/// icon carries the red and the trash shape carries the meaning.
+fn menu_item(
+    id: impl Into<gpui_kit::ElementId>,
+    icon: &'static str,
+    label: &'static str,
+    tooltip: Option<String>,
+    danger: bool,
+    cx: &App,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> AnyElement {
+    let mut button = Button::new(id)
+        .ghost()
+        .justify_start()
+        .w_full()
+        .h(px(30.0))
+        .icon(
+            Icon::default()
+                .path(icon)
+                .w(px(15.0))
+                .h(px(15.0))
+                .text_color(if danger {
+                    cx.theme().danger
+                } else {
+                    cx.theme().muted_foreground
+                }),
+        )
+        .child(
+            div()
+                .text_size(px(12.0))
+                .text_color(cx.theme().foreground)
+                .child(label),
+        )
+        .accessibility_label(label)
+        .on_click(on_click);
+    if let Some(tooltip) = tooltip {
+        button = button.tooltip(tooltip);
+    }
+    button.into_any_element()
+}
+
+/// The surface every start-screen menu sits on.
+fn menu_panel(cx: &App) -> gpui_kit::Stateful<Div> {
+    div()
+        .id("pw-home-menu-surface")
+        .flex()
+        .flex_col()
+        .gap(px(2.0))
+        .w(px(240.0))
+        .p(px(4.0))
+        .rounded(px(8.0))
+        .bg(cx.theme().popover)
+        .border_1()
+        .border_color(cx.theme().border)
+        .shadow_lg()
+        .debug_selector(|| "pw-home-menu".into())
+        .role(gpui_kit::Role::List)
+        .occlude()
+}
+
+/// The one rule a menu has, between its safe and destructive halves.
+fn menu_separator() -> AnyElement {
+    div()
+        .py(px(3.0))
+        .child(Separator::horizontal())
+        .into_any_element()
+}
+
+/// One keycap and its word, as the hint row draws it.
+fn hint_item(key: &'static str, label: &'static str, cx: &App) -> AnyElement {
+    div()
+        .flex()
+        .items_center()
+        .gap(px(5.0))
+        .child(Kbd::label(key).outline())
+        .child(
+            div()
+                .text_size(px(11.0))
+                .text_color(cx.theme().muted_foreground)
+                .child(label),
+        )
+        .into_any_element()
+}
+
+/// One of the welcome screen's two ways in: the button and one line about
+/// what it does.
+fn home_action_column(button: AnyElement, description: &'static str, cx: &App) -> AnyElement {
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(6.0))
+        .w(px(268.0))
+        .child(button)
+        .child(
+            div()
+                .text_size(px(11.0))
+                .text_color(cx.theme().muted_foreground)
+                .child(description),
+        )
+        .into_any_element()
+}
+
+/// A one-line report above the tabs: an icon, a word and the message.
+///
+/// It is a status, so it is never colour alone: the icon's shape and the
+/// sentence both say what happened. The ink is the theme's foreground in both
+/// states — Default Light's success is 2.28:1 and its warning 1.92:1 on the
+/// popover, so no status colour can carry a 14 px icon there either. The
+/// shape carries the state; the word carries the meaning.
+fn home_status_line(id: &'static str, message: &str, ok: bool, cx: &App) -> AnyElement {
+    let icon = if ok {
+        "icons/circle-check.svg"
+    } else {
+        "icons/triangle-alert.svg"
+    };
+    div()
+        .id(id)
+        .flex()
+        .items_center()
+        .gap(px(8.0))
+        .h(px(32.0))
+        .px(px(10.0))
+        .rounded(px(8.0))
+        .bg(cx.theme().popover)
+        .border_1()
+        .border_color(cx.theme().border)
+        .role(gpui_kit::Role::Alert)
+        .aria_label(message.to_string())
+        .child(
+            Icon::default()
+                .path(icon)
+                .w(px(14.0))
+                .h(px(14.0))
+                .flex_shrink_0()
+                .text_color(cx.theme().foreground),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .text_size(px(12.0))
+                .text_color(cx.theme().foreground)
+                .truncate()
+                .child(message.to_string()),
+        )
+        .into_any_element()
+}
+
+impl DmView {
+    /// Draw the start screen.
+    ///
+    /// It fills the window with the theme's background instead of the map:
+    /// no fog is built, no chrome is drawn, and the only interactive things
+    /// are the campaign list, the tabs, the map cards, the actions and the
+    /// modal in front.
+    pub(crate) fn home_screen(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let model = self.model.clone();
+        model.update(cx, |model, cx| model.launch_home_dialog(cx));
+        // The panel sheet lays itself out against this size, and the editor
+        // path is what normally records it. The start screen records its own.
+        let viewport = window.viewport_size();
+        self.model.update(cx, |model, _| {
+            model.last_logical = (viewport.width.as_f32(), viewport.height.as_f32());
+        });
+
+        let snapshot = {
+            let model = self.model.read(cx);
+            let Some(home) = model.app.home() else {
+                return div()
+                    .size_full()
+                    .bg(cx.theme().background)
+                    .into_any_element();
+            };
+            HomeSnapshot {
+                campaigns: {
+                    let mut lines: Vec<CampaignLine> = home
+                        .campaigns()
+                        .iter()
+                        .map(|campaign| {
+                            let maps = campaign.maps.len();
+                            let count = if maps == 0 {
+                                "No maps yet".to_string()
+                            } else {
+                                count_label(maps, "map")
+                            };
+                            let meta = match campaign.kind {
+                                pw_store::library::CampaignKind::Campaign => count,
+                                pw_store::library::CampaignKind::LooseFolder => {
+                                    format!("Folder of maps · {count}")
+                                }
+                            };
+                            CampaignLine {
+                                name: campaign.name.clone(),
+                                meta,
+                                kind: campaign.kind,
+                                missing: false,
+                            }
+                        })
+                        .collect();
+                    // The campaign whose folder disappeared keeps a row, so
+                    // the DM can see which one went missing rather than
+                    // watching it vanish from the list.
+                    if let Some(path) = home.missing_campaign.as_ref() {
+                        lines.push(CampaignLine {
+                            name: path
+                                .file_name()
+                                .map(|name| name.to_string_lossy().into_owned())
+                                .unwrap_or_else(|| "A campaign".to_string()),
+                            meta: "Folder is gone".to_string(),
+                            kind: pw_store::library::CampaignKind::Campaign,
+                            missing: true,
+                        });
+                    }
+                    lines
+                },
+                opened: home.opened_index(),
+                selection: home.campaign_selection,
+                section: home.section(),
+                focus: home.focus(),
+                maps: home
+                    .rows
+                    .iter()
+                    .filter_map(|row| {
+                        home.map(*row).map(|map| MapLine {
+                            row: *row,
+                            name: map.name.clone(),
+                            meta: map_meta(map),
+                        })
+                    })
+                    .collect(),
+                map_selection: home.selection,
+                characters: home
+                    .characters()
+                    .iter()
+                    .map(|entry| CharacterLine {
+                        name: entry.character.name.clone(),
+                        initials: initials(&entry.character.name),
+                        detail: character_detail(&entry.character),
+                    })
+                    .collect(),
+                notes: home
+                    .notes()
+                    .iter()
+                    .map(|entry| NoteLine {
+                        title: entry.note.title.clone(),
+                        excerpt: note_excerpt(&entry.note.title, &entry.note.body),
+                    })
+                    .collect(),
+                preview: home
+                    .opened_index()
+                    .is_none()
+                    .then(|| home.selected_campaign())
+                    .flatten()
+                    .map(|campaign| CampaignPreview {
+                        index: home.campaign_selection,
+                        name: campaign.name.clone(),
+                        maps: campaign.maps.len(),
+                        meta: format!(
+                            "{} · {}",
+                            match campaign.kind {
+                                pw_store::library::CampaignKind::Campaign => "Campaign",
+                                pw_store::library::CampaignKind::LooseFolder => {
+                                    "Folder of maps"
+                                }
+                            },
+                            count_label(campaign.maps.len(), "map")
+                        ),
+                        folder: folder_label(&campaign.path),
+                        row: (!campaign.maps.is_empty()).then_some(crate::HomeRow {
+                            campaign: home.campaign_selection,
+                            map: 0,
+                        }),
+                    }),
+                opened_line: home.opened_campaign().map(|campaign| OpenedLine {
+                    name: campaign.name.clone(),
+                    kind: match campaign.kind {
+                        pw_store::library::CampaignKind::Campaign => "Campaign",
+                        pw_store::library::CampaignKind::LooseFolder => "Folder of maps",
+                    },
+                    folder: folder_label(&campaign.path),
+                    path: campaign.path.clone(),
+                    maps: campaign.maps.len(),
+                    characters: home.characters().len(),
+                    notes: home.notes().len(),
+                }),
+                missing: home.missing_campaign.as_ref().map(|path| MissingLine {
+                    name: path
+                        .file_name()
+                        .map(|name| name.to_string_lossy().into_owned())
+                        .unwrap_or_else(|| "This campaign".to_string()),
+                    folder: folder_label(path),
+                }),
+                trash: home
+                    .opened_campaign()
+                    .map(|campaign| {
+                        home.library
+                            .trash(campaign)
+                            .into_iter()
+                            .map(|entry| {
+                                let name = entry.name();
+                                TrashLine { id: entry.id, name }
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default(),
+                roots: home.roots().to_vec(),
+                scan_errors: home.index.errors.clone(),
+                notice: home.notice.clone(),
+                error: home.error.clone(),
+                form_open: home.form_is_open(),
+                path: home.path().cloned(),
+                form: home.form.clone(),
+                menu: home.menu,
+                confirm: home.confirm.clone(),
+                rename: home.rename.clone(),
+                action: home.action(),
+                preview_height: if window.viewport_size().height < px(700.0) {
+                    MAP_PREVIEW_HEIGHT_SHORT
+                } else {
+                    MAP_PREVIEW_HEIGHT
+                },
+            }
+        };
+        let fallback = snapshot
+            .path
+            .as_ref()
+            .is_some_and(crate::PathRequest::is_unavailable);
+
+        let body = div()
+            .flex()
+            .flex_1()
+            .min_h_0()
+            .child(self.home_sidebar(&snapshot, cx))
+            .child(self.home_main(&snapshot, cx));
+
+        let mut root = div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(cx.theme().background)
+            .text_color(cx.theme().foreground)
+            .track_focus(&self.focus)
+            .child(self.home_top_bar(&snapshot, cx))
+            .child(body)
+            .child(self.home_hint(&snapshot, cx));
+
+        // Focus follows the modal, not every frame: a field the DM clicked
+        // keeps the keyboard until the modal changes.
+        let shown = if fallback {
+            Some(HomeModalShown::Fallback)
+        } else if snapshot.form_open {
+            Some(HomeModalShown::Form)
+        } else if snapshot.confirm.is_some() {
+            Some(HomeModalShown::Confirm)
+        } else if snapshot.rename.is_some() {
+            Some(HomeModalShown::Rename)
+        } else {
+            None
+        };
+        if self.home_modal_shown != shown {
+            match shown {
+                Some(HomeModalShown::Form) => {
+                    let name = snapshot.form.name.clone();
+                    self.home_campaign_name_input.update(cx, |state, cx| {
+                        state.set_value(name, window, cx);
+                    });
+                    let handle = self
+                        .home_campaign_name_input
+                        .read(cx)
+                        .presentation()
+                        .focus_handle()
+                        .clone();
+                    window.focus(&handle, cx);
+                }
+                Some(HomeModalShown::Fallback) => {
+                    let typed = snapshot
+                        .path
+                        .as_ref()
+                        .map(|path| path.state.typed().to_string())
+                        .unwrap_or_default();
+                    self.home_path_input.update(cx, |state, cx| {
+                        state.set_value(typed, window, cx);
+                    });
+                    let handle = self
+                        .home_path_input
+                        .read(cx)
+                        .presentation()
+                        .focus_handle()
+                        .clone();
+                    window.focus(&handle, cx);
+                }
+                Some(HomeModalShown::Confirm) => {
+                    let typed = snapshot
+                        .confirm
+                        .as_ref()
+                        .map(|confirm| confirm.typed().to_string())
+                        .unwrap_or_default();
+                    self.home_confirm_input.update(cx, |state, cx| {
+                        state.set_value(typed, window, cx);
+                    });
+                    let handle = self
+                        .home_confirm_input
+                        .read(cx)
+                        .presentation()
+                        .focus_handle()
+                        .clone();
+                    window.focus(&handle, cx);
+                }
+                Some(HomeModalShown::Rename) => {
+                    let name = snapshot
+                        .rename
+                        .as_ref()
+                        .map(|rename| rename.name.clone())
+                        .unwrap_or_default();
+                    self.home_rename_input.update(cx, |state, cx| {
+                        state.set_value(name, window, cx);
+                    });
+                    let handle = self
+                        .home_rename_input
+                        .read(cx)
+                        .presentation()
+                        .focus_handle()
+                        .clone();
+                    window.focus(&handle, cx);
+                }
+                None => window.focus(&self.focus, cx),
+            }
+            self.home_modal_shown = shown;
+        }
+
+        if snapshot.form_open || fallback || snapshot.confirm.is_some() || snapshot.rename.is_some()
+        {
+            root = root.child(self.home_modal_layer(
+                snapshot.form_open,
+                snapshot.path.as_ref(),
+                &snapshot.form,
+                snapshot.confirm.as_ref(),
+                snapshot.rename.as_ref(),
+                cx,
+            ));
+        }
+        if snapshot.menu.is_some() {
+            root = root.child(self.home_menu_layer(&snapshot, cx));
+        }
+        if self.model.read(cx).app.settings_open {
+            root = root.child(self.home_settings_layer(cx));
+        }
+
+        let inputs = self.text_inputs(cx);
+        let content_scroll = self.home_scroll.clone();
+        let campaign_scroll = self.home_campaign_scroll.clone();
+        let model = self.model.clone();
+        root.on_key_down(move |event, window, cx| {
+            let typing = inputs.iter().any(|input| {
+                input
+                    .read(cx)
+                    .presentation()
+                    .focus_handle()
+                    .is_focused(window)
+            });
+            let event = event.clone();
+            model.update(cx, |model, cx| {
+                let before = model
+                    .app
+                    .home()
+                    .map(|home| (home.focus(), home.campaign_selection, home.selection));
+                model.key(&event, typing, cx);
+                let Some(after) = model
+                    .app
+                    .home()
+                    .map(|home| (home.focus(), home.campaign_selection, home.selection))
+                else {
+                    return;
+                };
+                // An arrow that leaves the visible part brings the row it
+                // landed on into view instead of moving an unseen highlight.
+                match (before, after) {
+                    (Some(before), after) if before.0 == after.0 => match after.0 {
+                        HomeFocus::Campaigns if before.1 != after.1 => {
+                            campaign_scroll.scroll_to_item(after.1)
+                        }
+                        HomeFocus::Cards if before.2 != after.2 => {
+                            content_scroll.scroll_to_item(after.2)
+                        }
+                        _ => {}
+                    },
+                    _ => {}
+                }
+            });
+        })
+        .into_any_element()
+    }
+
+    /// The brand and the two global actions: Settings and New campaign.
+    fn home_top_bar(&self, snapshot: &HomeSnapshot, cx: &mut Context<Self>) -> AnyElement {
+        let model = self.model.clone();
+        let focus = self.focus.clone();
+        let settings_model = self.model.clone();
+        let settings_focus = self.focus.clone();
+        let settings_selected = snapshot.focus == HomeFocus::Actions && snapshot.action == 0;
+        let settings = Button::new("pw-home-settings")
+            .ghost()
+            .w(px(32.0))
+            .h(px(32.0))
+            .tab_stop(false)
+            .icon(
+                Icon::default()
+                    .path("icons/settings.svg")
+                    .w(px(16.0))
+                    .h(px(16.0))
+                    .text_color(if settings_selected {
+                        cx.theme().primary
+                    } else {
+                        cx.theme().muted_foreground
+                    }),
+            )
+            .tooltip("Settings — ,")
+            .accessibility_label("Settings")
+            .on_click(move |_, window, cx| {
+                settings_model.update(cx, |model, cx| {
+                    model.app.home_open_settings();
+                    cx.notify();
+                });
+                window.focus(&settings_focus, cx);
+            })
+            .into_any_element();
+        let new_campaign = Button::new("pw-home-new-campaign")
+            .outline()
+            .h(px(32.0))
+            .tab_stop(false)
+            .icon(
+                Icon::default()
+                    .path("icons/plus.svg")
+                    .w(px(15.0))
+                    .h(px(15.0)),
+            )
+            .label("New campaign")
+            .tooltip("Create an empty campaign (N)")
+            .accessibility_label("New campaign")
+            .on_click(move |_, window, cx| {
+                model.update(cx, |model, cx| model.home_new_campaign(cx));
+                window.focus(&focus, cx);
+            })
+            .into_any_element();
+        let new_selected = snapshot.focus == HomeFocus::Actions && snapshot.action == 1;
+
+        div()
+            .h(px(60.0))
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .justify_between()
+            .px(px(20.0))
+            .border_b_1()
+            .border_color(cx.theme().border)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(10.0))
+                    .child(self.brand_mark(30.0))
+                    .child(
+                        div()
+                            .text_size(px(16.0))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(cx.theme().foreground)
+                            .child("Planeweaver"),
+                    ),
+            )
+            .child(
+                div()
+                    // The group, not each control, carries the keyboard's
+                    // focus border, the way the tab group does.
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .p(px(3.0))
+                    .rounded(px(9.0))
+                    .border_1()
+                    .border_color(if snapshot.focus == HomeFocus::Actions {
+                        cx.theme().primary
+                    } else {
+                        cx.theme().background
+                    })
+                    .child(
+                        div()
+                            .when(settings_selected, |slot: Div| {
+                                slot.rounded(px(7.0)).bg(cx.theme().muted)
+                            })
+                            .child(settings),
+                    )
+                    .child(
+                        div()
+                            .when(new_selected, |slot: Div| {
+                                slot.rounded(px(7.0))
+                                    .border_1()
+                                    .border_color(cx.theme().primary)
+                            })
+                            .child(new_campaign),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    /// The campaigns, the open one marked, and the folder they live in.
+    fn home_sidebar(&self, snapshot: &HomeSnapshot, cx: &mut Context<Self>) -> AnyElement {
+        let refresh_model = self.model.clone();
+        let refresh_focus = self.focus.clone();
+        let refresh = Button::new("pw-home-refresh")
+            .ghost()
+            .w(px(32.0))
+            .h(px(32.0))
+            .tab_stop(false)
+            .icon(
+                Icon::default()
+                    .path("icons/refresh-cw.svg")
+                    .w(px(14.0))
+                    .h(px(14.0))
+                    .text_color(cx.theme().muted_foreground),
+            )
+            .tooltip("Scan the campaign folders again")
+            .accessibility_label("Scan the campaign folders again")
+            .on_click(move |_, window, cx| {
+                refresh_model.update(cx, |model, cx| {
+                    model.app.refresh_home();
+                    cx.notify();
+                });
+                window.focus(&refresh_focus, cx);
+            })
+            .into_any_element();
+
+        let header = div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(8.0))
+            .px(px(16.0))
+            .pt(px(16.0))
+            .pb(px(8.0))
+            .child(
+                div()
+                    .flex()
+                    .items_baseline()
+                    .gap(px(6.0))
+                    .child(
+                        div()
+                            .text_size(px(12.0))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(cx.theme().foreground)
+                            .child("Campaigns"),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(11.0))
+                            .text_color(cx.theme().muted_foreground)
+                            .child(snapshot.campaigns.len().to_string()),
+                    ),
+            )
+            .child(refresh);
+
+        let mut list = div()
+            .id("pw-home-campaigns")
+            .flex()
+            .flex_col()
+            .gap(px(2.0))
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .track_scroll(&self.home_campaign_scroll)
+            .px(px(8.0))
+            .role(gpui_kit::Role::Navigation)
+            .aria_label("Campaigns");
+        if snapshot.campaigns.is_empty() {
+            // The main pane carries the explanation; the list only says it
+            // is empty, so the same sentence is not on screen twice.
+            list = list.child(
+                div()
+                    .px(px(8.0))
+                    .py(px(10.0))
+                    .text_size(px(11.0))
+                    .text_color(cx.theme().muted_foreground)
+                    .child("Nothing here yet."),
+            );
+        } else {
+            for (index, campaign) in snapshot.campaigns.iter().enumerate() {
+                list = list.child(self.home_campaign_row(index, campaign, snapshot, cx));
+            }
+        }
+
+        let roots = if snapshot.roots.is_empty() {
+            "no folder is configured".to_string()
+        } else if snapshot.roots.len() == 1 {
+            folder_label(&snapshot.roots[0])
+        } else {
+            format!(
+                "{} and {} more",
+                folder_label(&snapshot.roots[0]),
+                snapshot.roots.len() - 1
+            )
+        };
+        let change_model = self.model.clone();
+        let change_focus = self.focus.clone();
+        let change = Button::new("pw-home-change-roots")
+            .ghost()
+            .h(px(24.0))
+            .icon(
+                Icon::default()
+                    .path("icons/folder.svg")
+                    .w(px(13.0))
+                    .h(px(13.0))
+                    .text_color(cx.theme().muted_foreground),
+            )
+            .label("Change…")
+            .tooltip("Change the folders Planeweaver looks in (,)")
+            .accessibility_label("Change the folders Planeweaver looks in")
+            .on_click(move |_, window, cx| {
+                change_model.update(cx, |model, cx| {
+                    model.app.home_open_settings();
+                    cx.notify();
+                });
+                window.focus(&change_focus, cx);
+            })
+            .into_any_element();
+        let mut footer = div()
+            .flex()
+            .flex_col()
+            .gap(px(3.0))
+            .px(px(16.0))
+            .py(px(12.0))
+            .border_t_1()
+            .border_color(cx.theme().border)
+            .child(
+                div()
+                    .text_size(px(11.0))
+                    .text_color(cx.theme().muted_foreground)
+                    .child("Looking in"),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(8.0))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_size(px(11.0))
+                            .text_color(cx.theme().muted_foreground)
+                            .truncate()
+                            .child(roots),
+                    )
+                    .child(change),
+            );
+        for (index, failure) in snapshot.scan_errors.iter().take(2).enumerate() {
+            footer = footer.child(
+                div()
+                    .id(("pw-home-scan-error", index))
+                    .flex()
+                    .items_center()
+                    .gap(px(5.0))
+                    .child(
+                        Icon::default()
+                            .path("icons/triangle-alert.svg")
+                            .w(px(12.0))
+                            .h(px(12.0))
+                            .text_color(cx.theme().warning),
+                    )
+                    .child(
+                        div()
+                            .min_w_0()
+                            .text_size(px(11.0))
+                            .text_color(cx.theme().foreground)
+                            .truncate()
+                            .child(format!("Could not read {}", folder_label(&failure.root))),
+                    )
+                    .role(gpui_kit::Role::Alert)
+                    .aria_label(format!(
+                        "Could not read {}: {}",
+                        folder_label(&failure.root),
+                        failure.reason
+                    )),
+            );
+        }
+
+        div()
+            .w(px(HOME_SIDEBAR))
+            .h_full()
+            .flex_shrink_0()
+            .flex()
+            .flex_col()
+            .border_r_1()
+            .border_color(cx.theme().border)
+            .child(header)
+            .child(list)
+            .child(footer)
+            .into_any_element()
+    }
+
+    /// One campaign in the list: its name, its size, whether it is open, and
+    /// its overflow menu.
+    fn home_campaign_row(
+        &self,
+        index: usize,
+        campaign: &CampaignLine,
+        snapshot: &HomeSnapshot,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let model = self.model.clone();
+        let hover_model = self.model.clone();
+        let row_focus = self.focus.clone();
+        let open = snapshot.opened == Some(index) && !campaign.missing;
+        let focused = !campaign.missing
+            && snapshot.focus == HomeFocus::Campaigns
+            && snapshot.selection == index;
+        let hover_border = cx.theme().muted_foreground;
+        // The border is always one pixel so a focused row does not change
+        // the list's rhythm; unfocused, it is the row's own ground. Hover
+        // lifts the edge rather than the fill, because the muted fill under
+        // 11 px secondary ink is below 4.5:1 in the light theme.
+        let resting_border = if open {
+            cx.theme().muted
+        } else {
+            cx.theme().background
+        };
+        let (icon, icon_color) = if campaign.missing {
+            ("icons/triangle-alert.svg", cx.theme().warning)
+        } else {
+            match campaign.kind {
+                pw_store::library::CampaignKind::Campaign => (
+                    "icons/book-open.svg",
+                    if open {
+                        cx.theme().primary
+                    } else {
+                        cx.theme().muted_foreground
+                    },
+                ),
+                pw_store::library::CampaignKind::LooseFolder => (
+                    "icons/folder.svg",
+                    if open {
+                        cx.theme().primary
+                    } else {
+                        cx.theme().muted_foreground
+                    },
+                ),
+            }
+        };
+        let label = if campaign.missing {
+            format!("Campaign folder is gone: {}", campaign.name)
+        } else {
+            format!("Open campaign {}, {}", campaign.name, campaign.meta)
+        };
+        let description = if campaign.missing {
+            "Its folder was not found; the pane says where it was".to_string()
+        } else if open {
+            "This campaign is open".to_string()
+        } else {
+            "Shows its maps, characters and notes".to_string()
+        };
+        let mut row = div()
+            .id(("pw-home-campaign", index))
+            .h(px(52.0))
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .gap(px(10.0))
+            .px(px(10.0))
+            .rounded(px(8.0))
+            .bg(if open {
+                cx.theme().muted
+            } else {
+                cx.theme().background
+            })
+            .border_1()
+            .border_color(if focused {
+                cx.theme().primary
+            } else {
+                resting_border
+            })
+            .role(gpui_kit::Role::Button)
+            .aria_label(label)
+            .aria_description(description)
+            .when(focused, |row| row.aria_active_descendant())
+            .child(
+                Icon::default()
+                    .path(icon)
+                    .w(px(16.0))
+                    .h(px(16.0))
+                    .flex_shrink_0()
+                    .text_color(icon_color),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(px(1.0))
+                    .child(
+                        div()
+                            .text_size(px(13.0))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(if campaign.missing {
+                                cx.theme().muted_foreground
+                            } else {
+                                cx.theme().foreground
+                            })
+                            .truncate()
+                            .child(campaign.name.clone()),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(4.0))
+                            .when(open, |line| {
+                                line.child(
+                                    div()
+                                        .text_size(px(11.0))
+                                        .text_color(cx.theme().primary)
+                                        .child("Open"),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(11.0))
+                                        .text_color(cx.theme().muted_foreground)
+                                        .child("·"),
+                                )
+                            })
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .text_size(px(11.0))
+                                    .text_color(if open {
+                                        cx.theme().foreground
+                                    } else {
+                                        cx.theme().muted_foreground
+                                    })
+                                    .truncate()
+                                    .child(campaign.meta.clone()),
+                            ),
+                    ),
+            );
+        if !campaign.missing {
+            // The overflow button is on every campaign row, and always
+            // present for the row the keyboard is on, so its menu is never
+            // pointer-only.
+            let menu_model = self.model.clone();
+            let more = Button::new(("pw-home-campaign-more", index))
+                .ghost()
+                .w(px(32.0))
+                .h(px(32.0))
+                .tab_stop(false)
+                .icon(
+                    Icon::default()
+                        .path("icons/ellipsis.svg")
+                        .w(px(15.0))
+                        .h(px(15.0))
+                        .text_color(cx.theme().muted_foreground),
+                )
+                .tooltip(format!("More actions for {}", campaign.name))
+                .accessibility_label(format!("More actions for {}", campaign.name))
+                .on_click(move |_, _, cx| {
+                    menu_model.update(cx, |model, cx| {
+                        model.app.home_open_campaign_menu(index);
+                        cx.notify();
+                    });
+                })
+                .into_any_element();
+            row = row
+                .child(more)
+                .cursor_pointer()
+                .hover(move |style| style.border_color(hover_border));
+            // The pointer previews the campaign in the pane beside the list;
+            // only a press opens it.
+            row = row
+                .on_hover(move |hovered, _, cx| {
+                    if *hovered {
+                        hover_model.update(cx, |model, cx| {
+                            model.app.home_select_campaign(index);
+                            cx.notify();
+                        });
+                    }
+                })
+                .on_click(move |_, window, cx| {
+                    model.update(cx, |model, cx| {
+                        model.app.home_open_campaign(index);
+                        cx.notify();
+                    });
+                    window.focus(&row_focus, cx);
+                });
+        }
+        row.into_any_element()
+    }
+
+    /// The open campaign, or the way into one.
+    fn home_main(&mut self, snapshot: &HomeSnapshot, cx: &mut Context<Self>) -> AnyElement {
+        let mut main = div()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .gap(px(HOME_GAP))
+            .px(px(HOME_PAD))
+            .pt(px(20.0))
+            .pb(px(16.0));
+        if let Some(missing) = &snapshot.missing {
+            return main
+                .child(self.home_missing_campaign(missing, cx))
+                .into_any_element();
+        }
+        match &snapshot.opened_line {
+            None => main = main.child(self.home_welcome(snapshot, cx)),
+            Some(opened) => {
+                main = main.child(self.home_campaign_header(opened, cx));
+                if let Some(notice) = &snapshot.notice {
+                    main = main.child(home_status_line("pw-home-notice", notice, true, cx));
+                }
+                if let Some(error) = &snapshot.error {
+                    main = main.child(home_status_line("pw-home-error", error, false, cx));
+                }
+                main = main.child(self.home_tabs(snapshot, cx));
+                main = match snapshot.section {
+                    HomeSection::Maps => main.child(self.home_maps(snapshot, cx)),
+                    HomeSection::Characters => main.child(self.home_characters(snapshot, cx)),
+                    HomeSection::Notes => main.child(self.home_notes(snapshot, cx)),
+                };
+            }
+        }
+        main.into_any_element()
+    }
+
+    /// The state a campaign whose folder disappeared leaves: named, with the
+    /// path it was at, and one way to look again.
+    fn home_missing_campaign(&self, missing: &MissingLine, cx: &mut Context<Self>) -> AnyElement {
+        let model = self.model.clone();
+        let focus = self.focus.clone();
+        let scan = Button::new("pw-home-missing-scan")
+            .outline()
+            .h(px(34.0))
+            .icon(
+                Icon::default()
+                    .path("icons/refresh-cw.svg")
+                    .w(px(15.0))
+                    .h(px(15.0)),
+            )
+            .label("Scan again")
+            .tooltip("Look for the campaign's folder again")
+            .accessibility_label("Scan the campaign folders again")
+            .on_click(move |_, window, cx| {
+                model.update(cx, |model, cx| {
+                    model.app.refresh_home();
+                    cx.notify();
+                });
+                window.focus(&focus, cx);
+            })
+            .into_any_element();
+        div()
+            .id("pw-home-missing")
+            .flex()
+            .flex_col()
+            .items_start()
+            .gap(px(8.0))
+            .p(px(20.0))
+            .max_w(px(620.0))
+            .rounded(px(12.0))
+            .bg(cx.theme().popover)
+            .border_1()
+            .border_color(cx.theme().danger)
+            .shadow_sm()
+            .role(gpui_kit::Role::Alert)
+            .aria_label("This campaign's folder is gone")
+            .child(
+                Icon::default()
+                    .path("icons/triangle-alert.svg")
+                    .w(px(20.0))
+                    .h(px(20.0))
+                    .text_color(cx.theme().foreground),
+            )
+            .child(
+                div()
+                    .id("pw-home-missing-title")
+                    .text_size(px(15.0))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(cx.theme().foreground)
+                    .role(gpui_kit::Role::Heading)
+                    .aria_level(1)
+                    .child("This campaign's folder is gone"),
+            )
+            .child(
+                div()
+                    .text_size(px(12.0))
+                    .text_color(cx.theme().foreground)
+                    .child(format!(
+                    "\u{201c}{}\u{201d} was at {}. It may be on a drive that is not plugged in.",
+                    missing.name, missing.folder
+                )),
+            )
+            .child(div().mt(px(4.0)).child(scan))
+            .into_any_element()
+    }
+
+    /// The screen with no campaign open: the selected campaign as a large
+    /// preview, and the two ways to work without one.
+    fn home_welcome(&mut self, snapshot: &HomeSnapshot, cx: &mut Context<Self>) -> AnyElement {
+        let no_campaigns = snapshot.campaigns.is_empty();
+        let title = if no_campaigns {
+            "No campaigns yet"
+        } else {
+            "Choose a campaign"
+        };
+        let lead = if no_campaigns {
+            "A campaign is a folder with your maps in it. Make one, or bring a folder of \
+             images in as the first one."
+        } else {
+            "Pick one on the left to see its maps, characters and notes."
+        };
+        let create_model = self.model.clone();
+        let create_focus = self.focus.clone();
+        let create = Button::new("pw-home-welcome-new")
+            .primary()
+            .h(px(36.0))
+            .w_full()
+            .tab_stop(false)
+            .icon(
+                Icon::default()
+                    .path("icons/plus.svg")
+                    .w(px(15.0))
+                    .h(px(15.0)),
+            )
+            .label("New campaign")
+            .tooltip("Create an empty campaign (N)")
+            .accessibility_label("New campaign")
+            .on_click(move |_, window, cx| {
+                create_model.update(cx, |model, cx| model.home_new_campaign(cx));
+                window.focus(&create_focus, cx);
+            })
+            .into_any_element();
+        let folder_model = self.model.clone();
+        let folder_focus = self.focus.clone();
+        let import_folder = Button::new("pw-home-welcome-import-folder")
+            .outline()
+            .h(px(36.0))
+            .w_full()
+            .tab_stop(false)
+            .icon(
+                Icon::default()
+                    .path("icons/folder.svg")
+                    .w(px(15.0))
+                    .h(px(15.0)),
+            )
+            .label("Import a folder…")
+            .tooltip("Copy a folder of images in as a new campaign")
+            .accessibility_label("Import a folder of images as a new campaign")
+            .on_click(move |_, window, cx| {
+                folder_model.update(cx, |model, cx| {
+                    model.home_choose_path(PathTarget::ImportNewCampaign, cx)
+                });
+                window.focus(&folder_focus, cx);
+            })
+            .into_any_element();
+        let open_model = self.model.clone();
+        let open_focus = self.focus.clone();
+        let open_map = Button::new("pw-home-welcome-open-map")
+            .outline()
+            .h(px(36.0))
+            .w_full()
+            .tab_stop(false)
+            .icon(
+                Icon::default()
+                    .path("icons/file-image.svg")
+                    .w(px(15.0))
+                    .h(px(15.0)),
+            )
+            .label("Open a map image…")
+            .tooltip("Open a picture on its own, outside any campaign (O)")
+            .accessibility_label("Open a map image")
+            .on_click(move |_, window, cx| {
+                open_model.update(cx, |model, cx| {
+                    model.home_choose_path(PathTarget::OpenMap, cx)
+                });
+                window.focus(&open_focus, cx);
+            })
+            .into_any_element();
+
+        let import_model = self.model.clone();
+        let import_focus = self.focus.clone();
+        let mut import = Button::new("pw-home-welcome-import")
+            .h(px(36.0))
+            .w_full()
+            .tab_stop(false)
+            .icon(
+                Icon::default()
+                    .path("icons/image-plus.svg")
+                    .w(px(15.0))
+                    .h(px(15.0)),
+            )
+            .label("Import an image…")
+            .tooltip("Copy an image into a new campaign; the original is never moved (I)")
+            .accessibility_label("Import an image into a new campaign")
+            .on_click(move |_, window, cx| {
+                import_model.update(cx, |model, cx| {
+                    model.home_choose_path(PathTarget::ImportImageNewCampaign, cx)
+                });
+                window.focus(&import_focus, cx);
+            });
+        import = if no_campaigns {
+            import.primary()
+        } else {
+            import.outline()
+        };
+
+        let mut pane = div()
+            .flex()
+            .flex_col()
+            .gap(px(8.0))
+            .child(
+                div()
+                    .id("pw-home-title")
+                    .text_size(px(30.0))
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(cx.theme().foreground)
+                    .role(gpui_kit::Role::Heading)
+                    .aria_level(1)
+                    .child(title),
+            )
+            .child(
+                div()
+                    .text_size(px(13.0))
+                    .text_color(cx.theme().muted_foreground)
+                    .child(lead),
+            );
+        if let Some(preview) = &snapshot.preview {
+            pane = pane.child(self.home_preview(preview, cx));
+        }
+        if no_campaigns {
+            let roots = if snapshot.roots.is_empty() {
+                "no folder is configured".to_string()
+            } else {
+                snapshot
+                    .roots
+                    .iter()
+                    .map(|root| folder_label(root))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            };
+            return pane
+                .child(
+                    div()
+                        .flex()
+                        .items_start()
+                        .gap(px(16.0))
+                        .mt(px(18.0))
+                        .child(home_action_column(
+                            create,
+                            "Makes an empty campaign folder; add maps after.",
+                            cx,
+                        ))
+                        .child(home_action_column(
+                            import_folder,
+                            "Copies a folder of images into a new campaign.",
+                            cx,
+                        )),
+                )
+                .child(
+                    div()
+                        .text_size(px(11.0))
+                        .text_color(cx.theme().muted_foreground)
+                        .child(format!("Looking in {roots}")),
+                )
+                .into_any_element();
+        }
+        pane.child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(10.0))
+                .mt(px(18.0))
+                .child(
+                    div()
+                        .text_size(px(12.0))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(cx.theme().foreground)
+                        .child("Or work from an image"),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_start()
+                        .gap(px(16.0))
+                        .child(home_action_column(
+                            open_map,
+                            "The picture opens alone. Nothing is copied.",
+                            cx,
+                        ))
+                        .child(home_action_column(
+                            import.into_any_element(),
+                            "Copies it into a new campaign named after its folder.",
+                            cx,
+                        )),
+                ),
+        )
+        .into_any_element()
+    }
+
+    /// The campaign the list points at: its first map, its name and one
+    /// button. The whole card opens it, so a DM can aim at the picture.
+    fn home_preview(&mut self, preview: &CampaignPreview, cx: &mut Context<Self>) -> AnyElement {
+        let image = preview.row.and_then(|row| self.home_thumb(row, cx));
+        let has_image = image.is_some();
+        let model = self.model.clone();
+        let focus = self.focus.clone();
+        let index = preview.index;
+        let label = if preview.maps == 1 {
+            format!("Open campaign {}, 1 map", preview.name)
+        } else {
+            format!("Open campaign {}, {} maps", preview.name, preview.maps)
+        };
+        div()
+            .id("pw-home-preview")
+            .w_full()
+            .max_w(px(720.0))
+            .mt(px(10.0))
+            .p(px(12.0))
+            .flex()
+            .items_center()
+            .gap(px(16.0))
+            .rounded(px(12.0))
+            .bg(cx.theme().popover)
+            .border_1()
+            .border_color(cx.theme().border)
+            .shadow_sm()
+            .cursor_pointer()
+            .hover(|style| style.border_color(cx.theme().muted_foreground))
+            .role(gpui_kit::Role::Button)
+            .aria_label(label)
+            .aria_description("Shows its maps, characters and notes")
+            .on_click(move |_, window, cx| {
+                model.update(cx, |model, cx| {
+                    model.app.home_open_campaign(index);
+                    cx.notify();
+                });
+                window.focus(&focus, cx);
+            })
+            .child(
+                div()
+                    .w(px(240.0))
+                    .h(px(135.0))
+                    .flex_shrink_0()
+                    .rounded(px(8.0))
+                    .overflow_hidden()
+                    .bg(cx.theme().muted)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .when_some(image, |picture, image| {
+                        picture.child(
+                            img(ImageSource::Render(image))
+                                .object_fit(ObjectFit::Cover)
+                                .size_full(),
+                        )
+                    })
+                    .when(!has_image, |picture| {
+                        picture.child(
+                            Icon::default()
+                                .path("icons/file-image.svg")
+                                .w(px(22.0))
+                                .h(px(22.0))
+                                .text_color(cx.theme().muted_foreground),
+                        )
+                    }),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .h(px(135.0))
+                    .flex()
+                    .flex_col()
+                    .justify_between()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(3.0))
+                            .child(
+                                div()
+                                    .text_size(px(19.0))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(cx.theme().foreground)
+                                    .truncate()
+                                    .child(preview.name.clone()),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(12.0))
+                                    .text_color(cx.theme().muted_foreground)
+                                    .truncate()
+                                    .child(preview.meta.clone()),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(11.0))
+                                    .text_color(cx.theme().muted_foreground)
+                                    .truncate()
+                                    .child(preview.folder.clone()),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.0))
+                            .self_end()
+                            .h(px(32.0))
+                            .px(px(12.0))
+                            .rounded(px(8.0))
+                            .bg(cx.theme().primary)
+                            .text_size(px(12.0))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(cx.theme().primary_foreground)
+                            .child("Open campaign")
+                            .child(
+                                Icon::default()
+                                    .path("icons/chevron-right.svg")
+                                    .w(px(14.0))
+                                    .h(px(14.0))
+                                    .text_color(cx.theme().primary_foreground),
+                            ),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    /// The open campaign's name, size and folder, with its two actions.
+    fn home_campaign_header(&self, opened: &OpenedLine, cx: &mut Context<Self>) -> AnyElement {
+        let open_model = self.model.clone();
+        let open_focus = self.focus.clone();
+        let open_map = Button::new("pw-home-open-map")
+            .ghost()
+            .h(px(34.0))
+            .tab_stop(false)
+            .icon(
+                Icon::default()
+                    .path("icons/file-image.svg")
+                    .w(px(15.0))
+                    .h(px(15.0))
+                    .text_color(cx.theme().muted_foreground),
+            )
+            .label("Open map…")
+            .tooltip("Open a map image on its own, outside this campaign (O)")
+            .accessibility_label("Open a map image on its own")
+            .on_click(move |_, window, cx| {
+                open_model.update(cx, |model, cx| {
+                    model.home_choose_path(PathTarget::OpenMap, cx)
+                });
+                window.focus(&open_focus, cx);
+            })
+            .into_any_element();
+
+        let import_model = self.model.clone();
+        let import_focus = self.focus.clone();
+        let import = Button::new("pw-home-import-image")
+            .outline()
+            .h(px(34.0))
+            .tab_stop(false)
+            .icon(
+                Icon::default()
+                    .path("icons/image-plus.svg")
+                    .w(px(15.0))
+                    .h(px(15.0)),
+            )
+            .label("Import image…")
+            .tooltip(
+                "Copy an image into this campaign; the original is never moved or overwritten (I)",
+            )
+            .accessibility_label("Import a map image into this campaign")
+            .on_click(move |_, window, cx| {
+                import_model.update(cx, |model, cx| {
+                    model.home_choose_path(PathTarget::ImportImageIntoOpened, cx)
+                });
+                window.focus(&import_focus, cx);
+            })
+            .into_any_element();
+
+        let meta = format!(
+            "{} · {} · {} · {}",
+            opened.kind,
+            count_label(opened.maps, "map"),
+            count_label(opened.characters, "character"),
+            count_label(opened.notes, "note"),
+        );
+        let reveal_model = self.model.clone();
+        let reveal_path = opened.path.clone();
+        let reveal = Button::new("pw-home-reveal-campaign")
+            .ghost()
+            .h(px(26.0))
+            .icon(
+                Icon::default()
+                    .path("icons/folder-open.svg")
+                    .w(px(13.0))
+                    .h(px(13.0))
+                    .text_color(cx.theme().muted_foreground),
+            )
+            .label("Reveal in file manager")
+            .tooltip("Reveal in file manager")
+            .accessibility_label("Reveal the campaign folder in your file manager")
+            .on_click(move |_, _, cx| {
+                reveal_model.update(cx, |model, cx| {
+                    model.reveal_in_file_manager(reveal_path.clone(), cx);
+                });
+            })
+            .into_any_element();
+        div()
+            .flex()
+            .items_start()
+            .justify_between()
+            .gap(px(16.0))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .items_start()
+                    .gap(px(2.0))
+                    .child(
+                        div()
+                            .id("pw-home-campaign-title")
+                            .text_size(px(30.0))
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(cx.theme().foreground)
+                            .truncate()
+                            .role(gpui_kit::Role::Heading)
+                            .aria_level(1)
+                            .child(opened.name.clone()),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(12.0))
+                            .text_color(cx.theme().muted_foreground)
+                            .truncate()
+                            .child(meta),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(11.0))
+                            .text_color(cx.theme().muted_foreground)
+                            .truncate()
+                            .child(opened.folder.clone()),
+                    )
+                    .child(div().mt(px(2.0)).child(reveal)),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .flex_shrink_0()
+                    .child(open_map)
+                    .child(import),
+            )
+            .into_any_element()
+    }
+
+    /// Maps / Characters / Notes, with how much each one holds.
+    fn home_tabs(&self, snapshot: &HomeSnapshot, cx: &mut Context<Self>) -> AnyElement {
+        let counts = [
+            (HomeSection::Maps, "icons/map.svg", snapshot.maps.len()),
+            (
+                HomeSection::Characters,
+                "icons/users.svg",
+                snapshot.characters.len(),
+            ),
+            (
+                HomeSection::Notes,
+                "icons/notebook-text.svg",
+                snapshot.notes.len(),
+            ),
+        ];
+        let mut segments = Vec::new();
+        for (index, (section, icon, count)) in counts.into_iter().enumerate() {
+            segments.push(self.home_tab(index, section, icon, count, snapshot, cx));
+        }
+        div()
+            .id("pw-home-tabs")
+            .self_start()
+            .flex()
+            .items_center()
+            .gap(px(4.0))
+            .p(px(3.0))
+            .rounded(px(10.0))
+            .bg(cx.theme().popover)
+            .border_1()
+            .border_color(if snapshot.focus == HomeFocus::Sections {
+                cx.theme().primary
+            } else {
+                cx.theme().border
+            })
+            .role(gpui_kit::Role::TabList)
+            .aria_label("Campaign sections")
+            .child(div().flex().items_center().gap(px(4.0)).children(segments))
+            .into_any_element()
+    }
+
+    /// One tab.
+    fn home_tab(
+        &self,
+        index: usize,
+        section: HomeSection,
+        icon: &'static str,
+        count: usize,
+        snapshot: &HomeSnapshot,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let model = self.model.clone();
+        let tab_focus = self.focus.clone();
+        let active = snapshot.section == section;
+        let focused = snapshot.focus == HomeFocus::Sections && active;
+        let label = format!("{}, {}", section.label(), count);
+        let hover_border = if active {
+            cx.theme().primary
+        } else {
+            cx.theme().muted_foreground
+        };
+        div()
+            .id(("pw-home-tab", index))
+            .h(px(30.0))
+            .px(px(10.0))
+            .flex()
+            .items_center()
+            .gap(px(6.0))
+            .rounded(px(7.0))
+            .bg(if active {
+                cx.theme().primary
+            } else {
+                cx.theme().popover
+            })
+            .border_1()
+            .border_color(if active {
+                cx.theme().primary
+            } else {
+                cx.theme().popover
+            })
+            .cursor_pointer()
+            .hover(move |style| style.border_color(hover_border))
+            .role(gpui_kit::Role::Tab)
+            .aria_label(label)
+            .aria_selected(active)
+            .when(focused, |tab| tab.aria_active_descendant())
+            .on_click(move |_, window, cx| {
+                model.update(cx, |model, cx| {
+                    model.app.home_set_section(section);
+                    model.app.home_set_focus(HomeFocus::Sections);
+                    cx.notify();
+                });
+                window.focus(&tab_focus, cx);
+            })
+            .child(
+                Icon::default()
+                    .path(icon)
+                    .w(px(14.0))
+                    .h(px(14.0))
+                    .text_color(if active {
+                        cx.theme().primary_foreground
+                    } else {
+                        cx.theme().muted_foreground
+                    }),
+            )
+            .child(
+                div()
+                    .text_size(px(12.0))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(if active {
+                        cx.theme().primary_foreground
+                    } else {
+                        cx.theme().muted_foreground
+                    })
+                    .child(section.label()),
+            )
+            .child(
+                div()
+                    .text_size(px(11.0))
+                    .text_color(if active {
+                        cx.theme().primary_foreground
+                    } else {
+                        cx.theme().muted_foreground
+                    })
+                    .child(count.to_string()),
+            )
+            .into_any_element()
+    }
+
+    /// The open campaign's maps as preview cards, and the campaign's trash.
+    fn home_maps(&mut self, snapshot: &HomeSnapshot, cx: &mut Context<Self>) -> AnyElement {
+        let mut column = div()
+            .id("pw-home-maps-column")
+            .flex()
+            .flex_col()
+            .gap(px(12.0))
+            .flex_1()
+            .min_h_0();
+        if snapshot.maps.is_empty() {
+            column = column.child(self.home_empty_section(HomeSection::Maps, cx));
+        } else {
+            let mut grid = div()
+                .id("pw-home-maps")
+                .flex()
+                .flex_wrap()
+                .items_start()
+                .gap(px(14.0))
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .track_scroll(&self.home_scroll)
+                .pb(px(8.0));
+            for (index, map) in snapshot.maps.iter().enumerate() {
+                grid = grid.child(self.home_map_card(index, map, snapshot, cx));
+            }
+            column = column.child(grid);
+        }
+        if !snapshot.trash.is_empty() {
+            column = column.child(self.home_recently_deleted(snapshot, cx));
+        }
+        column.into_any_element()
+    }
+
+    /// The open campaign's trash: what a delete from this screen can undo.
+    ///
+    /// The section is absent when the trash is empty. Its data is the same
+    /// `CampaignLibrary::trash` the editor's Map library panel reads, and
+    /// Restore is the same `CampaignLibrary::restore`.
+    fn home_recently_deleted(&self, snapshot: &HomeSnapshot, cx: &mut Context<Self>) -> AnyElement {
+        let mut rows = div().flex().flex_col().gap(px(4.0));
+        for entry in &snapshot.trash {
+            let model = self.model.clone();
+            let id = entry.id.clone();
+            let restore = Button::new(entry.id.clone())
+                .ghost()
+                .h(px(26.0))
+                .label("Restore")
+                .tooltip(format!("Put {} back in the campaign", entry.name))
+                .accessibility_label(format!("Restore {}", entry.name))
+                .on_click(move |_, _, cx| {
+                    model.update(cx, |model, cx| {
+                        let _ = model.app.home_restore_map(&id);
+                        cx.notify();
+                    });
+                })
+                .into_any_element();
+            rows = rows.child(
+                div()
+                    .id(entry.id.clone())
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .h(px(28.0))
+                    .px(px(8.0))
+                    .rounded(px(6.0))
+                    .bg(cx.theme().popover)
+                    .border_1()
+                    .border_color(cx.theme().border)
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            // On the popover, the light theme's muted ink is
+                            // 4.74:1, above the 4.5:1 body-text floor.
+                            .text_size(px(11.0))
+                            .text_color(cx.theme().muted_foreground)
+                            .truncate()
+                            .child(entry.name.clone()),
+                    )
+                    .child(restore),
+            );
+        }
+        div()
+            .id("pw-home-recently-deleted")
+            .flex()
+            .flex_col()
+            .gap(px(6.0))
+            .flex_shrink_0()
+            .child(
+                div()
+                    .id("pw-home-recently-deleted-title")
+                    .text_size(px(12.0))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(cx.theme().foreground)
+                    .role(gpui_kit::Role::Heading)
+                    .aria_level(2)
+                    .child("Recently deleted"),
+            )
+            .child(rows)
+            .into_any_element()
+    }
+
+    /// One map card, with the library's own cached preview.
+    fn home_map_card(
+        &mut self,
+        index: usize,
+        map: &MapLine,
+        snapshot: &HomeSnapshot,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let image = self.home_thumb(map.row, cx);
+        let has_image = image.is_some();
+        let selected = snapshot.focus == HomeFocus::Cards && snapshot.map_selection == index;
+        let hover_border = cx.theme().muted_foreground;
+        let name_color = cx.theme().foreground;
+        let model = self.model.clone();
+        let right_model = self.model.clone();
+        let menu_model = self.model.clone();
+        let row = map.row;
+        let more = Button::new(("pw-home-map-more", index))
+            .ghost()
+            .w(px(28.0))
+            .h(px(24.0))
+            .tab_stop(false)
+            .icon(
+                Icon::default()
+                    .path("icons/ellipsis.svg")
+                    .w(px(14.0))
+                    .h(px(14.0))
+                    .text_color(cx.theme().muted_foreground),
+            )
+            .tooltip(format!("More actions for {}", map.name))
+            .accessibility_label(format!("More actions for {}", map.name))
+            .on_click(move |_, _, cx| {
+                menu_model.update(cx, |model, cx| {
+                    model.app.home_open_map_menu(row);
+                    cx.notify();
+                });
+            })
+            .into_any_element();
+        div()
+            .id(("pw-home-map-card", index))
+            .w(px(MAP_CARD_WIDTH))
+            .flex_shrink_0()
+            .flex()
+            .flex_col()
+            .rounded(px(12.0))
+            .bg(cx.theme().popover)
+            .border_1()
+            .border_color(if selected {
+                cx.theme().primary
+            } else {
+                cx.theme().border
+            })
+            .shadow_sm()
+            .cursor_pointer()
+            .hover(move |style| style.border_color(hover_border))
+            .role(gpui_kit::Role::Button)
+            .aria_label(format!("Open map {}", map.name))
+            .aria_description(map.meta.clone())
+            .when(selected, |card| card.aria_active_descendant())
+            .on_click(move |_, _, cx| {
+                model.update(cx, |model, cx| {
+                    model.app.set_home_selection(index);
+                    model.home_open(cx);
+                });
+            })
+            .on_mouse_down(MouseButton::Right, move |_, _, cx| {
+                right_model.update(cx, |model, cx| {
+                    model.app.home_open_map_menu(row);
+                    cx.notify();
+                });
+            })
+            .child(
+                div().p(px(8.0)).pb(px(0.0)).child(
+                    div()
+                        .w_full()
+                        .h(px(snapshot.preview_height))
+                        .rounded(px(6.0))
+                        .overflow_hidden()
+                        .bg(cx.theme().muted)
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .when_some(image, |preview, image| {
+                            preview.child(
+                                img(ImageSource::Render(image))
+                                    .object_fit(ObjectFit::Cover)
+                                    .size_full(),
+                            )
+                        })
+                        .when(!has_image, |preview| {
+                            preview.child(
+                                Icon::default()
+                                    .path("icons/file-image.svg")
+                                    .w(px(22.0))
+                                    .h(px(22.0))
+                                    .text_color(cx.theme().muted_foreground),
+                            )
+                        }),
+                ),
+            )
+            .child(
+                div()
+                    .px(px(10.0))
+                    .pt(px(8.0))
+                    .text_size(px(13.0))
+                    .font_weight(if selected {
+                        FontWeight::SEMIBOLD
+                    } else {
+                        FontWeight::NORMAL
+                    })
+                    .text_color(name_color)
+                    .truncate()
+                    .child(map.name.clone()),
+            )
+            .child(
+                div()
+                    .px(px(10.0))
+                    .pt(px(2.0))
+                    .pb(px(8.0))
+                    .flex()
+                    .items_center()
+                    .gap(px(4.0))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_size(px(11.0))
+                            .text_color(cx.theme().muted_foreground)
+                            .truncate()
+                            .child(map.meta.clone()),
+                    )
+                    .child(more),
+            )
+            .into_any_element()
+    }
+
+    /// The open campaign's characters, read from its `characters/` folder.
+    fn home_characters(&self, snapshot: &HomeSnapshot, cx: &mut Context<Self>) -> AnyElement {
+        if snapshot.characters.is_empty() {
+            return self.home_empty_section(HomeSection::Characters, cx);
+        }
+        let mut card = div()
+            .id("pw-home-character-list")
+            .w_full()
+            .max_w(px(720.0))
+            .rounded(px(12.0))
+            .bg(cx.theme().popover)
+            .border_1()
+            .border_color(cx.theme().border)
+            .shadow_sm()
+            .p(px(2.0))
+            .role(gpui_kit::Role::List)
+            .aria_label("Characters");
+        for (index, character) in snapshot.characters.iter().enumerate() {
+            card = card.child(
+                div()
+                    .id(("pw-home-character", index))
+                    .flex()
+                    .items_center()
+                    .gap(px(12.0))
+                    .px(px(10.0))
+                    .py(px(9.0))
+                    .when(index > 0, |row| {
+                        row.border_t_1().border_color(cx.theme().border)
+                    })
+                    .role(gpui_kit::Role::ListItem)
+                    .child(
+                        div()
+                            .w(px(32.0))
+                            .h(px(32.0))
+                            .flex_shrink_0()
+                            .rounded(px(999.0))
+                            .bg(cx.theme().muted)
+                            .border_1()
+                            .border_color(cx.theme().border)
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .text_size(px(12.0))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(cx.theme().foreground)
+                            .child(character.initials.clone()),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap(px(1.0))
+                            .child(
+                                div()
+                                    .text_size(px(13.0))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(cx.theme().foreground)
+                                    .truncate()
+                                    .child(character.name.clone()),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(11.0))
+                                    .text_color(cx.theme().muted_foreground)
+                                    .truncate()
+                                    .child(character.detail.clone()),
+                            ),
+                    ),
+            );
+        }
+        div()
+            .id("pw-home-characters-scroll")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .track_scroll(&self.home_scroll)
+            .child(card)
+            .into_any_element()
+    }
+
+    /// The open campaign's notes, read from its `notes/` folder.
+    fn home_notes(&self, snapshot: &HomeSnapshot, cx: &mut Context<Self>) -> AnyElement {
+        if snapshot.notes.is_empty() {
+            return self.home_empty_section(HomeSection::Notes, cx);
+        }
+        let mut card = div()
+            .id("pw-home-note-list")
+            .w_full()
+            .max_w(px(720.0))
+            .rounded(px(12.0))
+            .bg(cx.theme().popover)
+            .border_1()
+            .border_color(cx.theme().border)
+            .shadow_sm()
+            .p(px(2.0))
+            .role(gpui_kit::Role::List)
+            .aria_label("Notes");
+        for (index, note) in snapshot.notes.iter().enumerate() {
+            card = card.child(
+                div()
+                    .id(("pw-home-note", index))
+                    .flex()
+                    .items_start()
+                    .gap(px(10.0))
+                    .px(px(10.0))
+                    .py(px(10.0))
+                    .when(index > 0, |row| {
+                        row.border_t_1().border_color(cx.theme().border)
+                    })
+                    .role(gpui_kit::Role::ListItem)
+                    .child(
+                        Icon::default()
+                            .path("icons/notebook-text.svg")
+                            .w(px(15.0))
+                            .h(px(15.0))
+                            .mt(px(1.0))
+                            .text_color(cx.theme().muted_foreground),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.0))
+                            .child(
+                                div()
+                                    .text_size(px(13.0))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(cx.theme().foreground)
+                                    .truncate()
+                                    .child(note.title.clone()),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(11.0))
+                                    .text_color(cx.theme().muted_foreground)
+                                    .truncate()
+                                    .child(note.excerpt.clone()),
+                            ),
+                    ),
+            );
+        }
+        div()
+            .id("pw-home-notes-scroll")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .track_scroll(&self.home_scroll)
+            .child(card)
+            .into_any_element()
+    }
+
+    /// A collection with nothing in it, and what to do about it.
+    fn home_empty_section(&self, section: HomeSection, cx: &App) -> AnyElement {
+        let (icon, title, description) = match section {
+            HomeSection::Maps => (
+                "icons/file-image.svg",
+                "No maps yet",
+                "Import an image to copy a map into this campaign. The original is never moved or overwritten.",
+            ),
+            HomeSection::Characters => (
+                "icons/users.svg",
+                "No characters yet",
+                "A character is a file in the campaign's characters folder. They appear here once the campaign has some.",
+            ),
+            HomeSection::Notes => (
+                "icons/notebook-text.svg",
+                "No notes yet",
+                "Notes are Markdown files in the campaign's notes folder. They appear here once the campaign has some.",
+            ),
+        };
+        let mut panel = div()
+            .flex()
+            .flex_col()
+            .items_start()
+            .gap(px(8.0))
+            .p(px(20.0))
+            .max_w(px(560.0))
+            .rounded(px(12.0))
+            .bg(cx.theme().popover)
+            .border_1()
+            .border_color(cx.theme().border)
+            .shadow_sm()
+            .child(
+                Icon::default()
+                    .path(icon)
+                    .w(px(20.0))
+                    .h(px(20.0))
+                    .text_color(cx.theme().muted_foreground),
+            )
+            .child(
+                div()
+                    .text_size(px(13.0))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(cx.theme().foreground)
+                    .child(title),
+            )
+            .child(
+                div()
+                    .text_size(px(12.0))
+                    .text_color(cx.theme().muted_foreground)
+                    .child(description),
+            );
+        if section == HomeSection::Maps {
+            let import_model = self.model.clone();
+            let import_focus = self.focus.clone();
+            let import = Button::new("pw-home-empty-import")
+                .primary()
+                .h(px(34.0))
+                .tab_stop(false)
+                .icon(
+                    Icon::default()
+                        .path("icons/image-plus.svg")
+                        .w(px(15.0))
+                        .h(px(15.0)),
+                )
+                .label("Import an image…")
+                .tooltip("Copy an image into this campaign (I)")
+                .accessibility_label("Import a map image into this campaign")
+                .on_click(move |_, window, cx| {
+                    import_model.update(cx, |model, cx| {
+                        model.home_choose_path(PathTarget::ImportImageIntoOpened, cx)
+                    });
+                    window.focus(&import_focus, cx);
+                })
+                .into_any_element();
+            panel = panel.child(div().mt(px(4.0)).child(import));
+        }
+        panel.into_any_element()
+    }
+
+    /// The overflow menu of a campaign row or a map card.
+    ///
+    /// A menu is not a modal: there is no scrim, a press anywhere else
+    /// dismisses it, and the row it belongs to stays visible. Its position
+    /// follows the row or card it was opened from, clamped inside the window.
+    fn home_menu_layer(&self, snapshot: &HomeSnapshot, cx: &mut Context<Self>) -> AnyElement {
+        let Some(menu) = snapshot.menu else {
+            return div().into_any_element();
+        };
+        let close_model = self.model.clone();
+        let dismiss = div()
+            .id("pw-home-menu-dismiss")
+            .absolute()
+            .left(px(0.0))
+            .top(px(0.0))
+            .w_full()
+            .h_full()
+            .occlude()
+            .on_click(move |_, _, cx| {
+                close_model.update(cx, |model, cx| {
+                    model.app.home_close_menu();
+                    cx.notify();
+                });
+            });
+        let (left, top) = match menu {
+            crate::HomeMenu::Campaign { index } => {
+                (HOME_SIDEBAR - 8.0, 60.0 + 56.0 + index as f32 * 54.0 + 4.0)
+            }
+            crate::HomeMenu::Map { row } => {
+                let logical_width = self.model.read(cx).last_logical.0;
+                let content = (logical_width - HOME_SIDEBAR - 2.0 * HOME_PAD).max(MAP_CARD_WIDTH);
+                let columns =
+                    (((content + 14.0) / (MAP_CARD_WIDTH + 14.0)).floor() as usize).max(1);
+                let position = snapshot
+                    .maps
+                    .iter()
+                    .position(|map| map.row == row)
+                    .unwrap_or(0);
+                (
+                    HOME_SIDEBAR + HOME_PAD + (position % columns) as f32 * (MAP_CARD_WIDTH + 14.0),
+                    60.0 + 20.0 + 78.0 + 16.0 + 36.0 + 16.0 + (position / columns) as f32 * 182.0,
+                )
+            }
+        };
+        let body = match menu {
+            crate::HomeMenu::Campaign { index } => self.campaign_menu(index, snapshot, cx),
+            crate::HomeMenu::Map { row } => self.map_menu(row, snapshot, cx),
+        };
+        div()
+            .absolute()
+            .left(px(0.0))
+            .top(px(0.0))
+            .w_full()
+            .h_full()
+            .child(dismiss)
+            .child(div().absolute().left(px(left)).top(px(top)).child(body))
+            .into_any_element()
+    }
+
+    /// The campaign row's menu: open, import, reveal, rename, delete.
+    fn campaign_menu(
+        &self,
+        index: usize,
+        snapshot: &HomeSnapshot,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let model = self.model.clone();
+        let open_model = model.clone();
+        let import_model = model.clone();
+        let reveal_model = model.clone();
+        let rename_model = model.clone();
+        let delete_model = model.clone();
+        let (name, path) = snapshot
+            .campaigns
+            .get(index)
+            .map(|campaign| (campaign.name.clone(), snapshot.roots.first().cloned()))
+            .unwrap_or_else(|| ("its campaign".to_string(), None));
+        let folder = self.model.read(cx).app.home_campaign_folder(index).or(path);
+        let open = menu_item(
+            ("pw-home-menu-open-campaign", index),
+            "icons/book-open.svg",
+            "Open campaign",
+            Some("Show its maps, characters and notes".to_string()),
+            false,
+            cx,
+            move |_, _, cx| {
+                open_model.update(cx, |model, cx| {
+                    model.app.home_open_campaign(index);
+                    model.app.home_close_menu();
+                    cx.notify();
+                });
+            },
+        );
+        let import = menu_item(
+            ("pw-home-menu-import", index),
+            "icons/image-plus.svg",
+            "Import image…",
+            Some("Copy an image into this campaign; the original is never moved (I)".to_string()),
+            false,
+            cx,
+            move |_, _, cx| {
+                import_model.update(cx, |model, cx| {
+                    model.home_choose_path(PathTarget::ImportIntoCampaign(index), cx);
+                    model.app.home_close_menu();
+                });
+            },
+        );
+        let reveal = menu_item(
+            ("pw-home-menu-reveal-campaign", index),
+            "icons/folder-open.svg",
+            "Reveal in file manager",
+            Some("Open this campaign's folder in your file manager".to_string()),
+            false,
+            cx,
+            move |_, _, cx| {
+                let Some(path) = folder.clone() else {
+                    return;
+                };
+                reveal_model.update(cx, |model, cx| {
+                    model.reveal_in_file_manager(path, cx);
+                    model.app.home_close_menu();
+                });
+            },
+        );
+        let rename = menu_item(
+            ("pw-home-menu-rename", index),
+            "icons/pencil.svg",
+            "Rename campaign…",
+            Some("Rename the campaign's folder".to_string()),
+            false,
+            cx,
+            move |_, _, cx| {
+                rename_model.update(cx, |model, cx| {
+                    model.app.home_open_rename(index);
+                    cx.notify();
+                });
+            },
+        );
+        let delete = menu_item(
+            ("pw-home-menu-delete-campaign", index),
+            "icons/trash.svg",
+            "Delete campaign…",
+            Some("Delete the campaign's folder and everything in it".to_string()),
+            true,
+            cx,
+            move |_, _, cx| {
+                delete_model.update(cx, |model, cx| {
+                    model.app.home_confirm_delete_campaign(index);
+                    cx.notify();
+                });
+            },
+        );
+        let mut body = menu_panel(cx);
+        for item in [open, import, reveal] {
+            body = body.child(item);
+        }
+        body = body.child(menu_separator());
+        body.child(rename)
+            .child(delete)
+            .aria_label(format!("More actions for {name}"))
+            .into_any_element()
+    }
+
+    /// The map card's menu: open, reveal, delete.
+    fn map_menu(
+        &self,
+        row: crate::HomeRow,
+        snapshot: &HomeSnapshot,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let model = self.model.clone();
+        let open_model = model.clone();
+        let reveal_model = model.clone();
+        let delete_model = model.clone();
+        let name = snapshot
+            .maps
+            .iter()
+            .find(|map| map.row == row)
+            .map(|map| map.name.clone())
+            .unwrap_or_else(|| "this map".to_string());
+        let path = self.model.read(cx).app.home_map_file(row);
+        let open = menu_item(
+            ("pw-home-menu-open-map", row.map),
+            "icons/folder-open.svg",
+            "Open map",
+            Some("Open this map in the editor".to_string()),
+            false,
+            cx,
+            move |_, _, cx| {
+                open_model.update(cx, |model, cx| {
+                    model.app.home_select_row(row);
+                    model.app.home_close_menu();
+                    model.home_open(cx);
+                });
+            },
+        );
+        let reveal = menu_item(
+            ("pw-home-menu-reveal-map", row.map),
+            "icons/folder-open.svg",
+            "Reveal in file manager",
+            Some("Show this map's folder in your file manager".to_string()),
+            false,
+            cx,
+            move |_, _, cx| {
+                let Some(path) = path.clone() else {
+                    return;
+                };
+                reveal_model.update(cx, |model, cx| {
+                    model.reveal_in_file_manager(path, cx);
+                    model.app.home_close_menu();
+                });
+            },
+        );
+        let delete = menu_item(
+            ("pw-home-menu-delete-map", row.map),
+            "icons/trash.svg",
+            "Delete map…",
+            Some("Move the map and its session to the campaign's trash".to_string()),
+            true,
+            cx,
+            move |_, _, cx| {
+                delete_model.update(cx, |model, cx| {
+                    model.app.home_confirm_delete_map(row);
+                    cx.notify();
+                });
+            },
+        );
+        menu_panel(cx)
+            .child(open)
+            .child(reveal)
+            .child(menu_separator())
+            .child(delete)
+            .aria_label(format!("More actions for {name}"))
+            .into_any_element()
+    }
+
+    /// The Settings sheet over the start screen, with a transparent guard.
+    ///
+    /// The guard is not a scrim that dims: Settings does not interrupt. It
+    /// exists so a press beside the sheet closes it instead of reaching a
+    /// campaign card underneath.
+    fn home_settings_layer(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let model = self.model.clone();
+        let guard = div()
+            .id("pw-home-settings-guard")
+            .absolute()
+            .left(px(0.0))
+            .top(px(0.0))
+            .w_full()
+            .h_full()
+            .occlude()
+            .on_click(move |_, _, cx| {
+                model.update(cx, |model, cx| {
+                    model.app.close_settings();
+                    cx.notify();
+                });
+            });
+        let model = self.model.clone();
+        let sheet = self.settings_panel(&model, cx);
+        div()
+            .absolute()
+            .left(px(0.0))
+            .top(px(0.0))
+            .w_full()
+            .h_full()
+            .child(guard)
+            .child(sheet)
+            .into_any_element()
+    }
+
+    /// The bottom row: what the arrows mean right now, and the keys.
+    fn home_hint(&self, snapshot: &HomeSnapshot, cx: &App) -> AnyElement {
+        let context = match (snapshot.opened_line.is_some(), snapshot.focus) {
+            // Nothing to choose yet: the keys on the right are the whole
+            // instruction, and the sentence is already in the pane.
+            (false, _) if snapshot.campaigns.is_empty() => String::new(),
+            (false, HomeFocus::Actions) => "Actions · ← → choose".to_string(),
+            (false, _) => "Campaigns · ↑ ↓ choose".to_string(),
+            (true, HomeFocus::Actions) => "Actions · ← → choose".to_string(),
+            (true, HomeFocus::Campaigns) => "Campaigns · ↑ ↓ choose".to_string(),
+            (true, HomeFocus::Sections) => {
+                format!("{} · ← → switch", snapshot.section.label())
+            }
+            (true, HomeFocus::Cards) => "Maps · ← → choose".to_string(),
+        };
+        let mut keys = div()
+            .flex()
+            .items_center()
+            .gap(px(12.0))
+            .child(hint_item("Tab", "next", cx))
+            .child(hint_item("Enter", "open", cx))
+            .child(hint_item("N", "new", cx))
+            .child(hint_item("O", "open map", cx))
+            .child(hint_item("I", "import", cx))
+            .child(hint_item(",", "settings", cx));
+        if snapshot.opened_line.is_some() {
+            keys = keys.child(hint_item("Esc", "close", cx));
+        }
+        keys = keys.child(hint_item("Q", "quit", cx));
+
+        div()
+            .h(px(32.0))
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(16.0))
+            .px(px(20.0))
+            .border_t_1()
+            .border_color(cx.theme().border)
+            .child(
+                div()
+                    .text_size(px(11.0))
+                    .text_color(cx.theme().muted_foreground)
+                    .child(context),
+            )
+            .child(keys)
+            .into_any_element()
+    }
+
+    /// The decoded preview of one map, from the library's 320 px cache.
+    ///
+    /// The first frame for a map generates or finds the cache file and
+    /// decodes it; later frames read the map from this view's table. The key
+    /// is the map's own path, so two campaigns can hold a `crypt.png` each.
+    fn home_thumb(&mut self, row: crate::HomeRow, cx: &App) -> Option<Arc<RenderImage>> {
+        let map_path = {
+            let model = self.model.read(cx);
+            model.app.home()?.map(row).map(|map| map.path.clone())?
+        };
+        if let Some(cached) = self.home_thumbs.get(&map_path) {
+            return cached.clone();
+        }
+        let thumbnail = {
+            let model = self.model.read(cx);
+            model.app.home()?.thumbnail(row).ok()
+        };
+        let image = thumbnail.and_then(|thumbnail| decode_preview(&thumbnail.path));
+        self.home_thumbs.insert(map_path, image.clone());
+        image
+    }
+}
+
+/// Decode a cached thumbnail PNG into the BGRA image GPUI's atlas expects.
+fn decode_preview(path: &Path) -> Option<Arc<RenderImage>> {
+    let image = image::open(path).ok()?.to_rgba8();
+    let (width, height) = image.dimensions();
+    let mut bgra = image.into_raw();
+    for pixel in bgra.as_chunks_mut::<4>().0 {
+        pixel.swap(0, 2);
+    }
+    let buffer = ImageBuffer::<ImageRgba<u8>, Vec<u8>>::from_raw(width, height, bgra)?;
+    Some(Arc::new(RenderImage::new(vec![Frame::new(buffer)])))
+}
+
+#[cfg(test)]
+mod formatting_tests {
+    use super::{count_label, initials, note_excerpt, plain_excerpt};
+
+    #[test]
+    fn a_note_preview_skips_its_own_title_and_reads_wikilinks_as_words() {
+        assert_eq!(
+            note_excerpt(
+                "The Gate",
+                "# The Gate\n\nThe gate is held by [[Rowan|the captain]]."
+            ),
+            "The gate is held by the captain."
+        );
+        assert_eq!(
+            note_excerpt(
+                "Session 4",
+                "# Session 4\n\nThe party paid **two silver**.\n"
+            ),
+            "The party paid two silver."
+        );
+        assert_eq!(note_excerpt("Empty", ""), "No text yet");
+        assert_eq!(
+            plain_excerpt("See [[The Keep#The stair]] now"),
+            "See The Keep now"
+        );
+        assert_eq!(plain_excerpt("unclosed [[link"), "unclosed [[link");
+    }
+
+    #[test]
+    fn counts_and_initials_say_what_a_person_would() {
+        assert_eq!(count_label(0, "map"), "0 maps");
+        assert_eq!(count_label(1, "map"), "1 map");
+        assert_eq!(count_label(4, "note"), "4 notes");
+        assert_eq!(initials("Rowan"), "R");
+        assert_eq!(initials("The Hollow King"), "TK");
+        assert_eq!(initials("  "), "");
+    }
+}

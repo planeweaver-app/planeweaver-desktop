@@ -1,0 +1,34 @@
+[package]
+name = "cast-matrix"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.89"
+license = "Apache-2.0"
+publish = false
+description = "Casting device test matrix harness for Planeweaver: probes tvpipe against real receivers and reports machine-readable results."
+
+# A deliberately separate workspace. The main workspace must keep building on
+# stable Rust and must not grow a dependency on tvpipe (a 7-day-old crate) in
+# its own lockfile. This crate is a standalone harness, not part of the
+# product, exactly like tools/wasm-spike.
+[workspace]
+
+[dependencies]
+# Pinned to the exact version the ADR verified (docs/adr/0005-casting-protocols.md).
+# airplay + cast + player + h264 only. `fairplay` is deliberately NOT enabled:
+# it pulls in tvpipe-fairplay (LGPL-3.0), statically linked, with relinkability
+# obligations. `aac` is also left out; the harness streams video only.
+tvpipe = { version = "=0.4.1", default-features = false, features = ["airplay", "cast", "player", "h264"] }
+# The production casting model (Receiver, ReceiverKind, CastError), so the
+# harness reports the same taxonomy the application will.
+pw-cast = { path = "../../crates/pw-cast" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+# The built-in H.264 encoder is unusably slow at debug opt-level 0. This is
+# documented by tvpipe itself ("Debug builds").
+[profile.dev.package.tvpipe]
+opt-level = 3
+
+[profile.dev.package.ring]
+opt-level = 3

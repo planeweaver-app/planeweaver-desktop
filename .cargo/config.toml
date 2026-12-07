@@ -1,0 +1,10 @@
+# `cargo run -p pw-desktop` is the development run. Cargo builds the app and
+# then calls this runner before starting it, which is the one hook available
+# without putting tvpipe in the main workspace or its lockfile (ADR 0005).
+#
+# The runner only prepares the cast workspace when the program being run is
+# `planeweaver`; test binaries and every other cargo run are exec'd unchanged.
+# The script needs a POSIX shell, so the runner is Unix-only: native Windows
+# uses the two per-binary builds documented in README.md.
+[target.'cfg(unix)']
+runner = "tools/dev/cargo-run.sh"

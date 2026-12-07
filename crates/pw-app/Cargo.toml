@@ -1,0 +1,23 @@
+[package]
+name = "pw-app"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "The Planeweaver application without a window."
+
+[lib]
+name = "pw_app"
+path = "src/lib.rs"
+
+[dependencies]
+pw-core = { workspace = true }
+pw-render = { workspace = true }
+pw-store = { workspace = true }
+pw-capture = { workspace = true }
+uuid = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+# A token's art and the map itself are decoded from image files; the
+# application hands their pixels to the renderer.
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "bmp", "gif", "tiff"] }

@@ -1,0 +1,33 @@
+{
+  "schema": "cast-matrix/manual-result/v1",
+  "receiver_model": "browser-receiver",
+  "description": "tvpipe's built-in browser (player) receiver on 127.0.0.1 — the only receiver testable without hardware.",
+  "tester": "automated: cast-matrix self-test",
+  "date": "2026-11-25",
+  "environment": {
+    "os": "linux",
+    "host": "localhost",
+    "network": "none needed — the receiver is the harness's own player page on 127.0.0.1",
+    "tvpipe": "0.4.1",
+    "harness": "cast-matrix 0.1.0"
+  },
+  "status": "partial",
+  "checks": {
+    "discovery":    { "result": "n/a", "notes": "There is nothing to discover: the browser receiver is the harness's own player page on 127.0.0.1, not a device on the network. The other four rows are the ones discovery has to find." },
+    "connect":      { "result": "pass", "notes": "connected: true, connected_after_ms: 25. The player page accepts the session immediately, with no viewer tab open." },
+    "picture":      { "result": "pending", "notes": "The self-test wrote 91 frames and queued 91, dropped 0, and sustained 28.3 fps at 640x360. That proves the encode and push pipeline, not that the picture looks right — nobody has watched a browser tab. Open the player_url from the self-test output in a browser to close this." },
+    "latency":      { "result": "pending", "notes": "The receiver's configured delay is 100 ms (delay_ms in the self-test output), so it is sub-second by construction, but the end-to-end latency — the picture against the local screen — has not been measured by a human." },
+    "audio":        { "result": "n/a", "notes": "The harness streams video only: audio_frames is 0. Audio needs a manual check, on a device that plays it." },
+    "reconnect":    { "result": "pending", "notes": "The self-test does not exercise a reconnect. The browser receiver is the cheapest place to do it: close and reopen the player page mid-session." },
+    "pairing":      { "result": "n/a", "notes": "A local player page needs no pairing." },
+    "network_drop": { "result": "n/a", "notes": "Nothing to drop: the receiver is on 127.0.0.1. The mid-session-drop failure mode is a real device's problem." },
+    "teardown":     { "result": "pass", "notes": "The session ended cleanly with end_reason \"eof\" and no receiver error." }
+  },
+  "failure_modes": {
+    "url_playback_only": { "applicable": false, "observed": "n/a", "notes": "A Cast receiver's property; the browser receiver takes a full media session." },
+    "fairplay_required": { "applicable": false, "observed": "n/a", "notes": "AirPlay's property." },
+    "pin_pairing":       { "applicable": false, "observed": "n/a", "notes": "No pairing on a local player page." },
+    "mid_session_drop":  { "applicable": true,  "observed": "pending", "notes": "Not exercised by the self-test. Close the player page mid-session to see whether the session reports a lost receiver rather than hanging." }
+  },
+  "overall_notes": "Filled from the automated self-test of 2026-11-25 (cast-matrix/self-test/v1): 91 frames written, 91 queued, 0 dropped, 28.3 fps sustained, connected in 25 ms, ended with end_reason \"eof\". Everything the harness can prove by itself is proved. The picture, the end-to-end latency and the reconnect still need a human looking at a browser tab: the self-test proves the pipeline, not the picture."
+}

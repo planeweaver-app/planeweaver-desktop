@@ -1,0 +1,200 @@
+#!/bin/sh
+# Planeweaver AppImage launcher.
+#
+# The ordinary path only runs the binary; it never writes to the user's home.
+# --install and --uninstall are explicit desktop-registration actions.
+set -eu
+
+if [ -z "${APPDIR:-}" ]; then
+    APPDIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+fi
+export PATH="$APPDIR/usr/bin${PATH:+:$PATH}"
+export LD_LIBRARY_PATH="$APPDIR/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+
+usage() {
+    cat <<'EOF'
+Planeweaver AppImage
+
+  planeweaver-x86_64.AppImage              run the application
+  planeweaver-x86_64.AppImage --install    register the desktop entry and icons
+  planeweaver-x86_64.AppImage --uninstall  remove what --install created
+  planeweaver-x86_64.AppImage --help       show this text
+
+--install writes only under $XDG_DATA_HOME (default ~/.local/share), records
+every file in a manifest, and needs no root or network. --uninstall removes
+only the files in that manifest. A plain launch writes nothing to the home
+directory; it only starts the application.
+EOF
+}
+
+data_home() {
+    if [ -n "${XDG_DATA_HOME:-}" ]; then
+        printf '%s\n' "$XDG_DATA_HOME"
+    elif [ -n "${HOME:-}" ]; then
+        printf '%s\n' "$HOME/.local/share"
+    else
+        printf 'planeweaver: neither XDG_DATA_HOME nor HOME is set\n' >&2
+        exit 1
+    fi
+}
+
+appimage_path() {
+    if [ -z "${APPIMAGE:-}" ]; then
+        printf 'planeweaver: --install needs the .AppImage file itself; run the AppImage, not AppRun\n' >&2
+        exit 1
+    fi
+    case "$APPIMAGE" in
+        /*) printf '%s\n' "$APPIMAGE" ;;
+        *)
+            printf '%s/%s\n' \
+                "$(CDPATH= cd -- "$(dirname -- "$APPIMAGE")" && pwd)" \
+                "$(basename -- "$APPIMAGE")"
+            ;;
+    esac
+}
+
+install_if_changed() {
+    if [ -f "$2" ] && cmp -s "$1" "$2"; then
+        return 1
+    fi
+    install -Dm644 "$1" "$2"
+    return 0
+}
+
+refresh_caches() {
+    apps=$1
+    icons=$2
+    if command -v update-desktop-database >/dev/null 2>&1; then
+        update-desktop-database "$apps" >/dev/null 2>&1 || true
+    fi
+    if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+        gtk-update-icon-cache -q -t -f "$icons" >/dev/null 2>&1 || true
+    fi
+}
+
+install_app() {
+    appimage=$(appimage_path)
+    home=$(data_home)
+    apps="$home/applications"
+    icons="$home/icons/hicolor"
+    manifest_dir="$home/planeweaver"
+    manifest="$manifest_dir/appimage-install.manifest"
+
+    source_desktop="$APPDIR/usr/share/applications/planeweaver.desktop"
+    if [ ! -f "$source_desktop" ]; then
+        printf 'planeweaver: the AppImage has no desktop entry at %s\n' "$source_desktop" >&2
+        exit 1
+    fi
+
+    mkdir -p "$apps" "$icons" "$manifest_dir"
+    tmp_desktop=$(mktemp "${TMPDIR:-/tmp}/planeweaver-desktop.XXXXXX")
+    tmp_icons=$(mktemp "${TMPDIR:-/tmp}/planeweaver-icons.XXXXXX")
+    trap 'rm -f "$tmp_desktop" "$tmp_icons"' EXIT
+
+    # Quote the AppImage path when it contains spaces, and leave %f as a
+    # field code for a map path passed by the desktop environment.
+    awk -v exec_line="Exec=\"$appimage\" %f" '
+        /^Exec=/ { print exec_line; next }
+        { print }
+    ' "$source_desktop" >"$tmp_desktop"
+    desktop_dest="$apps/planeweaver.desktop"
+    changed=0
+    if install_if_changed "$tmp_desktop" "$desktop_dest"; then
+        changed=1
+    fi
+    : >"$manifest.tmp"
+    printf '%s\n' "$desktop_dest" >>"$manifest.tmp"
+
+    find "$APPDIR/usr/share/icons/hicolor" -type f -name 'planeweaver.*' >"$tmp_icons"
+    while IFS= read -r icon; do
+        relative=${icon#"$APPDIR/usr/share/icons/hicolor/"}
+        destination="$icons/$relative"
+        if install_if_changed "$icon" "$destination"; then
+            changed=1
+        fi
+        printf '%s\n' "$destination" >>"$manifest.tmp"
+    done <"$tmp_icons"
+
+    # Refresh caches only when a file changed or a cache is missing. A second
+    # --install with everything in place therefore leaves the tree untouched.
+    need_refresh=$changed
+    for cache in "$apps/mimeinfo.cache" "$apps/intent.cache" "$icons/icon-theme.cache"; do
+        [ -f "$cache" ] || need_refresh=1
+    done
+    if [ "$need_refresh" -ne 0 ]; then
+        refresh_caches "$apps" "$icons"
+    fi
+    for cache in "$apps/mimeinfo.cache" "$apps/intent.cache" "$icons/icon-theme.cache"; do
+        if [ -f "$cache" ]; then
+            printf '%s\n' "$cache" >>"$manifest.tmp"
+        fi
+    done
+    if [ -f "$manifest" ] && cmp -s "$manifest.tmp" "$manifest"; then
+        rm -f "$manifest.tmp"
+    else
+        mv "$manifest.tmp" "$manifest"
+    fi
+    printf 'planeweaver: installed %s\n' "$desktop_dest"
+}
+
+uninstall_app() {
+    home=$(data_home)
+    manifest_dir="$home/planeweaver"
+    manifest="$manifest_dir/appimage-install.manifest"
+    if [ ! -f "$manifest" ]; then
+        printf 'planeweaver: nothing installed by --install\n'
+        exit 0
+    fi
+
+    dirs=$(mktemp "${TMPDIR:-/tmp}/planeweaver-dirs.XXXXXX")
+    trap 'rm -f "$dirs"' EXIT
+
+    while IFS= read -r path; do
+        case "$path" in
+            "$home"/*)
+                rm -f -- "$path"
+                dirname -- "$path" >>"$dirs"
+                ;;
+            *)
+                printf 'planeweaver: refusing manifest path outside %s: %s\n' "$home" "$path" >&2
+                ;;
+        esac
+    done <"$manifest"
+    rm -f "$manifest"
+
+    sort -r -u "$dirs" | while IFS= read -r directory; do
+        rmdir -- "$directory" 2>/dev/null || true
+    done
+    rm -f "$dirs"
+    if [ -d "$home/icons" ]; then
+        find "$home/icons" -depth -type d -empty -delete 2>/dev/null || true
+    fi
+    rmdir "$home/applications" "$manifest_dir" 2>/dev/null || true
+    printf 'planeweaver: removed the AppImage desktop registration\n'
+}
+
+case "${1:-}" in
+    -h | --help)
+        usage
+        exit 0
+        ;;
+    --install)
+        shift
+        [ "$#" -eq 0 ] || {
+            printf 'planeweaver: --install takes no arguments\n' >&2
+            exit 2
+        }
+        install_app
+        ;;
+    --uninstall)
+        shift
+        [ "$#" -eq 0 ] || {
+            printf 'planeweaver: --uninstall takes no arguments\n' >&2
+            exit 2
+        }
+        uninstall_app
+        ;;
+    *)
+        exec "$APPDIR/usr/bin/planeweaver" "$@"
+        ;;
+esac

@@ -1,0 +1,734 @@
+//! The DM's window: the view state, the inputs it owns and its frame.
+
+use super::*;
+
+// ---------------------------------------------------------------------------
+// The DM's window
+
+/// The start screen's modal, as the view tracks it for focus.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum HomeModalShown {
+    Form,
+    Fallback,
+    Confirm,
+    Rename,
+}
+
+pub(crate) struct DmView {
+    pub(crate) model: Entity<Model>,
+    pub(crate) focus: FocusHandle,
+    pub(crate) renderer: Renderer,
+    /// The bridge the map crosses to reach GPUI: a BGRA target, a reused
+    /// readback buffer, and no per-frame swap.
+    pub(crate) present: PresentPath,
+    pub(crate) image: Option<Arc<RenderImage>>,
+    pub(crate) recent_images: VecDeque<Arc<RenderImage>>,
+    /// The product mark, decoded once from the light tile.
+    pub(crate) brand: Option<Arc<RenderImage>>,
+    pub(crate) fitted: bool,
+    pub(crate) last_size: Option<(u32, u32)>,
+    /// The proof hook: keep the whole map fitted while the driver resizes
+    /// the window before it takes the picture. Off in an ordinary run, where
+    /// a resize leaves the camera where the DM put it.
+    pub(crate) fit_on_resize: bool,
+    /// The token gallery's decoded thumbnails, keyed by file name.
+    pub(crate) thumbs: HashMap<String, Arc<RenderImage>>,
+    pub(crate) thumbs_panel: Option<Panel>,
+    /// The start screen's decoded map previews, keyed by the map's own path.
+    ///
+    /// The PNG is the library's 320 px cache, not the map: a card decodes a
+    /// few kilobytes, and `None` remembers a preview that will not decode so
+    /// the frame does not try it again.
+    pub(crate) home_thumbs: HashMap<std::path::PathBuf, Option<Arc<RenderImage>>>,
+    /// The new-campaign form's name field.
+    pub(crate) home_campaign_name_input: Entity<InputState>,
+    /// The typed campaign name in the delete-campaign confirmation.
+    pub(crate) home_confirm_input: Entity<InputState>,
+    /// The new name in the rename form.
+    pub(crate) home_rename_input: Entity<InputState>,
+    /// The system dialog's typed fallback, shown only when it cannot open.
+    pub(crate) home_path_input: Entity<InputState>,
+    /// The library panel's new-folder name.
+    pub(crate) library_folder_input: Entity<InputState>,
+    /// Which start-screen modal was up on the last frame, so focus follows
+    /// the form, the dialog fallback and the screen itself instead of being taken on
+    /// every frame.
+    pub(crate) home_modal_shown: Option<HomeModalShown>,
+    /// The start screen's content scroll: the map cards, or a character or
+    /// note list, so an arrow that leaves the visible part brings the row it
+    /// landed on into view instead of moving an unseen highlight.
+    pub(crate) home_scroll: ScrollHandle,
+    /// The start screen's campaign list scroll, for the same reason.
+    pub(crate) home_campaign_scroll: ScrollHandle,
+    /// The right-hand sheet's scroll position, so the proof can show the
+    /// part of a long panel that is below the first screen.
+    pub(crate) panel_scroll: ScrollHandle,
+    /// Whether the theme dropdown is open. The button and the list share it;
+    /// it starts closed unless the proof hook asks for the open state.
+    pub(crate) theme_menu_open: std::rc::Rc<std::cell::Cell<bool>>,
+
+    pub(crate) label_input: Entity<InputState>,
+    /// The selected token's free size, in grid cells.
+    pub(crate) token_cells_input: Entity<InputState>,
+    /// The selected token's rotation, in degrees.
+    pub(crate) token_rotation_input: Entity<InputState>,
+    /// The selected token's body and label colours.
+    pub(crate) token_color_picker: Entity<ColorPickerState>,
+    pub(crate) token_label_color_picker: Entity<ColorPickerState>,
+    pub(crate) grid_input: Entity<InputState>,
+    pub(crate) token_size_input: Entity<InputState>,
+    /// The Chromecast tab's address field.
+    pub(crate) cast_address_input: Entity<InputState>,
+    /// The output name typed for a rule when the compositor could not list.
+    pub(crate) rule_output_input: Entity<InputState>,
+    /// Which token the property fields were last filled from, so typing is
+    /// not overwritten by a sync on the next frame.
+    pub(crate) property_token: Option<uuid::Uuid>,
+    /// Which panel the inputs were last filled from.
+    pub(crate) synced_panel: Option<Panel>,
+    pub(crate) _input_subs: Vec<Subscription>,
+    pub(crate) _observed: Subscription,
+}
+
+/// The product mark for the window's chrome.
+///
+/// It is the light tile from `assets/icons/tile/`, compiled into the binary:
+/// the logo is a black-outlined mark, so on the dark HUD it needs its own
+/// light ground. Decoding happens once per window, not once per frame.
+pub(crate) fn brand_image() -> Option<Arc<RenderImage>> {
+    let bytes = include_bytes!("../../../../assets/icons/tile/planeweaver-light-256.png");
+    let image = image::load_from_memory(bytes).ok()?.to_rgba8();
+    let (width, height) = image.dimensions();
+    let mut bgra = image.into_raw();
+    for pixel in bgra.as_chunks_mut::<4>().0 {
+        pixel.swap(0, 2);
+    }
+    let buffer = ImageBuffer::<ImageRgba<u8>, Vec<u8>>::from_raw(width, height, bgra)?;
+    Some(Arc::new(RenderImage::new(vec![Frame::new(buffer)])))
+}
+
+impl DmView {
+    /// The mark at a given logical size, or an empty box if the PNG ever
+    /// fails to decode (the tab still lays out).
+    pub(crate) fn brand_mark(&self, size: f32) -> AnyElement {
+        match &self.brand {
+            Some(image) => img(ImageSource::Render(Arc::clone(image)))
+                .object_fit(ObjectFit::Contain)
+                .w(px(size))
+                .h(px(size))
+                .flex_shrink_0()
+                .into_any_element(),
+            None => div().w(px(size)).h(px(size)).into_any_element(),
+        }
+    }
+
+    pub(crate) fn new(
+        model: Entity<Model>,
+        device: wgpu::Device,
+        queue: wgpu::Queue,
+        shared: std::sync::Arc<SharedTextures>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let label_input = cx.new(|cx| InputState::new(window, cx).placeholder("name this token"));
+        let token_cells_input = cx.new(|cx| InputState::new(window, cx));
+        let token_rotation_input = cx.new(|cx| InputState::new(window, cx));
+        let token_color_picker = cx.new(|cx| {
+            ColorPickerState::new(window, cx).default_value(hsla_from_token_color(TokenColor::RED))
+        });
+        let token_label_color_picker = cx.new(|cx| {
+            ColorPickerState::new(window, cx)
+                .default_value(hsla_from_token_color(TokenColor::LIGHT))
+        });
+        let grid_input = cx.new(|cx| InputState::new(window, cx));
+        let token_size_input = cx.new(|cx| InputState::new(window, cx));
+        let cast_address_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("192.168.1.51"));
+        let rule_output_input = cx.new(|cx| InputState::new(window, cx).placeholder("DP-3"));
+        let home_campaign_name_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Campaign name"));
+        let home_confirm_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Type the campaign's name"));
+        let home_rename_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Campaign name"));
+        let home_path_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Type the folder or image path"));
+        let library_folder_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("New folder name"));
+
+        let mut subs = Vec::new();
+        let form_name_model = model.clone();
+        subs.push(cx.subscribe(
+            &home_campaign_name_input,
+            move |_this, state, event: &InputEvent, cx| match event {
+                InputEvent::Change => {
+                    let text = state.read(cx).value().to_string();
+                    form_name_model.update(cx, |model, cx| {
+                        model.app.home_form_set_name(&text);
+                        cx.notify();
+                    });
+                }
+                InputEvent::PressEnter { .. } => {
+                    form_name_model.update(cx, |model, cx| {
+                        let _ = model.app.home_form_create();
+                        cx.notify();
+                    });
+                }
+                _ => {}
+            },
+        ));
+        let confirm_model = model.clone();
+        subs.push(cx.subscribe(
+            &home_confirm_input,
+            move |_this, state, event: &InputEvent, cx| match event {
+                InputEvent::Change => {
+                    let text = state.read(cx).value().to_string();
+                    confirm_model.update(cx, |model, cx| {
+                        model.app.home_set_confirm_typed(&text);
+                        cx.notify();
+                    });
+                }
+                InputEvent::PressEnter { .. } => {
+                    confirm_model.update(cx, |model, cx| {
+                        let _ = model.app.home_confirm_delete();
+                        cx.notify();
+                    });
+                }
+                _ => {}
+            },
+        ));
+        let rename_model = model.clone();
+        subs.push(cx.subscribe(
+            &home_rename_input,
+            move |_this, state, event: &InputEvent, cx| match event {
+                InputEvent::Change => {
+                    let text = state.read(cx).value().to_string();
+                    rename_model.update(cx, |model, cx| {
+                        model.app.home_set_rename_name(&text);
+                        cx.notify();
+                    });
+                }
+                InputEvent::PressEnter { .. } => {
+                    rename_model.update(cx, |model, cx| {
+                        let _ = model.app.home_submit_rename();
+                        cx.notify();
+                    });
+                }
+                _ => {}
+            },
+        ));
+        let path_model = model.clone();
+        subs.push(cx.subscribe(
+            &home_path_input,
+            move |_this, state, event: &InputEvent, cx| match event {
+                InputEvent::Change => {
+                    let text = state.read(cx).value().to_string();
+                    path_model.update(cx, |model, cx| {
+                        model.app.home_set_typed_path(&text);
+                        cx.notify();
+                    });
+                }
+                InputEvent::PressEnter { .. } => {
+                    path_model.update(cx, |model, cx| model.accept_typed_path(cx));
+                }
+                _ => {}
+            },
+        ));
+        let input_model = model.clone();
+        subs.push(
+            cx.subscribe(&label_input, move |_this, state, event: &InputEvent, cx| {
+                if !matches!(event, InputEvent::Change) {
+                    return;
+                }
+                let text = state.read(cx).value().to_string();
+                input_model.update(cx, |model, cx| {
+                    if let Some(id) = model.app.token_selection.primary() {
+                        if model.app.set_token_label(id, text) {
+                            model.schedule_save_wake(cx);
+                            cx.notify();
+                        }
+                    }
+                });
+            }),
+        );
+
+        let cells_model = model.clone();
+        subs.push(cx.subscribe(
+            &token_cells_input,
+            move |_this, state, event: &InputEvent, cx| {
+                if !matches!(event, InputEvent::Change) {
+                    return;
+                }
+                let text = state.read(cx).value().to_string();
+                let Ok(cells) = text.trim().parse::<f32>() else {
+                    return;
+                };
+                // The panel offers a practical range; the model itself has
+                // no upper bound. The same practical range the panel offers.
+                let cells = cells.clamp(0.05, 20.0);
+                cells_model.update(cx, |model, cx| {
+                    if let Some(id) = model.app.token_selection.primary() {
+                        if model
+                            .app
+                            .apply_token_edit(id, TokenEdit::Size(TokenSize::from_cells(cells)))
+                        {
+                            model.schedule_save_wake(cx);
+                            cx.notify();
+                        }
+                    }
+                });
+            },
+        ));
+
+        let rotation_model = model.clone();
+        subs.push(cx.subscribe(
+            &token_rotation_input,
+            move |_this, state, event: &InputEvent, cx| {
+                if !matches!(event, InputEvent::Change) {
+                    return;
+                }
+                let text = state.read(cx).value().to_string();
+                let Ok(degrees) = text.trim().parse::<f32>() else {
+                    return;
+                };
+                rotation_model.update(cx, |model, cx| {
+                    if let Some(id) = model.app.token_selection.primary() {
+                        if model.app.apply_token_edit(id, TokenEdit::Rotation(degrees)) {
+                            model.schedule_save_wake(cx);
+                            cx.notify();
+                        }
+                    }
+                });
+            },
+        ));
+
+        let color_model = model.clone();
+        subs.push(cx.subscribe(
+            &token_color_picker,
+            move |_this, _state, event: &ColorPickerEvent, cx| {
+                let ColorPickerEvent::Change(Some(color)) = event else {
+                    return;
+                };
+                let color = token_color_from_hsla(*color);
+                color_model.update(cx, |model, cx| {
+                    if let Some(id) = model.app.token_selection.primary() {
+                        if model.app.set_token_color(id, color) {
+                            model.schedule_save_wake(cx);
+                            cx.notify();
+                        }
+                    }
+                });
+            },
+        ));
+
+        let label_color_model = model.clone();
+        subs.push(cx.subscribe(
+            &token_label_color_picker,
+            move |_this, _state, event: &ColorPickerEvent, cx| {
+                let ColorPickerEvent::Change(Some(color)) = event else {
+                    return;
+                };
+                let color = token_color_from_hsla(*color);
+                label_color_model.update(cx, |model, cx| {
+                    if let Some(id) = model.app.token_selection.primary() {
+                        if model.app.set_token_label_color(id, color) {
+                            model.schedule_save_wake(cx);
+                            cx.notify();
+                        }
+                    }
+                });
+            },
+        ));
+
+        let settings_subscriptions = [
+            (grid_input.clone(), SettingsField::Grid),
+            (token_size_input.clone(), SettingsField::TokenSize),
+        ];
+        for (input, field) in settings_subscriptions {
+            let input_model = model.clone();
+            subs.push(
+                cx.subscribe(&input, move |_this, state, event: &InputEvent, cx| {
+                    if !matches!(event, InputEvent::Change) {
+                        return;
+                    }
+                    let text = state.read(cx).value().to_string();
+                    input_model.update(cx, |model, _| model.set_settings_field(field, &text));
+                }),
+            );
+        }
+
+        let cast_address_model = model.clone();
+        subs.push(cx.subscribe(
+            &cast_address_input,
+            move |_this, state, event: &InputEvent, cx| {
+                if !matches!(event, InputEvent::Change) {
+                    return;
+                }
+                let text = state.read(cx).value().to_string();
+                cast_address_model.update(cx, |model, _| model.app.share.cast_address = text);
+            },
+        ));
+        let rule_output_model = model.clone();
+        subs.push(cx.subscribe(
+            &rule_output_input,
+            move |_this, state, event: &InputEvent, cx| {
+                if !matches!(event, InputEvent::Change) {
+                    return;
+                }
+                let text = state.read(cx).value().to_string();
+                rule_output_model.update(cx, |model, _| model.share.rule_output = text);
+            },
+        ));
+
+        let observed = cx.observe(&model, |_, _, cx| cx.notify());
+        let renderer = Renderer::new(device, queue, wgpu::TextureFormat::Rgba8Unorm)
+            .expect("a renderer")
+            .with_shared_textures(shared);
+        // The present path needs its own pipeline (a pipeline is bound to its
+        // target's format), so the cold start pays for one more shader module
+        // and one more Vulkan pipeline. Timed, because cold start is measured.
+        let present_started = Instant::now();
+        let present = PresentPath::new(&renderer);
+        if std::env::var_os("PLANEWEAVER_STARTUP_LOG").is_some() {
+            eprintln!(
+                "planeweaver: the present path's pipeline in {:.1} ms",
+                present_started.elapsed().as_secs_f64() * 1000.0
+            );
+        }
+        Self {
+            model,
+            focus: cx.focus_handle(),
+            renderer,
+            present,
+            image: None,
+            recent_images: VecDeque::new(),
+            brand: brand_image(),
+            fitted: false,
+            last_size: None,
+            fit_on_resize: std::env::var("PLANEWEAVER_GPUI_SIZE").is_ok(),
+            thumbs: HashMap::new(),
+            thumbs_panel: None,
+            home_thumbs: HashMap::new(),
+            home_campaign_name_input,
+            home_confirm_input,
+            home_rename_input,
+            home_path_input,
+            library_folder_input,
+            home_modal_shown: None,
+            home_scroll: ScrollHandle::new(),
+            home_campaign_scroll: ScrollHandle::new(),
+            panel_scroll: ScrollHandle::new(),
+            theme_menu_open: std::rc::Rc::new(std::cell::Cell::new(
+                std::env::var("PLANEWEAVER_GPUI_THEME_MENU").is_ok_and(|value| value != "0"),
+            )),
+            label_input,
+            token_cells_input,
+            token_rotation_input,
+            token_color_picker,
+            token_label_color_picker,
+            grid_input,
+            token_size_input,
+            cast_address_input,
+            rule_output_input,
+            property_token: None,
+            synced_panel: None,
+            _input_subs: subs,
+            _observed: observed,
+        }
+    }
+
+    pub(crate) fn text_inputs(&self, cx: &App) -> Vec<Entity<InputState>> {
+        let mut inputs = vec![
+            self.label_input.clone(),
+            self.token_cells_input.clone(),
+            self.token_rotation_input.clone(),
+            self.grid_input.clone(),
+            self.token_size_input.clone(),
+            self.cast_address_input.clone(),
+            self.rule_output_input.clone(),
+            self.home_campaign_name_input.clone(),
+            self.home_confirm_input.clone(),
+            self.home_rename_input.clone(),
+            self.home_path_input.clone(),
+            self.library_folder_input.clone(),
+        ];
+        // The colour pickers own a hex field of their own. Without it here,
+        // typing a colour would switch tools on every hex digit: `3` is a
+        // valid hex digit and the Token tool's key.
+        for picker in [&self.token_color_picker, &self.token_label_color_picker] {
+            inputs.push(picker.read(cx).hex_input().clone());
+        }
+        inputs
+    }
+
+    pub(crate) fn sync_inputs(
+        &mut self,
+        panel: Option<Panel>,
+        refresh: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if refresh && panel != Some(Panel::Settings) {
+            // A new sheet starts at the top; the previous sheet's position
+            // must not carry into it.
+            self.panel_scroll
+                .set_offset(gpui_kit::point(px(0.0), px(0.0)));
+        }
+        if panel == Some(Panel::Settings) && refresh {
+            let values = {
+                let model = self.model.read(cx);
+                let app = &model.app;
+                (
+                    app.settings_grid_size.to_string(),
+                    cells_text(TokenSize::from_pixels(
+                        app.settings_token_size,
+                        &app.document.grid,
+                    )),
+                )
+            };
+            self.set_input_value(&self.grid_input.clone(), &values.0, window, cx);
+            self.set_input_value(&self.token_size_input.clone(), &values.1, window, cx);
+            // Proof hook: a screenshot of a field being edited. It puts the
+            // text in and focuses the field, once, as the panel opens. Off
+            // unless asked for, like the other hooks.
+            if let Ok(spec) = std::env::var("PLANEWEAVER_GPUI_SETTINGS_EDIT") {
+                let (field, text) = spec.split_once(':').unwrap_or(("grid", ""));
+                let input = match field {
+                    "token" => self.token_size_input.clone(),
+                    _ => self.grid_input.clone(),
+                };
+                self.set_input_value(&input, text, window, cx);
+                let handle = input.read(cx).focus_handle(cx);
+                window.focus(&handle, cx);
+            }
+        }
+        // Proof hook: a screenshot of a long panel can start below the first
+        // screen. Off unless asked for, like the other hooks.
+        // `PLANEWEAVER_GPUI_SETTINGS_SCROLL` is the older name for the same
+        // hook on Settings. The offset is re-applied for a moment because the
+        // scroll area clamps it to the travel it knows before its body has
+        // been laid out; one application would stop at whatever the first
+        // frame measured.
+        if refresh && panel.is_some() {
+            let wanted = std::env::var("PLANEWEAVER_GPUI_PANEL_SCROLL")
+                .or_else(|_| std::env::var("PLANEWEAVER_GPUI_SETTINGS_SCROLL"))
+                .ok()
+                .and_then(|value| value.parse::<f32>().ok());
+            if let Some(offset) = wanted {
+                let scroll = self.panel_scroll.clone();
+                scroll.set_offset(gpui_kit::point(px(0.0), px(-offset)));
+                cx.spawn(async move |view, cx| {
+                    for _ in 0..40 {
+                        cx.background_executor()
+                            .timer(std::time::Duration::from_millis(80))
+                            .await;
+                        scroll.set_offset(gpui_kit::point(px(0.0), px(-offset)));
+                        if view.update(cx, |_, cx| cx.notify()).is_err() {
+                            break;
+                        }
+                    }
+                })
+                .detach();
+            }
+        }
+        if panel == Some(Panel::Share) && refresh {
+            let (address, rule_output) = {
+                let model = self.model.read(cx);
+                (
+                    model.app.share.cast_address.clone(),
+                    model.share.rule_output.clone(),
+                )
+            };
+            self.set_input_value(&self.cast_address_input.clone(), &address, window, cx);
+            self.set_input_value(&self.rule_output_input.clone(), &rule_output, window, cx);
+        }
+        if panel == Some(Panel::Tokens) {
+            let selected = self
+                .model
+                .read(cx)
+                .app
+                .token_selection
+                .primary()
+                .and_then(|id| {
+                    let app = &self.model.read(cx).app;
+                    app.document
+                        .tokens
+                        .iter()
+                        .find(|token| token.id == id)
+                        .map(|token| {
+                            (
+                                token.id,
+                                token.label.clone(),
+                                token.size,
+                                token.rotation,
+                                token.color,
+                                token.label_color,
+                            )
+                        })
+                });
+            let should_sync =
+                matches!(&selected, Some((id, ..)) if self.property_token != Some(*id));
+            if should_sync {
+                if let Some((id, label, size, rotation, color, label_color)) = selected {
+                    self.property_token = Some(id);
+                    self.set_input_value(&self.label_input.clone(), &label, window, cx);
+                    self.set_input_value(
+                        &self.token_cells_input.clone(),
+                        &cells_text(size),
+                        window,
+                        cx,
+                    );
+                    self.set_input_value(
+                        &self.token_rotation_input.clone(),
+                        &format!("{rotation:.0}"),
+                        window,
+                        cx,
+                    );
+                    let color_picker = self.token_color_picker.clone();
+                    color_picker.update(cx, |state, cx| {
+                        state.set_value(hsla_from_token_color(color), window, cx);
+                    });
+                    let label_picker = self.token_label_color_picker.clone();
+                    label_picker.update(cx, |state, cx| {
+                        state.set_value(hsla_from_token_color(label_color), window, cx);
+                    });
+                }
+            }
+        }
+        if panel != Some(Panel::Tokens) && self.property_token.is_some() {
+            // Dropping the panel makes the pickers forget the token, so
+            // reopening it fills them from the selection.
+            self.property_token = None;
+        }
+    }
+
+    pub(crate) fn set_input_value(
+        &self,
+        input: &Entity<InputState>,
+        value: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if input.read(cx).value().as_ref() == value {
+            return;
+        }
+        input.update(cx, |state, cx| state.set_value(value, window, cx));
+    }
+
+    pub(crate) fn thumb(&mut self, name: &str, cx: &App) -> Option<Arc<RenderImage>> {
+        if let Some(image) = self.thumbs.get(name) {
+            return Some(image.clone());
+        }
+        let (width, height, mut bgra) = {
+            let model = self.model.read(cx);
+            let directory = model.app.map_directory.as_ref()?;
+            let path = directory.join("tokens").join(name);
+            let image = image::open(&path).ok()?.thumbnail(96, 96).to_rgba8();
+            let (width, height) = image.dimensions();
+            (width, height, image.into_raw())
+        };
+        for pixel in bgra.as_chunks_mut::<4>().0 {
+            pixel.swap(0, 2);
+        }
+        let buffer = ImageBuffer::<ImageRgba<u8>, Vec<u8>>::from_raw(width, height, bgra)
+            .expect("one pixel per texel");
+        let render = Arc::new(RenderImage::new(vec![Frame::new(buffer)]));
+        self.thumbs.insert(name.to_string(), Arc::clone(&render));
+        Some(render)
+    }
+
+    /// Render the document to a BGRA image for GPUI.
+    ///
+    /// The map is built and drawn by the product's own crates; this only
+    /// performs the bridge the spike measured.
+    pub(crate) fn frame(&mut self, model: &Model, width: u32, height: u32) -> Option<FrameTiming> {
+        let started = Instant::now();
+        let preview = model.app.player_view;
+        let (projection, source) = if preview {
+            let camera = model.app.player_camera(width as f32, height as f32);
+            (
+                crate::player_projection(&camera, width as f32, height as f32, model.scale),
+                &model.app.player_document,
+            )
+        } else {
+            (
+                view_projection(&model.app.camera, width, height, model.scale),
+                &model.app.document,
+            )
+        };
+        // A ping is transient view state shown to both audiences; a shared
+        // measurement is shown only in the players' picture. The DM's own
+        // ruler is chrome, so drawing it here too would double it.
+        let pings = model.app.pings(Instant::now());
+        let measure = if preview {
+            model.app.shared_measurement()
+        } else {
+            None
+        };
+        let viewer = Viewer::new(ViewOptions {
+            player_view: preview,
+            selected_token: if preview {
+                None
+            } else {
+                model.app.token_selection.primary()
+            },
+            ..Default::default()
+        })
+        .with_selected_tokens(if preview {
+            Vec::new()
+        } else {
+            model.app.token_selection.ids().to_vec()
+        })
+        .with_pings(pings)
+        .with_measure(measure);
+        let list = viewer.build(source, &projection);
+        let built = started.elapsed();
+
+        let mut assets = model.app.assets();
+        let (bgra, cost) =
+            match self
+                .present
+                .pixels(&mut self.renderer, &list, width, height, &mut assets)
+            {
+                Ok(frame) => frame,
+                Err(error) => {
+                    eprintln!("planeweaver: the GPUI frame: {error}");
+                    return None;
+                }
+            };
+        let readback = cost.render + cost.wait;
+        let swizzle = cost.copy;
+
+        let buffer = ImageBuffer::<ImageRgba<u8>, Vec<u8>>::from_raw(width, height, bgra)
+            .expect("one pixel per texel");
+        let image = Arc::new(RenderImage::new(vec![Frame::new(buffer)]));
+        Some(FrameTiming {
+            image,
+            build: built,
+            readback,
+            swizzle,
+            total: started.elapsed(),
+            cost,
+        })
+    }
+}
+
+pub(crate) struct FrameTiming {
+    pub(crate) image: Arc<RenderImage>,
+    pub(crate) build: Duration,
+    pub(crate) readback: Duration,
+    pub(crate) swizzle: Duration,
+    pub(crate) total: Duration,
+    /// The split the readback path measures for itself.
+    pub(crate) cost: FrameCost,
+}
+
+#[cfg(test)]
+mod brand_tests {
+    #[::core::prelude::v1::test]
+    fn the_embedded_mark_decodes() {
+        let image = super::brand_image().expect("the embedded mark decodes");
+        let size = image.size(0);
+        assert_eq!((size.width.0, size.height.0), (256, 256));
+    }
+}
