@@ -1,0 +1,47 @@
+name: Linux
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: test and AppImage
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.100.1
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: system libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev \
+            libxcb-xkb-dev libx11-dev libx11-xcb-dev \
+            libpipewire-0.3-dev mesa-vulkan-drivers xvfb
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: tests (X11 under Xvfb)
+        run: xvfb-run -a cargo test --workspace --locked
+      - name: AppImage
+        run: tools/dev/appimage-release.sh
+      - name: glibc floor
+        run: |
+          readelf --version-info target/release/planeweaver \
+            | grep -o 'GLIBC_[0-9.]*' | sort -Vu | tail -1
+      - name: offscreen proof
+        run: |
+          PLANEWEAVER_DUMP_SIZE=1280x720 \
+            target/dist/planeweaver-x86_64.AppImage \
+            --appimage-extract-and-run --dump /tmp/frame.png
+      - uses: actions/upload-artifact@v4
+        with:
+          name: planeweaver-linux-x86_64
+          path: target/dist/planeweaver-x86_64.AppImage
+          if-no-files-found: error

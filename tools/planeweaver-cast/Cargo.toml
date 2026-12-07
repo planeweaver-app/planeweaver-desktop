@@ -21,11 +21,14 @@ description = "Renders the players' view of a Planeweaver map and streams it to 
 tvpipe = { version = "=0.4.1", default-features = false, features = ["airplay", "cast", "player", "h264"] }
 # The production model, so "which receiver" means the same thing here as in the
 # application: pw_cast::Receiver / ReceiverKind / Receiver::at_address.
+# The production model ships with this repository; the projection comes from
+# the published core, pinned exactly. The local override for hacking on core
+# lives in the wrapper workspace next to the diary, not here.
 pw-cast = { path = "../../crates/pw-cast" }
-pw-core = { path = "../../crates/pw-core" }
-pw-viewer = { path = "../../crates/pw-viewer" }
-pw-render = { path = "../../crates/pw-render" }
-pw-store = { path = "../../crates/pw-store" }
+pw-core = { package = "planeweaver-core", version = "=0.1.0" }
+pw-viewer = { package = "planeweaver-viewer", version = "=0.1.0" }
+pw-render = { package = "planeweaver-render", version = "=0.1.0" }
+pw-store = { package = "planeweaver-store", version = "=0.1.0" }
 # The headless renderer needs a device. The desktop client creates it from its
 # window; a cast has no window, so this crate creates one without a surface.
 wgpu = "30"

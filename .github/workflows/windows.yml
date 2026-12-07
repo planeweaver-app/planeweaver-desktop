@@ -1,0 +1,35 @@
+name: Windows
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    name: native build
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.100.1
+      - uses: Swatinem/rust-cache@v2
+      # The supported Windows build. It builds the app and the cast sender,
+      # which is its own workspace, and leaves both binaries in target\release.
+      - run: .\build.ps1
+      - name: console attach and usage
+        run: target\release\planeweaver.exe --help
+      - name: GUI subsystem
+        run: |
+          llvm-readobj --file-headers target\release\planeweaver.exe |
+            Select-String IMAGE_SUBSYSTEM
+      - uses: actions/upload-artifact@v4
+        with:
+          name: planeweaver-windows-x64-native
+          path: |
+            target/release/planeweaver.exe
+            tools/planeweaver-cast/target/release/planeweaver-cast.exe
+          if-no-files-found: error

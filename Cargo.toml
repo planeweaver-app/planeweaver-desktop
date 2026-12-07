@@ -1,0 +1,44 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/pw-app",
+    "crates/pw-desktop",
+    "crates/pw-capture",
+    "crates/pw-cast",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.89"
+license = "AGPL-3.0-or-later"
+repository = "https://github.com/Planeweaver/planeweaver-desktop"
+homepage = "https://github.com/Planeweaver/planeweaver-desktop"
+
+# Core comes from crates.io, pinned exactly by a core release. The dependency
+# keys stay pw-* so the library names, and every `use pw_core::…` line, are
+# unchanged. The local override for hacking on core lives in the wrapper
+# workspace next to the diary, not here.
+[workspace.dependencies]
+pw-core = { package = "planeweaver-core", version = "=0.1.0" }
+pw-viewer = { package = "planeweaver-viewer", version = "=0.1.0" }
+pw-render = { package = "planeweaver-render", version = "=0.1.0" }
+pw-store = { package = "planeweaver-store", version = "=0.1.0" }
+pw-extension-api = { package = "planeweaver-extension-api", version = "=0.1.0" }
+pw-extension-host = { package = "planeweaver-extension-host", version = "=0.1.0" }
+pw-backend-client = { package = "planeweaver-backend-client", version = "=0.1.0" }
+
+pw-app = { path = "crates/pw-app" }
+pw-capture = { path = "crates/pw-capture" }
+pw-cast = { path = "crates/pw-cast" }
+
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+uuid = { version = "1", features = ["v4", "v5", "serde"] }
+tracing = "0.1"
+
+# The Linux-to-Windows cross release compiles the vendored fork's checked-in
+# shader bytes; a Windows host still compiles the HLSL itself.
+[patch.crates-io]
+gpui-pre-windows = { path = "vendor/gpui-pre-windows" }

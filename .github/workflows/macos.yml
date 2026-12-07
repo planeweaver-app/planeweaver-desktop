@@ -1,0 +1,33 @@
+name: macOS
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: unsigned build (unverified on macOS)
+    runs-on: macos-26
+    # Nobody has run this code on macOS yet. The artifact is unsigned and not
+    # notarised: there is no Apple Developer account for v1. The job must
+    # never label its result as signed.
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.100.1
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --release -p pw-desktop
+      - name: bundle (unsigned)
+        run: packaging/macos/bundle.sh
+      - name: ad-hoc signature
+        run: codesign --force --deep --sign - dist/Planeweaver.app
+      - uses: actions/upload-artifact@v4
+        with:
+          name: planeweaver-macos-arm64-unsigned
+          path: dist/Planeweaver.app
+          if-no-files-found: error
