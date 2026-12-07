@@ -43,7 +43,7 @@ jobs:
           sudo apt-get install -y \
             libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev \
             libxcb-xkb-dev libx11-dev libx11-xcb-dev \
-            libpipewire-0.3-dev mesa-vulkan-drivers xvfb
+            libpipewire-0.3-dev libfontconfig1-dev mesa-vulkan-drivers xvfb
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - name: tests (X11 under Xvfb)
