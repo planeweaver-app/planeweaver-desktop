@@ -12,8 +12,8 @@ version = "0.1.0"
 edition = "2021"
 rust-version = "1.89"
 license = "AGPL-3.0-or-later"
-repository = "https://github.com/__ORG__/planeweaver-desktop"
-homepage = "https://github.com/__ORG__/planeweaver-desktop"
+repository = "https://github.com/planeweaver-app/planeweaver-desktop"
+homepage = "https://github.com/planeweaver-app/planeweaver-desktop"
 
 # Core comes from git, pinned to the rev of a core release tag: a tag can be
 # moved, a rev cannot. The dependency keys stay pw-* so the library names, and
@@ -21,13 +21,13 @@ homepage = "https://github.com/__ORG__/planeweaver-desktop"
 # tools/dev/gitconfig rewrites this URL to ../core; nothing in this file
 # changes.
 [workspace.dependencies]
-pw-core = { package = "planeweaver-core", git = "https://github.com/__ORG__/planeweaver-core", rev = "0966b9cddd3e0f652aa750232411d736d1c63660" }
-pw-viewer = { package = "planeweaver-viewer", git = "https://github.com/__ORG__/planeweaver-core", rev = "0966b9cddd3e0f652aa750232411d736d1c63660" }
-pw-render = { package = "planeweaver-render", git = "https://github.com/__ORG__/planeweaver-core", rev = "0966b9cddd3e0f652aa750232411d736d1c63660" }
-pw-store = { package = "planeweaver-store", git = "https://github.com/__ORG__/planeweaver-core", rev = "0966b9cddd3e0f652aa750232411d736d1c63660" }
-pw-extension-api = { package = "planeweaver-extension-api", git = "https://github.com/__ORG__/planeweaver-core", rev = "0966b9cddd3e0f652aa750232411d736d1c63660" }
-pw-extension-host = { package = "planeweaver-extension-host", git = "https://github.com/__ORG__/planeweaver-core", rev = "0966b9cddd3e0f652aa750232411d736d1c63660" }
-pw-backend-client = { package = "planeweaver-backend-client", git = "https://github.com/__ORG__/planeweaver-core", rev = "0966b9cddd3e0f652aa750232411d736d1c63660" }
+pw-core = { package = "planeweaver-core", git = "https://github.com/planeweaver-app/planeweaver-core", rev = "f1633228ba3358075e96e607f1879b711f43a584" }
+pw-viewer = { package = "planeweaver-viewer", git = "https://github.com/planeweaver-app/planeweaver-core", rev = "f1633228ba3358075e96e607f1879b711f43a584" }
+pw-render = { package = "planeweaver-render", git = "https://github.com/planeweaver-app/planeweaver-core", rev = "f1633228ba3358075e96e607f1879b711f43a584" }
+pw-store = { package = "planeweaver-store", git = "https://github.com/planeweaver-app/planeweaver-core", rev = "f1633228ba3358075e96e607f1879b711f43a584" }
+pw-extension-api = { package = "planeweaver-extension-api", git = "https://github.com/planeweaver-app/planeweaver-core", rev = "f1633228ba3358075e96e607f1879b711f43a584" }
+pw-extension-host = { package = "planeweaver-extension-host", git = "https://github.com/planeweaver-app/planeweaver-core", rev = "f1633228ba3358075e96e607f1879b711f43a584" }
+pw-backend-client = { package = "planeweaver-backend-client", git = "https://github.com/planeweaver-app/planeweaver-core", rev = "f1633228ba3358075e96e607f1879b711f43a584" }
 
 pw-app = { path = "crates/pw-app" }
 pw-capture = { path = "crates/pw-capture" }

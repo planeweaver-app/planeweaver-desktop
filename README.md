@@ -5,7 +5,7 @@ loads a battle map, paints the fog, places tokens, shows the players' view on
 a second output and streams it to a Cast receiver.
 
 The projection — the document, the fog, the draw list and the wgpu renderer —
-comes from [`planeweaver-core`](https://github.com/__ORG__/planeweaver-core).
+comes from [`planeweaver-core`](https://github.com/planeweaver-app/planeweaver-core).
 This repository is the window, the chrome, the platform capture and the cast
 sender.
 
@@ -43,4 +43,4 @@ The full behaviour, keys and proof hooks are in
 ## Licence
 
 AGPL-3.0-or-later. The artwork is CC BY 4.0; the name and icon carry a
-[trademark policy](https://github.com/__ORG__/.github/blob/main/TRADEMARK.md).
+[trademark policy](https://github.com/planeweaver-app/.github/blob/main/TRADEMARK.md).
