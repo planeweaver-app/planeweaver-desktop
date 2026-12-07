@@ -40,6 +40,11 @@ esac
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
 cd "$root"
 
+# When the environment names the shared build directory, build and look for
+# the artifact there; a plain clone still uses target/.
+if [[ -z "${CARGO_TARGET_DIR:-}" && -n "${PLANEWEAVER_BUILD_DIR:-}" ]]; then
+    export CARGO_TARGET_DIR="$PLANEWEAVER_BUILD_DIR/target-agents"
+fi
 if [[ -n "${CARGO_TARGET_DIR:-}" ]]; then
     target=$CARGO_TARGET_DIR
 else
