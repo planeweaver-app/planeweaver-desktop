@@ -32,9 +32,9 @@ checksum = "57b212daf2e827b1ccdd778b7eb48ba433e58cb0e4f27b43cd6b7a608425a014"
 
 [[package]]
 name = "android_system_properties"
-version = "0.1.6"
+version = "0.1.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ae221649c9976a6f6c56ae1facf410f3ddb33cc661c4b7b61020a912d4237fbc"
+checksum = "204ddd8b860c1ff4b89d3cef1d23180caa4d0c34d34c9c2b009bc441ffb94d0f"
 dependencies = [
  "libc",
 ]
@@ -124,9 +124,9 @@ checksum = "8f1fe948ff07f4bd06c30984e69f5b4899c516a3ef74f34df92a2df2ab535495"
 
 [[package]]
 name = "cc"
-version = "1.12.0"
+version = "1.13.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "95e45cf2980b2d467be49a9ed942c9179b701063a7ca3d037de7ee9bd67f8d66"
+checksum = "53b4e5299ae8fd0d9e848f3efafd5b4feed729b8c731df9d62375cb1efdc3f4e"
 dependencies = [
  "find-msvc-tools",
  "shlex",
@@ -227,9 +227,9 @@ dependencies = [
 
 [[package]]
 name = "find-msvc-tools"
-version = "0.1.16"
+version = "0.1.17"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3e44f110d1777dc6559a51e7d45083945ded4f1bf3305494350f693b6d20b9c8"
+checksum = "f35b0b9b788e7109a8eb0607f5c8a13495edee3ef8e246f60f0664a7cd25b277"
 
 [[package]]
 name = "flate2"
@@ -285,9 +285,9 @@ dependencies = [
 
 [[package]]
 name = "getrandom"
-version = "0.4.3"
+version = "0.4.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "300e883d756b2e4ec94e02791f39b04b522276138852cfc41d9fb7e904106099"
+checksum = "5f75376cdd048a779756122d303fbc591883b726d51683b0d6f681990d188f3f"
 dependencies = [
  "cfg-if",
  "libc",
@@ -403,9 +403,9 @@ dependencies = [
 
 [[package]]
 name = "image-webp"
-version = "0.2.4"
+version = "0.2.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "525e9ff3e1a4be2fbea1fdf0e98686a6d98b4d8f937e1bf7402245af1909e8c3"
+checksum = "7c8d2831f3eb9706eeac62164959a288f12c047a3c53b353c6c00d5d60eb5c7f"
 dependencies = [
  "byteorder-lite",
  "quick-error",
@@ -537,9 +537,9 @@ dependencies = [
 
 [[package]]
 name = "memchr"
-version = "2.8.3"
+version = "2.8.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
+checksum = "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36"
 
 [[package]]
 name = "miniz_oxide"
@@ -763,9 +763,9 @@ dependencies = [
 
 [[package]]
 name = "pin-project-lite"
-version = "0.2.18"
+version = "0.2.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c938015719552d665fd0553b90d96cd7ff58e83e4c061ca99e6bb78865a72752"
+checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 
 [[package]]
 name = "pkg-config"
@@ -779,16 +779,66 @@ version = "0.1.0"
 dependencies = [
  "image",
  "libc",
+ "planeweaver-core",
+ "planeweaver-render",
+ "planeweaver-store",
+ "planeweaver-viewer",
  "pollster",
  "pw-cast",
- "pw-core",
- "pw-render",
- "pw-store",
- "pw-viewer",
  "serde_json",
  "tvpipe",
  "uuid",
  "wgpu",
+]
+
+[[package]]
+name = "planeweaver-core"
+version = "0.1.0"
+source = "git+https://github.com/__ORG__/planeweaver-core?rev=0966b9cddd3e0f652aa750232411d736d1c63660#0966b9cddd3e0f652aa750232411d736d1c63660"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror",
+ "uuid",
+]
+
+[[package]]
+name = "planeweaver-render"
+version = "0.1.0"
+source = "git+https://github.com/__ORG__/planeweaver-core?rev=0966b9cddd3e0f652aa750232411d736d1c63660#0966b9cddd3e0f652aa750232411d736d1c63660"
+dependencies = [
+ "ab_glyph",
+ "bytemuck",
+ "planeweaver-core",
+ "planeweaver-viewer",
+ "thiserror",
+ "wgpu",
+]
+
+[[package]]
+name = "planeweaver-store"
+version = "0.1.0"
+source = "git+https://github.com/__ORG__/planeweaver-core?rev=0966b9cddd3e0f652aa750232411d736d1c63660#0966b9cddd3e0f652aa750232411d736d1c63660"
+dependencies = [
+ "image",
+ "markdown",
+ "planeweaver-core",
+ "serde",
+ "serde_json",
+ "serde_yaml",
+ "thiserror",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "planeweaver-viewer"
+version = "0.1.0"
+source = "git+https://github.com/__ORG__/planeweaver-core?rev=0966b9cddd3e0f652aa750232411d736d1c63660#0966b9cddd3e0f652aa750232411d736d1c63660"
+dependencies = [
+ "planeweaver-core",
+ "serde",
+ "uuid",
 ]
 
 [[package]]
@@ -850,57 +900,11 @@ checksum = "3d595e54a326bc53c1c197b32d295e14b169e3cfeaa8dc82b529f947fba6bcf5"
 name = "pw-cast"
 version = "0.1.0"
 dependencies = [
- "pw-core",
- "pw-viewer",
+ "planeweaver-core",
+ "planeweaver-viewer",
  "serde",
  "thiserror",
  "tracing",
-]
-
-[[package]]
-name = "pw-core"
-version = "0.1.0"
-dependencies = [
- "serde",
- "serde_json",
- "thiserror",
- "uuid",
-]
-
-[[package]]
-name = "pw-render"
-version = "0.1.0"
-dependencies = [
- "ab_glyph",
- "bytemuck",
- "pw-core",
- "pw-viewer",
- "thiserror",
- "wgpu",
-]
-
-[[package]]
-name = "pw-store"
-version = "0.1.0"
-dependencies = [
- "image",
- "markdown",
- "pw-core",
- "serde",
- "serde_json",
- "serde_yaml",
- "thiserror",
- "tracing",
- "uuid",
-]
-
-[[package]]
-name = "pw-viewer"
-version = "0.1.0"
-dependencies = [
- "pw-core",
- "serde",
- "uuid",
 ]
 
 [[package]]
@@ -926,9 +930,9 @@ dependencies = [
 
 [[package]]
 name = "r-efi"
-version = "6.0.0"
+version = "7.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f8dcc9c7d52a811697d2151c701e0d08956f92b0e24136cf4cf27b57a6a0d9bf"
+checksum = "985ede7b27e96936c369ba18787c9178af0ef38d130792fc88e936242a7071c4"
 
 [[package]]
 name = "range-alloc"
@@ -991,9 +995,9 @@ checksum = "08d43f7aa6b08d49f382cde6a7982047c3426db949b1424bc4b7ec9ae12c6ce2"
 
 [[package]]
 name = "rustls"
-version = "0.23.46"
+version = "0.23.48"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "48e13bd8c0e9365c43cfa5c9e8f9ad49d3c8444926c9aac819e0e4dc503c8fdf"
+checksum = "86c8de8f13bac4bb046743409c751e2343621c0293a805c143ede57c5c95c3f8"
 dependencies = [
  "once_cell",
  "ring",
@@ -1073,9 +1077,9 @@ dependencies = [
 
 [[package]]
 name = "serde_json"
-version = "1.0.154"
+version = "1.0.157"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e7e9cc8b1b85264074fbcc02a88680c4096b1e47df8f739dceb03bf482f04bd6"
+checksum = "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
 dependencies = [
  "itoa",
  "memchr",
@@ -1314,7 +1318,7 @@ version = "1.29.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3c14b15dffa2f4bd712103e857140aa04a4f2ff6e955c77d7eb8e53ee02a3b64"
 dependencies = [
- "getrandom 0.4.3",
+ "getrandom 0.4.4",
  "js-sys",
  "serde_core",
  "sha1_smol",

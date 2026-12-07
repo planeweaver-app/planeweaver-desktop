@@ -22,13 +22,13 @@ tvpipe = { version = "=0.4.1", default-features = false, features = ["airplay", 
 # The production model, so "which receiver" means the same thing here as in the
 # application: pw_cast::Receiver / ReceiverKind / Receiver::at_address.
 # The production model ships with this repository; the projection comes from
-# the published core, pinned exactly. The local override for hacking on core
-# lives in the wrapper workspace next to the diary, not here.
+# the core repository by git, pinned to a release tag's rev. The wrapper's
+# tools/dev/gitconfig points that URL at ../core for local work.
 pw-cast = { path = "../../crates/pw-cast" }
-pw-core = { package = "planeweaver-core", version = "=0.1.0" }
-pw-viewer = { package = "planeweaver-viewer", version = "=0.1.0" }
-pw-render = { package = "planeweaver-render", version = "=0.1.0" }
-pw-store = { package = "planeweaver-store", version = "=0.1.0" }
+pw-core = { package = "planeweaver-core", git = "https://github.com/__ORG__/planeweaver-core", rev = "0966b9cddd3e0f652aa750232411d736d1c63660" }
+pw-viewer = { package = "planeweaver-viewer", git = "https://github.com/__ORG__/planeweaver-core", rev = "0966b9cddd3e0f652aa750232411d736d1c63660" }
+pw-render = { package = "planeweaver-render", git = "https://github.com/__ORG__/planeweaver-core", rev = "0966b9cddd3e0f652aa750232411d736d1c63660" }
+pw-store = { package = "planeweaver-store", git = "https://github.com/__ORG__/planeweaver-core", rev = "0966b9cddd3e0f652aa750232411d736d1c63660" }
 # The headless renderer needs a device. The desktop client creates it from its
 # window; a cast has no window, so this crate creates one without a surface.
 wgpu = "30"

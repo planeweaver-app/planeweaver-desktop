@@ -4,7 +4,7 @@ Planeweaver 桌面客户端：运行在共享投影之上的 GPUI 窗口。它�
 迷雾、放置标记、在第二块屏幕上显示玩家视图，并把画面推送到 Cast 接收端。
 
 投影部分——文档、迷雾、绘制列表和 wgpu 渲染器——来自
-[`planeweaver-core`](https://github.com/Planeweaver/planeweaver-core)。本仓库是窗口、
+[`planeweaver-core`](https://github.com/__ORG__/planeweaver-core)。本仓库是窗口、
 界面外壳、平台捕获和投屏发送器。
 
 | Crate | 作用 |
@@ -40,4 +40,4 @@ Linux→Windows 交叉发布使用 `tools/dev/xwin-release.sh`；Windows 原生�
 ## 许可
 
 AGPL-3.0-or-later。美术资源为 CC BY 4.0；名称与图标适用
-[商标政策](https://github.com/Planeweaver/.github/blob/main/TRADEMARK.md)。
+[商标政策](https://github.com/__ORG__/.github/blob/main/TRADEMARK.md)。

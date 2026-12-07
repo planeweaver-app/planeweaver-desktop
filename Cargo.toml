@@ -12,21 +12,22 @@ version = "0.1.0"
 edition = "2021"
 rust-version = "1.89"
 license = "AGPL-3.0-or-later"
-repository = "https://github.com/Planeweaver/planeweaver-desktop"
-homepage = "https://github.com/Planeweaver/planeweaver-desktop"
+repository = "https://github.com/__ORG__/planeweaver-desktop"
+homepage = "https://github.com/__ORG__/planeweaver-desktop"
 
-# Core comes from crates.io, pinned exactly by a core release. The dependency
-# keys stay pw-* so the library names, and every `use pw_core::…` line, are
-# unchanged. The local override for hacking on core lives in the wrapper
-# workspace next to the diary, not here.
+# Core comes from git, pinned to the rev of a core release tag: a tag can be
+# moved, a rev cannot. The dependency keys stay pw-* so the library names, and
+# every `use pw_core::…` line, are unchanged. For local work the wrapper's
+# tools/dev/gitconfig rewrites this URL to ../core; nothing in this file
+# changes.
 [workspace.dependencies]
-pw-core = { package = "planeweaver-core", version = "=0.1.0" }
-pw-viewer = { package = "planeweaver-viewer", version = "=0.1.0" }
-pw-render = { package = "planeweaver-render", version = "=0.1.0" }
-pw-store = { package = "planeweaver-store", version = "=0.1.0" }
-pw-extension-api = { package = "planeweaver-extension-api", version = "=0.1.0" }
-pw-extension-host = { package = "planeweaver-extension-host", version = "=0.1.0" }
-pw-backend-client = { package = "planeweaver-backend-client", version = "=0.1.0" }
+pw-core = { package = "planeweaver-core", git = "https://github.com/__ORG__/planeweaver-core", rev = "0966b9cddd3e0f652aa750232411d736d1c63660" }
+pw-viewer = { package = "planeweaver-viewer", git = "https://github.com/__ORG__/planeweaver-core", rev = "0966b9cddd3e0f652aa750232411d736d1c63660" }
+pw-render = { package = "planeweaver-render", git = "https://github.com/__ORG__/planeweaver-core", rev = "0966b9cddd3e0f652aa750232411d736d1c63660" }
+pw-store = { package = "planeweaver-store", git = "https://github.com/__ORG__/planeweaver-core", rev = "0966b9cddd3e0f652aa750232411d736d1c63660" }
+pw-extension-api = { package = "planeweaver-extension-api", git = "https://github.com/__ORG__/planeweaver-core", rev = "0966b9cddd3e0f652aa750232411d736d1c63660" }
+pw-extension-host = { package = "planeweaver-extension-host", git = "https://github.com/__ORG__/planeweaver-core", rev = "0966b9cddd3e0f652aa750232411d736d1c63660" }
+pw-backend-client = { package = "planeweaver-backend-client", git = "https://github.com/__ORG__/planeweaver-core", rev = "0966b9cddd3e0f652aa750232411d736d1c63660" }
 
 pw-app = { path = "crates/pw-app" }
 pw-capture = { path = "crates/pw-capture" }
