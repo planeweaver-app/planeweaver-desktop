@@ -11,11 +11,18 @@ jobs:
   build:
     name: unsigned build (unverified on macOS)
     runs-on: macos-26
+    env:
+      CARGO_NET_GIT_FETCH_WITH_CLI: "true"
     # Nobody has run this code on macOS yet. The artifact is unsigned and not
     # notarised: there is no Apple Developer account for v1. The job must
     # never label its result as signed.
     continue-on-error: true
     steps:
+      - name: read the private core repository
+        env:
+          GITHUB_TOKEN: ${{ secrets.CORE_READ_TOKEN }}
+        run: |
+          git config --global url."https://x-access-token:${GITHUB_TOKEN}@github.com/".insteadOf "https://github.com/"
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
         with:

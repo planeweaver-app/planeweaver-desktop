@@ -11,7 +11,14 @@ jobs:
   test:
     name: test and AppImage
     runs-on: ubuntu-22.04
+    env:
+      CARGO_NET_GIT_FETCH_WITH_CLI: "true"
     steps:
+      - name: read the private core repository
+        env:
+          GITHUB_TOKEN: ${{ secrets.CORE_READ_TOKEN }}
+        run: |
+          git config --global url."https://x-access-token:${GITHUB_TOKEN}@github.com/".insteadOf "https://github.com/"
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
         with:
