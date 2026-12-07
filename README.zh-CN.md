@@ -1,3 +1,5 @@
+[English](README.md) · [Español](README.es.md) · 中文
+
 # planeweaver-desktop
 
 Planeweaver 桌面客户端：运行在共享投影之上的 GPUI 窗口。它加载战斗地图、绘制战争

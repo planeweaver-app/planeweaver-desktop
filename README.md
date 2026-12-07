@@ -1,3 +1,5 @@
+English · [Español](README.es.md) · [中文](README.zh-CN.md)
+
 # planeweaver-desktop
 
 The Planeweaver desktop client: a GPUI window over the shared projection. It
