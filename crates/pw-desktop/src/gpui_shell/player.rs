@@ -21,7 +21,7 @@ pub(crate) fn open_player_window_now(
     // every path that opens this window comes through here, so the rule has
     // one home.
     if model.read(app).app.is_home() {
-        return Err("the start screen is open; pick a map before sharing".to_string());
+        return Err(pw_i18n::t("share.player.start_screen").to_string());
     }
     // The players' copy is the published snapshot. A window opened after
     // startup has to rebuild it; the one that existed at startup already
@@ -81,11 +81,10 @@ pub(crate) fn open_player_window_now(
         .or_else(|| displays.first());
     let mut display_notice = None;
     if matches!(destination, PlayerDestination::Display(_)) && requested.is_none() {
-        display_notice =
-            Some("the chosen display is no longer connected; opened on another".to_string());
+        display_notice = Some(pw_i18n::t("share.player.display_changed").to_string());
     }
     let Some(display) = requested.or(fallback) else {
-        return Err("no display was found for the players' window".to_string());
+        return Err(pw_i18n::t("share.player.no_display").to_string());
     };
     let display_bounds = display.bounds();
     let player_title = model.read(app).app.player_title();
@@ -122,7 +121,9 @@ pub(crate) fn open_player_window_now(
             )
         })
     })
-    .map_err(|error| format!("the players' window could not open: {error}"))?;
+    .map_err(|error| {
+        pw_i18n::t_args("share.player.open_failed", &[("error", &error.to_string())])
+    })?;
     let (handle, _) = opened;
     if model.read(app).share.cancel_open {
         // Stop was pressed while this window was being created. Close it

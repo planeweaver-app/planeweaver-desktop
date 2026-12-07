@@ -24,8 +24,8 @@ impl SettingsScope {
     /// The sheet's one-line purpose.
     pub fn description(self) -> &'static str {
         match self {
-            Self::Document => "Appearance, grid, measurement, fog resolution and token defaults.",
-            Self::Global => "Appearance, and the folders Planeweaver looks in.",
+            Self::Document => pw_i18n::t("settings.scope.document"),
+            Self::Global => pw_i18n::t("settings.scope.global"),
         }
     }
 }
@@ -51,18 +51,18 @@ impl FogPreset {
     /// The preset's name on its button.
     pub fn label(self) -> &'static str {
         match self {
-            Self::Fast => "Fast",
-            Self::Balanced => "Balanced",
-            Self::Sharp => "Sharp",
+            Self::Fast => pw_i18n::t("fog.fast.label"),
+            Self::Balanced => pw_i18n::t("fog.balanced.label"),
+            Self::Sharp => pw_i18n::t("fog.sharp.label"),
         }
     }
 
     /// One line on what the choice costs and keeps.
     pub fn description(self) -> &'static str {
         match self {
-            Self::Fast => "A quarter of the map's resolution: the lightest mask.",
-            Self::Balanced => "Half the map's resolution.",
-            Self::Sharp => "The map's own resolution: the finest brush edges.",
+            Self::Fast => pw_i18n::t("fog.fast.description"),
+            Self::Balanced => pw_i18n::t("fog.balanced.description"),
+            Self::Sharp => pw_i18n::t("fog.sharp.description"),
         }
     }
 
@@ -324,7 +324,10 @@ impl App {
     /// Add one folder to the global sheet's draft roots.
     pub fn settings_add_root(&mut self, path: &Path) -> bool {
         if !path.is_dir() {
-            self.settings_error = Some(format!("{} is not a folder", path.display()));
+            self.settings_error = Some(pw_i18n::t_args(
+                "settings.error.not_folder",
+                &[("path", &path.display().to_string())],
+            ));
             return false;
         }
         let canonical = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
@@ -336,7 +339,10 @@ impl App {
             return false;
         }
         self.settings_roots.push(canonical);
-        self.settings_notice = Some(format!("Added {}", path.display()));
+        self.settings_notice = Some(pw_i18n::t_args(
+            "settings.notice.added",
+            &[("path", &path.display().to_string())],
+        ));
         self.settings_error = None;
         true
     }
@@ -345,7 +351,10 @@ impl App {
     pub fn settings_remove_root(&mut self, index: usize) {
         if index < self.settings_roots.len() {
             let removed = self.settings_roots.remove(index);
-            self.settings_notice = Some(format!("Removed {}", removed.display()));
+            self.settings_notice = Some(pw_i18n::t_args(
+                "settings.notice.removed",
+                &[("path", &removed.display().to_string())],
+            ));
             self.settings_error = None;
         }
     }
@@ -368,7 +377,7 @@ impl App {
     /// where it was; changing the roots is not a reason to lose the cache.
     pub fn apply_library_roots(&mut self) -> Result<(), String> {
         if self.settings_roots.is_empty() {
-            let message = "keep at least one folder to look in".to_string();
+            let message = pw_i18n::t("settings.error.keep_one").to_string();
             self.settings_error = Some(message.clone());
             return Err(message);
         }
@@ -398,7 +407,10 @@ impl App {
             home.library = library;
             home.refresh();
         }
-        let message = format!("Looking in {}", path.display());
+        let message = pw_i18n::t_args(
+            "settings.notice.looking_in",
+            &[("path", &path.display().to_string())],
+        );
         self.settings_notice = Some(message);
         self.settings_error = None;
         Ok(())

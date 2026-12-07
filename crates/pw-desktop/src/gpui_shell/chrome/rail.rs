@@ -31,7 +31,10 @@ fn tool_icon(tool: Tool) -> &'static str {
 ///
 /// The collapsed column draws no keycap, so the label must carry the key.
 fn tool_label(tool: Tool) -> String {
-    format!("{}, key {}", tool.title(), tool.number())
+    pw_i18n::t_args(
+        "chrome.tool.label",
+        &[("tool", tool.title()), ("key", &tool.number().to_string())],
+    )
 }
 
 /// One tool's face: the icon alone when collapsed, the icon, name and keycap
@@ -132,9 +135,12 @@ impl DmView {
         // tool. The tooltips name the direction.
         let model_for_toggle = model.clone();
         let (icon, label) = if collapsed {
-            ("icons/chevron-right.svg", "Show tool names")
+            (
+                "icons/chevron-right.svg",
+                pw_i18n::t("chrome.rail.show_names"),
+            )
         } else {
-            ("icons/chevron-left.svg", "Collapse to icons")
+            ("icons/chevron-left.svg", pw_i18n::t("chrome.rail.collapse"))
         };
         let toggle = Button::new("pw-rail-toggle")
             .ghost()
@@ -241,7 +247,7 @@ impl DmView {
                         div()
                             .text_size(px(10.0))
                             .text_color(cx.theme().muted_foreground)
-                            .child("Brush radius"),
+                            .child(pw_i18n::t("chrome.brush.radius")),
                     )
                     .child(
                         div()
@@ -254,8 +260,8 @@ impl DmView {
             .child(
                 step(
                     "pw-brush-smaller",
-                    "Smaller brush",
-                    "Decrease brush radius",
+                    pw_i18n::t("chrome.brush.smaller.tooltip"),
+                    pw_i18n::t("chrome.brush.smaller.label"),
                     "icons/minus.svg",
                 )
                 .on_click(move |_, _, cx| {
@@ -268,8 +274,8 @@ impl DmView {
             .child(
                 step(
                     "pw-brush-larger",
-                    "Larger brush",
-                    "Increase brush radius",
+                    pw_i18n::t("chrome.brush.larger.tooltip"),
+                    pw_i18n::t("chrome.brush.larger.label"),
                     "icons/plus.svg",
                 )
                 .on_click(move |_, _, cx| {
@@ -282,8 +288,18 @@ impl DmView {
 
         let mut shape_row = div().w_full().flex().gap(px(6.0));
         for (index, candidate, label, icon) in [
-            (0usize, BrushShape::Circle, "Circle", "icons/circle.svg"),
-            (1, BrushShape::Square, "Square", "icons/square.svg"),
+            (
+                0usize,
+                BrushShape::Circle,
+                pw_i18n::t("chrome.brush.shape.circle"),
+                "icons/circle.svg",
+            ),
+            (
+                1,
+                BrushShape::Square,
+                pw_i18n::t("chrome.brush.shape.square"),
+                "icons/square.svg",
+            ),
         ] {
             let selected = shape == candidate;
             let shape_model = model.clone();
@@ -315,7 +331,7 @@ impl DmView {
         // The whole-map action belongs to the brush tool it sits under:
         // Reveal reveals it, Shroud shrouds it, and no other tool has it.
         let whole_model = model.clone();
-        let whole_label = format!("{} whole map", tool.title());
+        let whole_label = pw_i18n::t_args("chrome.brush.whole_map", &[("tool", tool.title())]);
         let whole_map = Button::new("pw-brush-whole-map")
             .outline()
             .w_full()
@@ -373,8 +389,18 @@ impl DmView {
 
         let mut modes = div().w_full().flex().gap(px(6.0));
         for (index, candidate, label, icon) in [
-            (0usize, MeasureMode::Line, "Line", "icons/ruler.svg"),
-            (1, MeasureMode::Circle, "Circle", "icons/circle-dashed.svg"),
+            (
+                0usize,
+                MeasureMode::Line,
+                pw_i18n::t("chrome.measure.line"),
+                "icons/ruler.svg",
+            ),
+            (
+                1,
+                MeasureMode::Circle,
+                pw_i18n::t("chrome.measure.circle"),
+                "icons/circle-dashed.svg",
+            ),
         ] {
             let selected = mode == candidate;
             let model_for_click = model.clone();
@@ -411,14 +437,14 @@ impl DmView {
             .w_full()
             .h(px(32.0))
             .selected(shared)
-            .accessibility_label("Show measurement to players")
-            .tooltip("Show the measurement on the players' window")
+            .accessibility_label(pw_i18n::t("chrome.measure.share.label"))
+            .tooltip(pw_i18n::t("chrome.measure.share.tooltip"))
             .icon(Icon::default().path("icons/eye.svg").text_color(if shared {
                 cx.theme().primary_foreground
             } else {
                 cx.theme().muted_foreground
             }))
-            .child(chrome_text("Show to players"))
+            .child(chrome_text(pw_i18n::t("chrome.measure.share.button")))
             .on_click(move |_, _, cx| {
                 share_model.update(cx, |model, cx| {
                     let shared = model.app.measure_shared();

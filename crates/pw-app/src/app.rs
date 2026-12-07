@@ -534,23 +534,26 @@ impl App {
     /// The DM window's title, which says which of *its* views is showing.
     pub fn title(&self) -> String {
         if self.is_home() {
-            return "Planeweaver — campaigns".to_string();
+            return pw_i18n::t("app.title.home").to_string();
         }
         let view = if self.player_view {
-            "players' preview"
+            pw_i18n::t("app.title.players_preview")
         } else {
-            "DM view"
+            pw_i18n::t("app.title.dm_view")
         };
-        format!("Planeweaver — {} — {view}", self.document.name)
+        pw_i18n::t_args(
+            "app.title.editor",
+            &[("map", self.document.name.as_str()), ("view", view)],
+        )
     }
 
     /// The player window's title.
     ///
     /// It never says "DM view", because that window is not the DM's.
     pub fn player_title(&self) -> String {
-        format!(
-            "Planeweaver — {} — player view (players)",
-            self.document.name
+        pw_i18n::t_args(
+            "app.title.player_window",
+            &[("map", self.document.name.as_str())],
         )
     }
 }

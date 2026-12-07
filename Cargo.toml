@@ -5,6 +5,7 @@ members = [
     "crates/pw-desktop",
     "crates/pw-capture",
     "crates/pw-cast",
+    "crates/pw-i18n",
 ]
 
 [workspace.package]
@@ -32,6 +33,7 @@ pw-backend-client = { package = "planeweaver-backend-client", git = "https://git
 pw-app = { path = "crates/pw-app" }
 pw-capture = { path = "crates/pw-capture" }
 pw-cast = { path = "crates/pw-cast" }
+pw-i18n = { path = "crates/pw-i18n" }
 
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

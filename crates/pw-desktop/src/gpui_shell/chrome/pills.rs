@@ -27,9 +27,21 @@ pub(crate) struct GlanceIndicator {
 /// What the only glance pill says: Live / Stale / Off, plus a save error.
 pub(crate) fn live_indicator(app: &crate::App) -> GlanceIndicator {
     let (label, icon, tone) = match app.publish_state() {
-        GlanceState::Live => ("Live", "icons/radio.svg", GlanceTone::Success),
-        GlanceState::Stale => ("Stale", "icons/triangle-alert.svg", GlanceTone::Warning),
-        _ => ("Off", "icons/circle-off.svg", GlanceTone::Neutral),
+        GlanceState::Live => (
+            pw_i18n::t("status.live"),
+            "icons/radio.svg",
+            GlanceTone::Success,
+        ),
+        GlanceState::Stale => (
+            pw_i18n::t("status.stale"),
+            "icons/triangle-alert.svg",
+            GlanceTone::Warning,
+        ),
+        _ => (
+            pw_i18n::t("status.off"),
+            "icons/circle-off.svg",
+            GlanceTone::Neutral,
+        ),
     };
     let save_failed = app.save_failed();
     GlanceIndicator {
@@ -84,7 +96,7 @@ fn glance_pill(indicator: GlanceIndicator, cx: &App) -> AnyElement {
                 .text_color(ink),
         )
         .child(if indicator.save_failed {
-            format!("{} · save failed", indicator.label)
+            pw_i18n::t_args("status.save_failed", &[("status", indicator.label)])
         } else {
             indicator.label.to_string()
         })

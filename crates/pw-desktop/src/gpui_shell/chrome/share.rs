@@ -45,7 +45,7 @@ impl DmView {
                 div()
                     .text_size(px(11.0))
                     .text_color(cx.theme().success)
-                    .child("Sharing now. The Share control stops it."),
+                    .child(pw_i18n::t("chrome.share.sharing_now")),
             );
         }
         let body = match tab {
@@ -56,8 +56,8 @@ impl DmView {
         let close = Button::new("pw-share-close")
             .ghost()
             .icon(Icon::default().path("icons/x.svg").w(px(16.0)).h(px(16.0)))
-            .tooltip("Close the Share options — Esc")
-            .accessibility_label("Close the Share options")
+            .tooltip(pw_i18n::t("chrome.share.close.tooltip"))
+            .accessibility_label(pw_i18n::t("chrome.share.close.label"))
             .on_click(move |_, _, cx| {
                 model_for_close.update(cx, |model, cx| model.close_panels(cx));
             });
@@ -88,7 +88,7 @@ impl DmView {
                                     .text_size(px(16.0))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(cx.theme().foreground)
-                                    .child("Share"),
+                                    .child(pw_i18n::t("panel.share.title")),
                             ),
                     )
                     .child(close),
@@ -97,7 +97,7 @@ impl DmView {
                 div()
                     .text_size(px(11.0))
                     .text_color(cx.theme().muted_foreground)
-                    .child("Put the players' picture on a second screen."),
+                    .child(pw_i18n::t("panel.share.description")),
             )
             .child(Separator::horizontal());
         div()
@@ -201,11 +201,11 @@ impl DmView {
         }
 
         if policy.lists_screens {
-            body = body.child(section_label("Screens", cx));
+            body = body.child(section_label(pw_i18n::t("chrome.share.screens"), cx));
             if screens.is_empty() {
                 body = body.child(hint(
                     note.as_deref()
-                        .unwrap_or("This session reports no screens it can list honestly."),
+                        .unwrap_or(pw_i18n::t("chrome.share.no_screens")),
                     cx,
                 ));
             }
@@ -239,9 +239,15 @@ impl DmView {
                             .h(px(32.0))
                             .w(px(76.0))
                             .flex_shrink_0()
-                            .child(chrome_text("Rule…"))
-                            .tooltip(format!("Write a window rule for {label}"))
-                            .accessibility_label(format!("Write a window rule for {label}"))
+                            .child(chrome_text(pw_i18n::t("chrome.share.rule.button")))
+                            .tooltip(pw_i18n::t_args(
+                                "chrome.share.rule.tooltip",
+                                &[("screen", &label)],
+                            ))
+                            .accessibility_label(pw_i18n::t_args(
+                                "chrome.share.rule.tooltip",
+                                &[("screen", &label)],
+                            ))
                             .on_click(move |_, _, cx| {
                                 rule_model
                                     .update(cx, |model, cx| model.prompt_rule(output.clone(), cx));
@@ -253,17 +259,13 @@ impl DmView {
         }
 
         if policy.explains_compositor() {
-            body = body.child(section_label("Placement", cx));
-            body = body.child(hint(
-                "This compositor decides where a new window opens. Planeweaver asks for a \
-                 fullscreen window and cannot honestly offer a screen list or move it.",
-                cx,
-            ));
+            body = body.child(section_label(pw_i18n::t("chrome.share.placement"), cx));
+            body = body.child(hint(pw_i18n::t("chrome.share.compositor_explains"), cx));
             let auto_model = model.clone();
             body = body.child(
                 Button::new("pw-share-screen-auto")
                     .primary()
-                    .child(chrome_text("Open the players' window"))
+                    .child(chrome_text(pw_i18n::t("chrome.share.open_players")))
                     .on_click(move |_, _, cx| {
                         auto_model.update(cx, |model, cx| model.share_screen_auto(cx));
                     }),
@@ -271,16 +273,16 @@ impl DmView {
         } else if !policy.lists_screens && policy.window_rule {
             // Hyprland answered for the compositor but not for its monitors:
             // the rule remains, with an output name typed by hand.
-            body = body.child(section_label("Window rule", cx));
+            body = body.child(section_label(pw_i18n::t("chrome.share.window_rule"), cx));
             body = body.child(hint(
                 note.as_deref()
-                    .unwrap_or("This compositor did not list its outputs."),
+                    .unwrap_or(pw_i18n::t("chrome.share.no_outputs")),
                 cx,
             ));
             body = body.child(
                 Field::new()
-                    .label("Output name")
-                    .description("for example DP-1")
+                    .label(pw_i18n::t("chrome.share.output_name"))
+                    .description(pw_i18n::t("chrome.share.output_example"))
                     .child(Input::new(&self.rule_output_input))
                     .w_full(),
             );
@@ -288,7 +290,7 @@ impl DmView {
             let typed = model.read(cx).share.rule_output.clone();
             body = body.child(
                 Button::new("pw-share-rule-typed")
-                    .child(chrome_text("Preview rule"))
+                    .child(chrome_text(pw_i18n::t("chrome.share.preview_rule")))
                     .on_click(move |_, _, cx| {
                         rule_model.update(cx, |model, cx| {
                             let output = if model.share.rule_output.is_empty() {
@@ -303,11 +305,7 @@ impl DmView {
         }
 
         if policy.placement == Placement::RuleOnly && policy.lists_screens {
-            body = body.child(hint(
-                "Hyprland lists its outputs but has no live placement here. Opening uses the \
-                 compositor's choice; the rule pins the players' window on the next open.",
-                cx,
-            ));
+            body = body.child(hint(pw_i18n::t("chrome.share.rule_only_hint"), cx));
         }
 
         body = body.child(self.rule_prompt_area(model, cx));
@@ -324,12 +322,14 @@ impl DmView {
         };
         let mut body = div().flex().flex_col().w_full().min_w_0().gap(px(8.0));
         if let Some(prompt) = prompt {
-            body = body.child(section_label("Window rule — not written yet", cx));
+            body = body.child(section_label(
+                pw_i18n::t("chrome.share.rule_not_written"),
+                cx,
+            ));
             body = body.child(hint(
-                &format!(
-                    "This exact block will replace Planeweaver's block in {}. Nothing is \
-                     written until you confirm.",
-                    prompt.path.display()
+                &pw_i18n::t_args(
+                    "chrome.share.rule_will_replace",
+                    &[("path", &prompt.path.display().to_string())],
                 ),
                 cx,
             ));
@@ -388,20 +388,16 @@ impl DmView {
             );
         }
         let Some(_tool) = tool else {
-            body = body.child(section_label("Casting tool", cx));
+            body = body.child(section_label(pw_i18n::t("chrome.share.casting_tool"), cx));
             body = body.child(hint(&tool_help(), cx));
-            body = body.child(hint(
-                "The tool reads the map and the session file itself; Planeweaver sends it no \
-                 frames.",
-                cx,
-            ));
+            body = body.child(hint(pw_i18n::t("chrome.share.tool_reads_map"), cx));
             return body.into_any_element();
         };
 
-        body = body.child(section_label("Receivers", cx));
+        body = body.child(section_label(pw_i18n::t("chrome.share.receivers"), cx));
         match &discovery {
             Discovery::Searching => {
-                body = body.child(hint("Searching for receivers…", cx));
+                body = body.child(hint(pw_i18n::t("share.discovery.searching"), cx));
             }
             Discovery::Found(receivers) => {
                 for (index, receiver) in receivers.iter().enumerate() {
@@ -417,9 +413,9 @@ impl DmView {
             Button::new("pw-share-discover")
                 .ghost()
                 .child(chrome_text(if discovery.is_searching() {
-                    "Searching…"
+                    pw_i18n::t("chrome.share.searching_button")
                 } else {
-                    "Search again"
+                    pw_i18n::t("chrome.share.search_again")
                 }))
                 .on_click(move |_, _, cx| {
                     refresh_model.update(cx, |model, cx| model.start_discovery(cx));
@@ -427,16 +423,12 @@ impl DmView {
         );
 
         body = body.child(Separator::horizontal());
-        body = body.child(section_label("By address", cx));
-        body = body.child(hint(
-            "Multicast is often blocked. A receiver named by its address is the path that \
-             always works.",
-            cx,
-        ));
+        body = body.child(section_label(pw_i18n::t("chrome.share.by_address"), cx));
+        body = body.child(hint(pw_i18n::t("chrome.share.multicast_hint"), cx));
         body = body.child(
             Field::new()
-                .label("Receiver address")
-                .description("for example 192.168.1.51")
+                .label(pw_i18n::t("chrome.share.receiver_address"))
+                .description(pw_i18n::t("chrome.share.receiver_example"))
                 .child(Input::new(&self.cast_address_input))
                 .w_full(),
         );
@@ -444,7 +436,7 @@ impl DmView {
         body = body.child(
             Button::new("pw-share-cast-address")
                 .primary()
-                .child(chrome_text("Cast to this address"))
+                .child(chrome_text(pw_i18n::t("chrome.share.cast_address")))
                 .on_click(move |_, _, cx| {
                     address_model.update(cx, |model, cx| {
                         let address = model.app.share.cast_address.clone();
@@ -454,7 +446,7 @@ impl DmView {
         );
         let recent = model.read(cx).app.share.recent_addresses.clone();
         if !recent.is_empty() {
-            body = body.child(section_label("Addresses that worked", cx));
+            body = body.child(section_label(pw_i18n::t("chrome.share.recent"), cx));
             for (index, address) in recent.into_iter().enumerate() {
                 let recent_model = model.clone();
                 let target = CastTarget::at_address(&address);
@@ -469,11 +461,7 @@ impl DmView {
                 );
             }
         }
-        body = body.child(hint(
-            "The casting tool reads the published map and session from disk; Planeweaver \
-             does not send frames.",
-            cx,
-        ));
+        body = body.child(hint(pw_i18n::t("chrome.share.tool_reads_disk"), cx));
         body.into_any_element()
     }
 
@@ -522,9 +510,9 @@ fn rule_action_buttons(
             Button::new("pw-share-rule-write")
                 .primary()
                 .w_full()
-                .child(chrome_text("Write the rule"))
-                .tooltip("Replace Planeweaver's window rule in the compositor config")
-                .accessibility_label("Write the window rule")
+                .child(chrome_text(pw_i18n::t("chrome.share.write_rule")))
+                .tooltip(pw_i18n::t("chrome.share.write_rule.tooltip"))
+                .accessibility_label(pw_i18n::t("chrome.share.write_rule.label"))
                 .debug_selector(|| "pw-rule-write".into())
                 .on_click(move |_, window, cx| on_confirm(window, cx)),
         )
@@ -532,8 +520,8 @@ fn rule_action_buttons(
             Button::new("pw-share-rule-cancel")
                 .ghost()
                 .w_full()
-                .child(chrome_text("Cancel"))
-                .accessibility_label("Cancel writing the window rule")
+                .child(chrome_text(pw_i18n::t("chrome.share.cancel")))
+                .accessibility_label(pw_i18n::t("chrome.share.cancel.label"))
                 .debug_selector(|| "pw-rule-cancel".into())
                 .on_click(move |_, window, cx| on_cancel(window, cx)),
         )

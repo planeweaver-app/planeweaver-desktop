@@ -52,7 +52,7 @@ impl CampaignFormPanel<'_> {
         let cancel_action = self.on_action.clone();
         let cancel = Button::new("pw-campaign-cancel")
             .ghost()
-            .label("Cancel")
+            .label(pw_i18n::t("modal.cancel"))
             .on_click(move |_, window, cx| {
                 cancel_action(FormAction::Cancel, window, cx);
             })
@@ -61,7 +61,7 @@ impl CampaignFormPanel<'_> {
         let create_action = self.on_action.clone();
         let create = Button::new("pw-campaign-create")
             .primary()
-            .label("Create")
+            .label(pw_i18n::t("modal.create"))
             .on_click(move |_, window, cx| {
                 create_action(FormAction::Create, window, cx);
             })
@@ -71,9 +71,9 @@ impl CampaignFormPanel<'_> {
         let choose = Button::new("pw-campaign-choose-maps")
             .ghost()
             .label(if form.maps_path().is_some() {
-                "Change folder…"
+                pw_i18n::t("modal.change_folder")
             } else {
-                "Choose folder…"
+                pw_i18n::t("modal.choose_folder")
             })
             .on_click(move |_, window, cx| {
                 choose_action(FormAction::ChooseMaps, window, cx);
@@ -83,7 +83,7 @@ impl CampaignFormPanel<'_> {
         let maps_text = form
             .maps_path()
             .map(|path| path.display().to_string())
-            .unwrap_or_else(|| "No maps yet — a campaign can start empty.".to_string());
+            .unwrap_or_else(|| pw_i18n::t("modal.no_maps").to_string());
 
         let mut maps_row = div()
             .flex()
@@ -104,7 +104,7 @@ impl CampaignFormPanel<'_> {
             maps_row = maps_row.child(
                 Button::new("pw-campaign-clear-maps")
                     .ghost()
-                    .label("Clear")
+                    .label(pw_i18n::t("modal.clear"))
                     .on_click(move |_, window, cx| {
                         clear_action(FormAction::ClearMaps, window, cx);
                     }),
@@ -133,19 +133,19 @@ impl CampaignFormPanel<'_> {
                             .text_size(px(19.0))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(cx.theme().foreground)
-                            .child("New campaign"),
+                            .child(pw_i18n::t("home.new_campaign")),
                     )
                     .child(
                         div()
                             .text_size(px(12.0))
                             .text_color(cx.theme().muted_foreground)
-                            .child("Creates <campaigns folder>/<name>/maps/."),
+                            .child(pw_i18n::t("modal.created_path")),
                     ),
             )
             .child(
                 Field::new()
-                    .label("Name")
-                    .description("A folder name, not a path.")
+                    .label(pw_i18n::t("modal.name"))
+                    .description(pw_i18n::t("modal.name.description"))
                     .child(
                         div()
                             .debug_selector(|| "pw-campaign-name".into())
@@ -163,7 +163,7 @@ impl CampaignFormPanel<'_> {
                             .text_size(px(12.0))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(cx.theme().foreground)
-                            .child("Maps folder (optional)"),
+                            .child(pw_i18n::t("modal.maps_folder")),
                     )
                     .child(maps_row),
             );
@@ -208,7 +208,7 @@ impl CampaignFormPanel<'_> {
 ///
 /// It is a warning Alert and a real Field, so the fallback says the same
 /// thing in the same language as the rest of the form. The input keeps its
-/// debug selector for the press tests, and "Use this path" is an ordinary
+/// debug selector for the press tests, and pw_i18n::t("modal.use_path") is an ordinary
 /// button: the fallback works with the mouse alone.
 fn path_fallback(
     path: &PathRequest,
@@ -219,7 +219,7 @@ fn path_fallback(
     let accept = on_action.clone();
     let use_path = Button::new("pw-path-use")
         .ghost()
-        .label("Use this path")
+        .label(pw_i18n::t("modal.use_path"))
         .on_click(move |_, window, cx| {
             accept(FormAction::AcceptTypedPath, window, cx);
         })
@@ -231,15 +231,15 @@ fn path_fallback(
         .gap(px(8.0))
         .child(panel_status(
             StatusTone::Warning,
-            format!(
-                "The system file dialog could not open: {}. Type the path instead.",
-                path.state.reason().unwrap_or("unknown reason")
+            pw_i18n::t_args(
+                "modal.dialog_failed",
+                &[("reason", path.state.reason().unwrap_or("unknown reason"))],
             ),
             cx,
         ))
         .child(
             Field::new()
-                .label("Path")
+                .label(pw_i18n::t("modal.path"))
                 .child(
                     div()
                         .flex()
@@ -383,7 +383,7 @@ impl DmView {
         let cancel_action = on_action.clone();
         let cancel = Button::new("pw-path-cancel")
             .ghost()
-            .label("Cancel")
+            .label(pw_i18n::t("modal.cancel"))
             .on_click(move |_, window, cx| {
                 cancel_action(FormAction::Cancel, window, cx);
             })
@@ -434,29 +434,25 @@ impl DmView {
                 let campaign_name = campaign
                     .file_name()
                     .map(|name| name.to_string_lossy().into_owned())
-                    .unwrap_or_else(|| "the campaign".to_string());
+                    .unwrap_or_else(|| pw_i18n::t("modal.the_campaign").to_string());
                 (
                     name.clone(),
-                    format!("Delete \u{201c}{name}\u{201d}?"),
-                    "The map moves to this campaign's trash and can be put back.".to_string(),
-                    format!("Trash folder: {campaign_name}/.planeweaver/trash"),
-                    "The saved session for this map moves with it. Nothing outside the campaign is touched."
-                        .to_string(),
+                    pw_i18n::t_args("modal.delete.title", &[("name", name.as_str())]),
+                    pw_i18n::t("modal.delete_map.purpose").to_string(),
+                    pw_i18n::t_args("modal.trash_folder", &[("campaign", &campaign_name)]),
+                    pw_i18n::t("modal.delete_map.warning").to_string(),
                 )
             }
             crate::HomeConfirm::DeleteCampaign { campaign, name, .. } => {
                 let (maps, characters, notes) = campaign_counts(&self.model, cx, campaign);
                 (
                     name.clone(),
-                    format!("Delete \u{201c}{name}\u{201d}?"),
-                    "This deletes the campaign's folder from your computer. It moves to your \
-                     system's Trash, where your file manager can put it back; this app has no \
-                     undo. If this system has no Trash, the delete is refused."
-                        .to_string(),
-                    format!("Folder: {}", super::folder_label(campaign)),
-                    format!(
-                        "{} and every saved session go with it. There is no undo.",
-                        campaign_contents(maps, characters, notes)
+                    pw_i18n::t_args("modal.delete.title", &[("name", name.as_str())]),
+                    pw_i18n::t("modal.delete_campaign.purpose").to_string(),
+                    pw_i18n::t_args("modal.folder", &[("path", &super::folder_label(campaign))]),
+                    pw_i18n::t_args(
+                        "modal.delete_campaign.warning",
+                        &[("contents", &campaign_contents(maps, characters, notes))],
                     ),
                 )
             }
@@ -476,9 +472,9 @@ impl DmView {
             .debug_selector(|| "pw-home-confirm-panel".into())
             .role(gpui_kit::Role::Alert)
             .aria_label(if is_campaign {
-                format!("Delete {name}")
+                pw_i18n::t_args("modal.delete.aria", &[("name", name.as_str())])
             } else {
-                format!("Delete map {name}")
+                pw_i18n::t_args("modal.delete_map.aria", &[("name", name.as_str())])
             })
             .child(
                 div()
@@ -518,7 +514,10 @@ impl DmView {
         if is_campaign {
             panel = panel.child(
                 Field::new()
-                    .label(format!("Type {name} to confirm"))
+                    .label(pw_i18n::t_args(
+                        "modal.type_to_confirm",
+                        &[("name", name.as_str())],
+                    ))
                     .child(
                         div()
                             .debug_selector(|| "pw-home-confirm-name".into())
@@ -531,7 +530,7 @@ impl DmView {
         let cancel_action = cancel_model.clone();
         let cancel = Button::new("pw-home-confirm-cancel")
             .ghost()
-            .label("Cancel")
+            .label(pw_i18n::t("modal.cancel"))
             .debug_selector(|| "pw-home-confirm-cancel-button".into())
             .on_click(move |_, window, cx| {
                 cancel_action.update(cx, |model, cx| {
@@ -543,9 +542,9 @@ impl DmView {
             .into_any_element();
         let delete_ready = ready;
         let label = if is_campaign {
-            "Delete campaign"
+            pw_i18n::t("modal.delete_campaign.button")
         } else {
-            "Delete map"
+            pw_i18n::t("modal.delete_map.button")
         };
         let mut delete = div()
             .id("pw-home-confirm-delete-button")
@@ -620,7 +619,7 @@ impl DmView {
         let focus = self.focus.clone();
         let cancel = Button::new("pw-home-rename-cancel")
             .ghost()
-            .label("Cancel")
+            .label(pw_i18n::t("modal.cancel"))
             .debug_selector(|| "pw-home-rename-cancel-box".into())
             .on_click(move |_, window, cx| {
                 cancel_model.update(cx, |model, cx| {
@@ -632,7 +631,7 @@ impl DmView {
             .into_any_element();
         let submit = Button::new("pw-home-rename-submit")
             .primary()
-            .label("Rename")
+            .label(pw_i18n::t("modal.rename"))
             .debug_selector(|| "pw-home-rename-submit-box".into())
             .on_click(move |_, _, cx| {
                 model.update(cx, |model, cx| {
@@ -655,7 +654,7 @@ impl DmView {
             .id("pw-home-rename-panel")
             .debug_selector(|| "pw-home-rename-panel".into())
             .role(gpui_kit::Role::Alert)
-            .aria_label("Rename campaign")
+            .aria_label(pw_i18n::t("modal.rename.title"))
             .child(
                 div()
                     .flex()
@@ -666,7 +665,7 @@ impl DmView {
                             .text_size(px(19.0))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(cx.theme().foreground)
-                            .child("Rename campaign"),
+                            .child(pw_i18n::t("modal.rename.title")),
                     )
                     .child(
                         div()
@@ -680,8 +679,8 @@ impl DmView {
             )
             .child(
                 Field::new()
-                    .label("Name")
-                    .description("A folder name, not a path.")
+                    .label(pw_i18n::t("modal.name"))
+                    .description(pw_i18n::t("modal.name.description"))
                     .child(
                         div()
                             .debug_selector(|| "pw-home-rename-name".into())
@@ -732,18 +731,16 @@ fn campaign_counts(
 
 /// The counts line in the campaign warning, in words a person would say.
 fn campaign_contents(maps: usize, characters: usize, notes: usize) -> String {
-    fn count(count: usize, one: &str, many: &str) -> String {
-        if count == 1 {
-            format!("1 {one}")
-        } else {
-            format!("{count} {many}")
-        }
-    }
-    format!(
-        "{}, {} and {}",
-        count(maps, "map", "maps"),
-        count(characters, "character", "characters"),
-        count(notes, "note", "notes")
+    pw_i18n::t_args(
+        "modal.contents",
+        &[
+            ("maps", &pw_i18n::tn("home.count.map", maps as u64, &[])),
+            (
+                "characters",
+                &pw_i18n::tn("home.count.character", characters as u64, &[]),
+            ),
+            ("notes", &pw_i18n::tn("home.count.note", notes as u64, &[])),
+        ],
     )
 }
 

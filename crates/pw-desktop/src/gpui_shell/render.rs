@@ -341,7 +341,7 @@ impl DmView {
                             .text_size(px(15.0))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(cx.theme().foreground)
-                            .child("Opening map…"),
+                            .child(pw_i18n::t("load.opening_map")),
                     )
                     .child(
                         div()

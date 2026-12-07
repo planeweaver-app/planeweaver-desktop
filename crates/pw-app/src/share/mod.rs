@@ -36,8 +36,8 @@ pub enum ShareTab {
 impl ShareTab {
     pub fn label(self) -> &'static str {
         match self {
-            ShareTab::Screen => "Screen",
-            ShareTab::Chromecast => "Chromecast",
+            ShareTab::Screen => pw_i18n::t("share.tab.screen"),
+            ShareTab::Chromecast => pw_i18n::t("share.tab.chromecast"),
         }
     }
 }
@@ -52,8 +52,8 @@ pub enum ShareKind {
 impl ShareKind {
     pub fn label(self) -> &'static str {
         match self {
-            ShareKind::Screen => "the players' window",
-            ShareKind::Cast => "the cast",
+            ShareKind::Screen => pw_i18n::t("share.kind.screen"),
+            ShareKind::Cast => pw_i18n::t("share.kind.cast"),
         }
     }
 }
@@ -111,16 +111,15 @@ impl Discovery {
     /// dialog: discovery is optional on the networks this runs on.
     pub fn summary(&self) -> String {
         match self {
-            Discovery::NotStarted => "Search for receivers when the tab opens.".to_string(),
-            Discovery::Searching => "Searching for receivers…".to_string(),
-            Discovery::Found(receivers) => format!("{} receiver(s) answered.", receivers.len()),
-            Discovery::Empty => {
-                "No receiver answered. mDNS and SSDP multicast are often blocked; type the \
-                 receiver's address below, which is the path that always works."
-                    .to_string()
-            }
+            Discovery::NotStarted => pw_i18n::t("share.discovery.not_started").to_string(),
+            Discovery::Searching => pw_i18n::t("share.discovery.searching").to_string(),
+            Discovery::Found(receivers) => pw_i18n::t_args(
+                "share.discovery.found",
+                &[("count", &receivers.len().to_string())],
+            ),
+            Discovery::Empty => pw_i18n::t("share.discovery.empty").to_string(),
             Discovery::Failed(error) => {
-                format!("{error} Typing the receiver's address below still works.")
+                pw_i18n::t_args("share.discovery.failed", &[("error", error)])
             }
         }
     }
@@ -204,9 +203,9 @@ impl ShareState {
     /// The label the Share control carries.
     pub fn button_label(&self) -> &'static str {
         if self.is_sharing() {
-            "Stop sharing"
+            pw_i18n::t("share.button.stop")
         } else {
-            "Share"
+            pw_i18n::t("share.button.share")
         }
     }
 

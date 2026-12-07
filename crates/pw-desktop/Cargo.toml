@@ -22,6 +22,7 @@ path = "src/main.rs"
 
 [dependencies]
 pw-app = { workspace = true }
+pw-i18n = { workspace = true }
 pw-core = { workspace = true }
 pw-viewer = { workspace = true }
 pw-store = { workspace = true }

@@ -23,8 +23,8 @@ impl PathKind {
     /// The dialog's title, which also says what choosing will do.
     pub fn title(self) -> &'static str {
         match self {
-            Self::Folder => "Choose a folder",
-            Self::MapFile => "Choose a map image",
+            Self::Folder => pw_i18n::t("path.title.folder"),
+            Self::MapFile => pw_i18n::t("path.title.map_image"),
         }
     }
 }
@@ -62,13 +62,13 @@ impl PathTarget {
     /// The system dialog's title for this target.
     pub fn title(self) -> &'static str {
         match self {
-            Self::ImportNewCampaign => "Choose a folder to import",
-            Self::ImportIntoCampaign(_) => "Choose a folder of maps",
-            Self::ImportImageNewCampaign => "Choose a map image to start a campaign",
-            Self::ImportImageIntoOpened => "Choose a map image to copy in",
-            Self::CampaignFormMaps => "Choose the campaign's maps folder",
-            Self::LibraryRoot => "Choose a folder to look in",
-            Self::OpenMap => "Choose a map image",
+            Self::ImportNewCampaign => pw_i18n::t("path.title.import_folder"),
+            Self::ImportIntoCampaign(_) => pw_i18n::t("path.title.maps_folder"),
+            Self::ImportImageNewCampaign => pw_i18n::t("path.title.start_campaign"),
+            Self::ImportImageIntoOpened => pw_i18n::t("path.title.copy_in"),
+            Self::CampaignFormMaps => pw_i18n::t("path.title.campaign_maps"),
+            Self::LibraryRoot => pw_i18n::t("path.title.library_root"),
+            Self::OpenMap => pw_i18n::t("path.title.map_image"),
         }
     }
 }
@@ -186,13 +186,22 @@ pub(crate) fn expand_home(text: &str) -> PathBuf {
 /// can never be handed a folder where it needs an image or the reverse.
 pub(crate) fn check_path(kind: PathKind, path: &Path) -> Result<(), String> {
     if !path.exists() {
-        return Err(format!("{} does not exist", path.display()));
+        return Err(pw_i18n::t_args(
+            "path.error.missing",
+            &[("path", &path.display().to_string())],
+        ));
     }
     match kind {
         PathKind::Folder if path.is_dir() => Ok(()),
-        PathKind::Folder => Err(format!("{} is not a folder", path.display())),
+        PathKind::Folder => Err(pw_i18n::t_args(
+            "path.error.not_folder",
+            &[("path", &path.display().to_string())],
+        )),
         PathKind::MapFile if path.is_file() && is_image_path(path) => Ok(()),
-        PathKind::MapFile => Err(format!("{} is not a map image", path.display())),
+        PathKind::MapFile => Err(pw_i18n::t_args(
+            "path.error.not_image",
+            &[("path", &path.display().to_string())],
+        )),
     }
 }
 

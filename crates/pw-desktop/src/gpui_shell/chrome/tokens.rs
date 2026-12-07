@@ -38,11 +38,25 @@ pub(crate) fn cells_text(size: TokenSize) -> String {
 /// The sections the panel always shows. The fourth, the selected token's
 /// properties, exists only while a token is selected; it is built by
 /// [`selected_token_section`] and its label carries the token's name.
-const TOKEN_SECTIONS: [&str; 3] = ["Token images", "Placement", "On this map"];
+const TOKEN_SECTIONS: [&str; 3] = [
+    "tokens.section.images",
+    "tokens.section.placement",
+    "tokens.section.on_map",
+];
 
 /// The heading of the fourth section, naming the token being edited.
 fn selected_token_section(name: &str) -> String {
-    format!("Selected token — {name}")
+    pw_i18n::t_args("tokens.selected_section", &[("name", name)])
+}
+
+/// The snap choice's word. The core enum is the application's; this is the
+/// shell's catalogue, because the core is shared with clients that have no
+/// panel.
+fn snap_label(snap: TokenSnap) -> &'static str {
+    match snap {
+        TokenSnap::CellCentre => pw_i18n::t("tokens.snap.cell_centre"),
+        TokenSnap::GridVertex => pw_i18n::t("tokens.snap.grid_vertex"),
+    }
 }
 
 /// One 12 px / 500 label and its control, for the colour pair under the
@@ -84,7 +98,10 @@ impl DmView {
                         (
                             token.id,
                             if token.label.trim().is_empty() {
-                                format!("#{}  (unnamed)", index + 1)
+                                pw_i18n::t_args(
+                                    "tokens.unnamed",
+                                    &[("index", &(index + 1).to_string())],
+                                )
                             } else {
                                 token.label.clone()
                             },
@@ -103,7 +120,7 @@ impl DmView {
         let mut gallery = div().flex().flex_wrap().gap(px(8.0));
         gallery = gallery.child(self.token_tile(
             0,
-            "Marker",
+            pw_i18n::t("tokens.marker"),
             None,
             selected_image == 0,
             cx,
@@ -128,12 +145,12 @@ impl DmView {
             ));
         }
         let images_hint = if has_map_folder {
-            "Images are read from the map folder's tokens folder."
+            pw_i18n::t("tokens.images_hint")
         } else {
-            "Open a map to find its token images."
+            pw_i18n::t("tokens.images_no_map")
         };
         body = body.child(panel_section(
-            TOKEN_SECTIONS[0],
+            pw_i18n::t(TOKEN_SECTIONS[0]),
             div()
                 .flex()
                 .flex_col()
@@ -151,8 +168,11 @@ impl DmView {
             let model_for_snap = model.clone();
             let mut button = Button::new(("pw-token-snap", index))
                 .h(px(30.0))
-                .label(choice.label())
-                .accessibility_label(format!("Snap: {}", choice.label()))
+                .label(snap_label(choice))
+                .accessibility_label(pw_i18n::t_args(
+                    "tokens.snap.label",
+                    &[("snap", snap_label(choice))],
+                ))
                 .on_click(move |_, _, cx| {
                     model_for_snap.update(cx, |model, cx| {
                         if model.app.set_token_snap(choice) {
@@ -168,20 +188,13 @@ impl DmView {
             snap_choices = snap_choices.child(button);
         }
         body = body.child(panel_section(
-            TOKEN_SECTIONS[1],
+            pw_i18n::t(TOKEN_SECTIONS[1]),
             div()
                 .flex()
                 .flex_col()
                 .gap(px(6.0))
                 .child(snap_choices)
-                .child(
-                    panel_hint(
-                        "New and dragged tokens snap here. Cell centres sit inside a square; \
-                         grid vertices sit where the grid lines cross.",
-                        cx,
-                    )
-                    .into_any_element(),
-                )
+                .child(panel_hint(pw_i18n::t("tokens.snap.hint"), cx).into_any_element())
                 .into_any_element(),
             cx,
         ));
@@ -194,8 +207,8 @@ impl DmView {
                 .gap(px(6.0))
                 .child(panel_empty(
                     "icons/circle-dot.svg",
-                    "No tokens on this map",
-                    "Pick an image above, then use the Token tool (3) and click the map.",
+                    pw_i18n::t("tokens.empty.title"),
+                    pw_i18n::t("tokens.empty.description"),
                     cx,
                 ))
                 .into_any_element()
@@ -206,9 +219,9 @@ impl DmView {
                 let model_for_token = model.clone();
                 let selected = selection.contains(id);
                 let accessible = if selected {
-                    format!("{label}, selected")
+                    pw_i18n::t_args("tokens.row.selected", &[("name", label)])
                 } else {
-                    format!("Select {label}")
+                    pw_i18n::t_args("tokens.row.select", &[("name", label)])
                 };
                 list = list.child(panel_row(
                     selected,
@@ -232,10 +245,10 @@ impl DmView {
         let mut on_map = div().flex().flex_col().gap(px(8.0)).child(token_list);
         if !tokens.is_empty() && selection.primary().is_none() {
             on_map =
-                on_map.child(panel_hint("Pick a token above to edit it.", cx).into_any_element());
+                on_map.child(panel_hint(pw_i18n::t("tokens.pick_hint"), cx).into_any_element());
         }
         body = body.child(panel_section(
-            TOKEN_SECTIONS[2],
+            pw_i18n::t(TOKEN_SECTIONS[2]),
             on_map.into_any_element(),
             cx,
         ));
@@ -253,7 +266,7 @@ impl DmView {
                 .cloned();
             if let Some(token) = token {
                 let name = if token.label.trim().is_empty() {
-                    "Unnamed token".to_string()
+                    pw_i18n::t("tokens.unnamed_short").to_string()
                 } else {
                     token.label.clone()
                 };
@@ -261,11 +274,9 @@ impl DmView {
 
                 // Label.
                 fields = fields.child(panel_field(
-                    "Label",
+                    pw_i18n::t("tokens.label"),
                     Input::new(&self.label_input).into_any_element(),
-                    Some(
-                        "The players see the new label a moment after you stop typing.".to_string(),
-                    ),
+                    Some(pw_i18n::t("tokens.label.hint").to_string()),
                     cx,
                 ));
 
@@ -309,7 +320,7 @@ impl DmView {
                     presets = presets.child(button);
                 }
                 fields = fields.child(panel_field(
-                    "Size in grid cells",
+                    pw_i18n::t("tokens.size"),
                     div()
                         .flex()
                         .flex_col()
@@ -317,7 +328,7 @@ impl DmView {
                         .child(presets)
                         .child(Input::new(&self.token_cells_input))
                         .into_any_element(),
-                    Some("A preset is just a particular number of cells.".to_string()),
+                    Some(pw_i18n::t("tokens.size.hint").to_string()),
                     cx,
                 ));
 
@@ -351,7 +362,7 @@ impl DmView {
                     turns = turns.child(button);
                 }
                 fields = fields.child(panel_field(
-                    "Rotation in degrees, clockwise",
+                    pw_i18n::t("tokens.rotation"),
                     div()
                         .flex()
                         .flex_col()
@@ -359,27 +370,27 @@ impl DmView {
                         .child(turns)
                         .child(Input::new(&self.token_rotation_input))
                         .into_any_element(),
-                    Some("The label stays upright when the token turns.".to_string()),
+                    Some(pw_i18n::t("tokens.rotation.hint").to_string()),
                     cx,
                 ));
 
                 // Colour: which of the two swatches is which, by name.
                 fields = fields.child(panel_field(
-                    "Colour",
+                    pw_i18n::t("tokens.colour"),
                     div()
                         .flex()
                         .gap(px(8.0))
                         .child(sub_field(
-                            "Token",
+                            pw_i18n::t("tokens.colour.token"),
                             ColorPicker::new(&self.token_color_picker)
-                                .accessibility_label("Token colour")
+                                .accessibility_label(pw_i18n::t("tokens.colour.token.label"))
                                 .into_any_element(),
                             cx,
                         ))
                         .child(sub_field(
-                            "Label text",
+                            pw_i18n::t("tokens.colour.label_text"),
                             ColorPicker::new(&self.token_label_color_picker)
-                                .accessibility_label("Label text colour")
+                                .accessibility_label(pw_i18n::t("tokens.colour.label_text.label"))
                                 .into_any_element(),
                             cx,
                         ))
@@ -398,7 +409,7 @@ impl DmView {
                     .gap(px(6.0))
                     .child(
                         Checkbox::new("pw-token-locked")
-                            .label("Locked (selectable, not movable)")
+                            .label(pw_i18n::t("tokens.locked"))
                             .checked(token.locked)
                             .on_change(move |checked, _, cx| {
                                 let checked = *checked;
@@ -414,7 +425,7 @@ impl DmView {
                     )
                     .child(
                         Checkbox::new("pw-token-visible")
-                            .label("Visible to players")
+                            .label(pw_i18n::t("tokens.visible"))
                             .checked(token.visible_to_players)
                             .on_change(move |checked, _, cx| {
                                 let checked = *checked;
@@ -430,7 +441,7 @@ impl DmView {
                     )
                     .child(
                         Checkbox::new("pw-token-movable")
-                            .label("Players may move it")
+                            .label(pw_i18n::t("tokens.movable"))
                             .checked(token.movable_by_players)
                             .disabled(!token.visible_to_players)
                             .on_change(move |checked, _, cx| {
@@ -445,21 +456,13 @@ impl DmView {
                                 });
                             }),
                     )
-                    .child(
-                        panel_hint("Changes reach the players automatically.", cx)
-                            .into_any_element(),
-                    );
+                    .child(panel_hint(pw_i18n::t("tokens.visibility.hint"), cx).into_any_element());
                 if !token.visible_to_players {
-                    visibility = visibility.child(
-                        panel_hint(
-                            "Hidden here: half opacity for you, absent from the projector.",
-                            cx,
-                        )
-                        .into_any_element(),
-                    );
+                    visibility = visibility
+                        .child(panel_hint(pw_i18n::t("tokens.hidden.hint"), cx).into_any_element());
                 }
                 fields = fields.child(panel_field(
-                    "Visibility",
+                    pw_i18n::t("tokens.visibility"),
                     visibility.into_any_element(),
                     None,
                     cx,
@@ -472,11 +475,11 @@ impl DmView {
                         .text_size(px(12.0))
                         .line_height(relative(1.4))
                         .text_color(cx.theme().foreground)
-                        .child("A note is linked to this token.")
+                        .child(pw_i18n::t("tokens.note_linked"))
                         .into_any_element(),
-                    None => panel_hint("No note linked.", cx).into_any_element(),
+                    None => panel_hint(pw_i18n::t("tokens.note_none"), cx).into_any_element(),
                 };
-                fields = fields.child(panel_field("Note", note, None, cx));
+                fields = fields.child(panel_field(pw_i18n::t("tokens.note"), note, None, cx));
 
                 body = body.child(panel_section(
                     selected_token_section(&name),
@@ -486,7 +489,13 @@ impl DmView {
             }
         }
 
-        self.panel_card(Panel::Tokens, "Tokens", body.into_any_element(), None, cx)
+        self.panel_card(
+            Panel::Tokens,
+            pw_i18n::t("panel.tokens.title"),
+            body.into_any_element(),
+            None,
+            cx,
+        )
     }
 
     pub(crate) fn token_tile(
@@ -561,8 +570,8 @@ impl DmView {
             } else {
                 cx.theme().border
             })
-            .accessibility_label(format!("Use token image {name}"))
-            .tooltip(format!("Use {name} for new tokens"))
+            .accessibility_label(pw_i18n::t_args("tokens.tile.label", &[("name", &name)]))
+            .tooltip(pw_i18n::t_args("tokens.tile.tooltip", &[("name", &name)]))
             .child(
                 div()
                     .flex()
@@ -597,9 +606,16 @@ mod tests {
     fn the_token_panel_shows_three_sections_and_a_fourth_when_a_token_is_picked() {
         assert_eq!(
             TOKEN_SECTIONS,
-            ["Token images", "Placement", "On this map"],
+            [
+                "tokens.section.images",
+                "tokens.section.placement",
+                "tokens.section.on_map"
+            ],
             "the gallery, where new tokens snap, and the tokens already placed"
         );
+        assert_eq!(pw_i18n::t(TOKEN_SECTIONS[0]), "Token images");
+        assert_eq!(pw_i18n::t(TOKEN_SECTIONS[1]), "Placement");
+        assert_eq!(pw_i18n::t(TOKEN_SECTIONS[2]), "On this map");
         // The properties are a section of their own, named with the token, so
         // the DM can tell the art picker from the token being edited.
         assert_eq!(selected_token_section("Scout"), "Selected token — Scout");

@@ -148,8 +148,11 @@ pub(crate) fn theme_menu(
                 .child(chrome_text(active.clone())),
         )
         .dropdown_caret(true)
-        .tooltip("Choose a theme")
-        .accessibility_label(format!("Theme: {active}. Choose a theme."))
+        .tooltip(pw_i18n::t("settings.theme.tooltip"))
+        .accessibility_label(pw_i18n::t_args(
+            "settings.theme.label",
+            &[("theme", active.as_ref())],
+        ))
         .debug_selector(|| "pw-theme-trigger".into());
 
     let open_for_change = open.clone();
@@ -203,8 +206,14 @@ pub(crate) fn theme_menu(
                             )
                             .child(chrome_text(name.clone())),
                     )
-                    .tooltip(format!("Use the {name_for_tooltip} theme"))
-                    .accessibility_label(format!("Use the {name_for_tooltip} theme"))
+                    .tooltip(pw_i18n::t_args(
+                        "settings.theme.use",
+                        &[("theme", name_for_tooltip.as_ref())],
+                    ))
+                    .accessibility_label(pw_i18n::t_args(
+                        "settings.theme.use",
+                        &[("theme", name_for_tooltip.as_ref())],
+                    ))
                     .on_click(move |_, _, cx| {
                         if let Some(model) = &model {
                             let model = model.clone();
@@ -270,6 +279,60 @@ impl DmView {
         .into_any_element()
     }
 
+    /// The language: English, Spanish or Chinese, applied immediately.
+    fn language_selector(&self, model: &Entity<Model>, cx: &mut Context<Self>) -> AnyElement {
+        let active = model.read(cx).app.appearance.resolved_language();
+        let mut row = div().flex().gap(px(6.0)).w_full();
+        for (index, language) in pw_i18n::Language::ALL.into_iter().enumerate() {
+            let selected = language == active;
+            let model_for_language = model.clone();
+            let name_key = match language {
+                pw_i18n::Language::English => "locale.english.name",
+                pw_i18n::Language::Spanish => "locale.spanish.name",
+                pw_i18n::Language::Chinese => "locale.chinese.name",
+            };
+            let mut button = Button::new(("pw-language-option", index))
+                .flex_1()
+                .h(px(30.0))
+                .selected(selected)
+                .debug_selector(move || format!("pw-language-option-{}", language.tag()))
+                .child(chrome_text(pw_i18n::t_for(language, name_key)))
+                .tooltip(pw_i18n::t_for(language, name_key))
+                .accessibility_label(pw_i18n::t_args_for(
+                    active,
+                    "settings.language.choose",
+                    &[("language", pw_i18n::t_for(language, name_key))],
+                ));
+            button = if selected {
+                button.primary()
+            } else {
+                button.outline()
+            };
+            row = row.child(button.on_click(move |_, window, cx| {
+                commit_appearance(cx, &model_for_language, |app| {
+                    app.set_language_tag(Some(language.tag().to_string()));
+                });
+                pw_i18n::set_language(language);
+                let title = model_for_language.read(cx).app.title();
+                window.set_window_title(&title);
+                cx.refresh_windows();
+            }));
+        }
+
+        panel_section(
+            pw_i18n::t("settings.language.title"),
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(6.0))
+                .child(row)
+                .child(panel_hint(pw_i18n::t("settings.language.hint"), cx).into_any_element())
+                .into_any_element(),
+            cx,
+        )
+        .into_any_element()
+    }
+
     /// The accent: a small palette, a custom colour and a way back to the
     /// theme's own.
     ///
@@ -323,8 +386,14 @@ impl DmView {
                                 )
                             }),
                     )
-                    .tooltip(format!("Use {name} as the accent"))
-                    .accessibility_label(format!("Use {name} as the accent"))
+                    .tooltip(pw_i18n::t_args(
+                        "settings.accent.preset.tooltip",
+                        &[("colour", &name)],
+                    ))
+                    .accessibility_label(pw_i18n::t_args(
+                        "settings.accent.preset.tooltip",
+                        &[("colour", &name)],
+                    ))
                     .on_click(move |_, window, cx| {
                         let accent =
                             pw_app::appearance::AccentColor::parse(&name).expect("a preset parses");
@@ -341,7 +410,7 @@ impl DmView {
         }
 
         let custom = ColorPicker::new(&self.accent_picker)
-            .accessibility_label("Custom accent colour")
+            .accessibility_label(pw_i18n::t("settings.accent.custom.label"))
             .into_any_element();
 
         let model_for_reset = model.clone();
@@ -349,9 +418,9 @@ impl DmView {
             .ghost()
             .h(px(30.0))
             .disabled(current.is_none())
-            .label("Use the theme's accent")
-            .tooltip("Drop the chosen accent and use the theme's own")
-            .accessibility_label("Use the theme's own accent")
+            .label(pw_i18n::t("settings.accent.reset"))
+            .tooltip(pw_i18n::t("settings.accent.reset.tooltip"))
+            .accessibility_label(pw_i18n::t("settings.accent.reset.label"))
             .on_click(move |_, _, cx| {
                 commit_appearance(cx, &model_for_reset, |app| {
                     app.set_accent(None);
@@ -361,26 +430,35 @@ impl DmView {
             .into_any_element();
 
         let note = match (current, fit) {
-            (None, _) => "Using the theme's own accent.".to_string(),
-            (Some(_), Some(fit)) if !fit.adjusted => format!(
-                "{} used as chosen. Its label is {:.1}:1 and its edge {:.1}:1.",
-                hex_from_hsla(fit.accent),
-                contrast_ratio(fit.foreground, fit.accent),
-                contrast_ratio(fit.accent, theme.popover)
+            (None, _) => pw_i18n::t("settings.accent.using_theme").to_string(),
+            (Some(_), Some(fit)) if !fit.adjusted => pw_i18n::t_args(
+                "settings.accent.used",
+                &[
+                    ("colour", &hex_from_hsla(fit.accent)),
+                    (
+                        "text",
+                        &format!("{:.1}", contrast_ratio(fit.foreground, fit.accent)),
+                    ),
+                    (
+                        "edge",
+                        &format!("{:.1}", contrast_ratio(fit.accent, theme.popover)),
+                    ),
+                ],
             ),
-            (Some(_), Some(fit)) => format!(
-                "Adjusted to {} (from {}) so its label keeps 4.5:1 and its edge clears 3:1.",
-                hex_from_hsla(fit.accent),
-                hex_from_hsla(fit.requested)
+            (Some(_), Some(fit)) => pw_i18n::t_args(
+                "settings.accent.adjusted",
+                &[
+                    ("applied", &hex_from_hsla(fit.accent)),
+                    ("requested", &hex_from_hsla(fit.requested)),
+                ],
             ),
-            (Some(accent), None) => format!(
-                "{} was refused: it cannot keep its label readable. The theme's accent stays.",
-                accent.to_hex()
-            ),
+            (Some(accent), None) => {
+                pw_i18n::t_args("settings.accent.refused", &[("colour", &accent.to_hex())])
+            }
         };
 
         panel_section(
-            "Accent",
+            pw_i18n::t("settings.accent.title"),
             div()
                 .flex()
                 .flex_col()
@@ -420,8 +498,14 @@ impl DmView {
                         .h(px(13.0))
                         .text_color(cx.theme().muted_foreground),
                 )
-                .tooltip(format!("Stop looking in {}", path.display()))
-                .accessibility_label(format!("Stop looking in {}", path.display()))
+                .tooltip(pw_i18n::t_args(
+                    "settings.library.remove.tooltip",
+                    &[("path", &path.display().to_string())],
+                ))
+                .accessibility_label(pw_i18n::t_args(
+                    "settings.library.remove.tooltip",
+                    &[("path", &path.display().to_string())],
+                ))
                 .on_click(move |_, _, cx| {
                     model_for_remove.update(cx, |model, cx| {
                         model.app.settings_remove_root(index);
@@ -457,7 +541,7 @@ impl DmView {
                 div()
                     .text_size(px(11.0))
                     .text_color(cx.theme().foreground)
-                    .child("No folder is configured; Apply needs at least one."),
+                    .child(pw_i18n::t("settings.library.empty")),
             );
         }
 
@@ -471,9 +555,9 @@ impl DmView {
                     .w(px(14.0))
                     .h(px(14.0)),
             )
-            .label("Add folder…")
-            .tooltip("Choose another folder of campaigns")
-            .accessibility_label("Add a folder for Planeweaver to look in")
+            .label(pw_i18n::t("settings.library.add"))
+            .tooltip(pw_i18n::t("settings.library.add.tooltip"))
+            .accessibility_label(pw_i18n::t("settings.library.add.label"))
             .on_click(move |_, _, cx| {
                 model_for_add.update(cx, |model, cx| {
                     model.home_choose_path(crate::PathTarget::LibraryRoot, cx);
@@ -494,9 +578,9 @@ impl DmView {
                     .w(px(14.0))
                     .h(px(14.0)),
             )
-            .label("Reveal in file manager")
-            .tooltip("Show the configuration file in your file manager")
-            .accessibility_label("Reveal the library configuration in your file manager")
+            .label(pw_i18n::t("settings.library.reveal"))
+            .tooltip(pw_i18n::t("settings.library.reveal.tooltip"))
+            .accessibility_label(pw_i18n::t("settings.library.reveal.label"))
             .on_click(move |_, _, cx| {
                 model_for_reveal.update(cx, |model, cx| {
                     model.reveal_in_file_manager(config_for_reveal.clone(), cx);
@@ -505,24 +589,20 @@ impl DmView {
             .into_any_element();
 
         panel_section(
-            "Library",
+            pw_i18n::t("settings.library.title"),
             div()
                 .flex()
                 .flex_col()
                 .gap(px(6.0))
-                .child(
-                    panel_hint(
-                        "The folders Planeweaver looks in for campaigns. The first one is \
-                         where a new campaign is made.",
-                        cx,
-                    )
-                    .into_any_element(),
-                )
+                .child(panel_hint(pw_i18n::t("settings.library.hint"), cx).into_any_element())
                 .child(list)
                 .child(add)
                 .child(
-                    panel_hint(format!("The configuration file is {}", config_label), cx)
-                        .into_any_element(),
+                    panel_hint(
+                        pw_i18n::t_args("settings.library.config", &[("path", &config_label)]),
+                        cx,
+                    )
+                    .into_any_element(),
                 )
                 .child(reveal)
                 .into_any_element(),
@@ -582,18 +662,19 @@ impl DmView {
         // Appearance.
         let theme_count = ThemeRegistry::global(cx).themes().len();
         body = body.child(panel_section(
-            "Appearance",
+            pw_i18n::t("settings.appearance.title"),
             div()
                 .flex()
                 .flex_col()
                 .gap(px(6.0))
                 .child(self.theme_selector(model, cx))
                 .child(self.accent_selector(model, cx))
+                .child(self.language_selector(model, cx))
                 .child(
                     panel_hint(
-                        format!(
-                            "{theme_count} themes from gpui-kit. The chrome and the start \
-                             screen follow the chosen theme; the map keeps its dark field."
+                        pw_i18n::t_args(
+                            "settings.appearance.hint",
+                            &[("count", &theme_count.to_string())],
                         ),
                         cx,
                     )
@@ -611,8 +692,8 @@ impl DmView {
             let apply = Button::new("pw-settings-apply-roots")
                 .primary()
                 .flex_1()
-                .child(chrome_text("Apply"))
-                .accessibility_label("Apply the folders Planeweaver looks in")
+                .child(chrome_text(pw_i18n::t("settings.apply")))
+                .accessibility_label(pw_i18n::t("settings.apply.folders.label"))
                 .on_click(move |_, _, cx| {
                     model_for_apply.update(cx, |model, cx| {
                         let _ = model.app.apply_library_roots();
@@ -624,9 +705,9 @@ impl DmView {
             let reset = Button::new("pw-settings-reset-roots")
                 .ghost()
                 .flex_1()
-                .child(chrome_text("Reset"))
-                .tooltip("Discard the draft folders and read the screen's own again")
-                .accessibility_label("Reset the folders to the ones in use")
+                .child(chrome_text(pw_i18n::t("settings.reset")))
+                .tooltip(pw_i18n::t("settings.reset.folders.tooltip"))
+                .accessibility_label(pw_i18n::t("settings.reset.folders.label"))
                 .on_click(move |_, _, cx| {
                     model_for_reset.update(cx, |model, cx| {
                         model.app.reset_settings_roots();
@@ -636,7 +717,7 @@ impl DmView {
                 .into_any_element();
             return self.panel_card(
                 Panel::Settings,
-                "Settings",
+                pw_i18n::t("panel.settings.title"),
                 body.into_any_element(),
                 Some(panel_footer(vec![apply, reset], cx)),
                 cx,
@@ -651,31 +732,49 @@ impl DmView {
             0
         };
         let grid_description = if squares_across > 0 {
-            format!("Now {current_grid} px. The grid is {squares_across} squares across the map.")
+            pw_i18n::t_args(
+                "settings.grid.now",
+                &[
+                    ("size", &current_grid.to_string()),
+                    ("squares", &squares_across.to_string()),
+                ],
+            )
         } else {
-            format!("Now {current_grid} px.")
+            pw_i18n::t_args(
+                "settings.grid.now_short",
+                &[("size", &current_grid.to_string())],
+            )
         };
         let model_for_dm = model.clone();
         let model_for_players = model.clone();
         body = body.child(panel_section(
-            "Grid",
+            pw_i18n::t("settings.grid.title"),
             div()
                 .flex()
                 .flex_col()
                 .gap(px(8.0))
                 .child(panel_field(
-                    "Square size in pixels",
+                    pw_i18n::t("settings.grid.square"),
                     Input::new(&self.grid_input).into_any_element(),
                     Some(grid_description),
                     cx,
                 ))
                 .child(
-                    panel_hint(format!("The map is {map_width} × {map_height} px."), cx)
-                        .into_any_element(),
+                    panel_hint(
+                        pw_i18n::t_args(
+                            "settings.grid.map_size",
+                            &[
+                                ("width", &map_width.to_string()),
+                                ("height", &map_height.to_string()),
+                            ],
+                        ),
+                        cx,
+                    )
+                    .into_any_element(),
                 )
                 .child(
                     Checkbox::new("pw-grid-dm")
-                        .label("Show the grid to the DM")
+                        .label(pw_i18n::t("settings.grid.show_dm"))
                         .checked(grid_to_dm)
                         .on_change(move |checked, _, cx| {
                             let checked = *checked;
@@ -685,7 +784,7 @@ impl DmView {
                 )
                 .child(
                     Checkbox::new("pw-grid-players")
-                        .label("Show the grid to the players")
+                        .label(pw_i18n::t("settings.grid.show_players"))
                         .checked(grid_to_players)
                         .on_change(move |checked, _, cx| {
                             let checked = *checked;
@@ -701,14 +800,14 @@ impl DmView {
         // Measure: one binary, drawn like the two grid binaries above it.
         let model_for_measure = model.clone();
         body = body.child(panel_section(
-            "Measure",
+            pw_i18n::t("settings.measure.title"),
             div()
                 .flex()
                 .flex_col()
                 .gap(px(6.0))
                 .child(
                     Checkbox::new("pw-measure-metres")
-                        .label("Measure in metres")
+                        .label(pw_i18n::t("settings.measure.metres"))
                         .checked(measure_metres)
                         .on_change(move |checked, _, cx| {
                             let checked = *checked;
@@ -716,14 +815,7 @@ impl DmView {
                                 .update(cx, |model, _| model.app.settings_measure_metres = checked);
                         }),
                 )
-                .child(
-                    panel_hint(
-                        "One grid square is 5 ft (1.524 m). Off measures in feet; the choice \
-                         is saved with the map's settings.",
-                        cx,
-                    )
-                    .into_any_element(),
-                )
+                .child(panel_hint(pw_i18n::t("settings.measure.hint"), cx).into_any_element())
                 .into_any_element(),
             cx,
         ));
@@ -739,7 +831,10 @@ impl DmView {
                 .selected(selected)
                 .child(chrome_text(preset.label()))
                 .tooltip(preset.description())
-                .accessibility_label(format!("Fog preset: {}", preset.label()));
+                .accessibility_label(pw_i18n::t_args(
+                    "settings.fog.preset.label",
+                    &[("preset", preset.label())],
+                ));
             button = if selected {
                 button.primary()
             } else {
@@ -754,11 +849,13 @@ impl DmView {
             }));
         }
         let preset_note = match current_preset {
-            Some(preset) => format!("the {} preset", preset.label()),
-            None => "a custom resolution".to_string(),
+            Some(preset) => {
+                pw_i18n::t_args("settings.fog.note_preset", &[("preset", preset.label())])
+            }
+            None => pw_i18n::t("settings.fog.note_custom").to_string(),
         };
         body = body.child(panel_section(
-            "Fog resolution",
+            pw_i18n::t("settings.fog.title"),
             div()
                 .flex()
                 .flex_col()
@@ -766,11 +863,13 @@ impl DmView {
                 .child(presets)
                 .child(
                     panel_hint(
-                        format!(
-                            "Now {current_columns} × {current_rows} cells, {preset_note}. Fast \
-                             is a quarter of the map, Balanced half, Sharp the map itself. A \
-                             choice resamples the existing fog once; it is not a stroke and is \
-                             not in Ctrl+Z."
+                        pw_i18n::t_args(
+                            "settings.fog.now",
+                            &[
+                                ("columns", &current_columns.to_string()),
+                                ("rows", &current_rows.to_string()),
+                                ("note", &preset_note),
+                            ],
                         ),
                         cx,
                     )
@@ -782,14 +881,11 @@ impl DmView {
 
         // Token defaults.
         body = body.child(panel_section(
-            "Tokens",
+            pw_i18n::t("settings.tokens.title"),
             panel_field(
-                "Default size in grid cells",
+                pw_i18n::t("settings.tokens.default_size"),
                 Input::new(&self.token_size_input).into_any_element(),
-                Some(
-                    "For new tokens only. A token already on the map keeps its own size."
-                        .to_string(),
-                ),
+                Some(pw_i18n::t("settings.tokens.default_size.hint").to_string()),
                 cx,
             ),
             cx,
@@ -797,28 +893,13 @@ impl DmView {
 
         // The rules the rest of the panel does not set.
         body = body.child(panel_section(
-            "Rules",
+            pw_i18n::t("settings.rules.title"),
             div()
                 .flex()
                 .flex_col()
                 .gap(px(6.0))
-                .child(
-                    panel_hint(
-                        "Fog opacity is fixed: 50% for the DM and opaque for the players. It \
-                         is a rule, not a setting.",
-                        cx,
-                    )
-                    .into_any_element(),
-                )
-                .child(
-                    panel_hint(
-                        "Ctrl+Z undoes fog edits. Grid and fog-resolution changes are \
-                         migrations of the document, not fog strokes, and are not in that \
-                         undo.",
-                        cx,
-                    )
-                    .into_any_element(),
-                )
+                .child(panel_hint(pw_i18n::t("settings.rules.fog"), cx).into_any_element())
+                .child(panel_hint(pw_i18n::t("settings.rules.undo"), cx).into_any_element())
                 .into_any_element(),
             cx,
         ));
@@ -829,8 +910,8 @@ impl DmView {
         let apply = Button::new("pw-settings-apply")
             .primary()
             .flex_1()
-            .child(chrome_text("Apply"))
-            .accessibility_label("Apply settings")
+            .child(chrome_text(pw_i18n::t("settings.apply")))
+            .accessibility_label(pw_i18n::t("settings.apply.label"))
             .on_click(move |_, _, cx| {
                 model_for_apply.update(cx, |model, cx| {
                     model.app.apply_settings();
@@ -845,9 +926,9 @@ impl DmView {
         let reset = Button::new("pw-settings-reset")
             .ghost()
             .flex_1()
-            .child(chrome_text("Reset"))
-            .tooltip("Discard the drafts and read the map's saved settings again")
-            .accessibility_label("Reset settings to the map's saved values")
+            .child(chrome_text(pw_i18n::t("settings.reset")))
+            .tooltip(pw_i18n::t("settings.reset.tooltip"))
+            .accessibility_label(pw_i18n::t("settings.reset.label"))
             .on_click(move |_, window, cx| {
                 let (grid, token) = model_for_reset.update(cx, |model, cx| {
                     model.app.reset_settings_drafts();
@@ -868,7 +949,7 @@ impl DmView {
 
         self.panel_card(
             Panel::Settings,
-            "Settings",
+            pw_i18n::t("panel.settings.title"),
             body.into_any_element(),
             Some(footer),
             cx,

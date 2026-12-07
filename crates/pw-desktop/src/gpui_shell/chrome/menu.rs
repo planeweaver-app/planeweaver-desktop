@@ -58,25 +58,25 @@ impl DmView {
         let rows = [
             (
                 SelectionAction::Copy,
-                "Copy",
+                pw_i18n::t("chrome.token_menu.copy"),
                 "icons/copy.svg",
                 menu.items.copy,
             ),
             (
                 SelectionAction::Paste,
-                "Paste",
+                pw_i18n::t("chrome.token_menu.paste"),
                 "icons/clipboard-paste.svg",
                 menu.items.paste,
             ),
             (
                 SelectionAction::Duplicate,
-                "Duplicate",
+                pw_i18n::t("chrome.token_menu.duplicate"),
                 "icons/copy-plus.svg",
                 menu.items.duplicate,
             ),
             (
                 SelectionAction::Delete,
-                "Delete",
+                pw_i18n::t("chrome.token_menu.delete"),
                 "icons/delete.svg",
                 menu.items.delete,
             ),

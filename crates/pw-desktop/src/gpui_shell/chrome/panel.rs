@@ -7,6 +7,8 @@
 
 use super::*;
 
+use pw_i18n::t;
+
 /// The gap between two sections of a panel body.
 pub(crate) const PANEL_SECTION_GAP: f32 = 16.0;
 
@@ -339,19 +341,23 @@ impl Panel {
         match self {
             Panel::Library => (
                 "icons/map.svg",
-                "Map library",
-                "The campaign's maps: open, add, delete, reorder and file them.",
+                t("panel.library.title"),
+                t("panel.library.description"),
             ),
             Panel::Tokens => (
                 "icons/gallery-vertical-end.svg",
-                "Tokens",
-                "Token art, the tokens on this map, and the selected token.",
+                t("panel.tokens.title"),
+                t("panel.tokens.description"),
             ),
-            Panel::Settings => ("icons/settings.svg", "Settings", scope.description()),
+            Panel::Settings => (
+                "icons/settings.svg",
+                t("panel.settings.title"),
+                scope.description(),
+            ),
             Panel::Share => (
                 "icons/cast.svg",
-                "Share",
-                "Put the players' picture on a second screen.",
+                t("panel.share.title"),
+                t("panel.share.description"),
             ),
         }
     }
@@ -387,8 +393,8 @@ impl DmView {
         let close = Button::new(format!("pw-panel-close-{panel:?}"))
             .ghost()
             .icon(Icon::default().path("icons/x.svg").w(px(16.0)).h(px(16.0)))
-            .tooltip("Close the panel — Esc")
-            .accessibility_label("Close panel")
+            .tooltip(t("panel.close.tooltip"))
+            .accessibility_label(t("panel.close.label"))
             .tab_stop(false)
             .on_click(move |_, _, cx| {
                 model.update(cx, |model, cx| model.close_panels(cx));

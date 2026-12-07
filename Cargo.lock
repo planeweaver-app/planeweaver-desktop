@@ -6204,6 +6204,7 @@ dependencies = [
  "planeweaver-render",
  "planeweaver-store",
  "pw-capture",
+ "pw-i18n",
  "serde",
  "serde_json",
  "uuid",
@@ -6258,6 +6259,7 @@ dependencies = [
  "pw-app",
  "pw-capture",
  "pw-cast",
+ "pw-i18n",
  "rfd",
  "serde",
  "serde_json",
@@ -6266,6 +6268,14 @@ dependencies = [
  "wgpu",
  "windows-sys 0.61.2",
  "winresource",
+]
+
+[[package]]
+name = "pw-i18n"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

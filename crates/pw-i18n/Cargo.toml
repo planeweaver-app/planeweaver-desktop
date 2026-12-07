@@ -1,0 +1,15 @@
+[package]
+name = "pw-i18n"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "The shared Planeweaver message catalogue."
+
+[lib]
+name = "pw_i18n"
+path = "src/lib.rs"
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }

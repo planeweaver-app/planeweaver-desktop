@@ -251,11 +251,11 @@ impl App {
         let campaign = self
             .library_campaign
             .clone()
-            .ok_or_else(|| "no campaign owns this map".to_string())?;
+            .ok_or_else(|| pw_i18n::t("library.error.no_campaign").to_string())?;
         let library = self
             .campaign_library
             .as_ref()
-            .ok_or_else(|| "the campaign library is not loaded".to_string())?
+            .ok_or_else(|| pw_i18n::t("library.error.not_loaded").to_string())?
             .clone();
         let report = library.import(&campaign, sources);
         self.finish_library_import(&report)
@@ -295,7 +295,7 @@ impl App {
             .as_ref()
             .is_some_and(|open| same_path(open, path))
         {
-            return Err("open another map before deleting this one".to_string());
+            return Err(pw_i18n::t("library.error.open_other").to_string());
         }
         let (campaign, map) = self.library_map(path)?;
         let library = self.campaign_library.clone().unwrap_or_else(|| {
@@ -309,7 +309,7 @@ impl App {
             .map_err(|error| error.to_string())?;
         let name = map_display_name(&map);
         self.refresh_library();
-        let message = format!("moved {name} to the campaign's trash");
+        let message = pw_i18n::t_args("library.notice.trashed", &[("name", &name)]);
         self.library_notice = Some(message.clone());
         self.library_error = None;
         Ok(message)
@@ -331,18 +331,18 @@ impl App {
             .as_ref()
             .is_some_and(|open| same_path(open, path))
         {
-            return Err("open another map before deleting this one".to_string());
+            return Err(pw_i18n::t("library.error.open_other").to_string());
         }
         let map = campaign
             .maps
             .iter()
             .find(|map| same_path(&map.path, path))
             .cloned()
-            .ok_or_else(|| "that map is no longer in the campaign".to_string())?;
+            .ok_or_else(|| pw_i18n::t("library.error.map_gone").to_string())?;
         let library = self
             .campaign_library
             .as_ref()
-            .ok_or_else(|| "the campaign library is not loaded".to_string())?
+            .ok_or_else(|| pw_i18n::t("library.error.not_loaded").to_string())?
             .clone();
         library
             .delete(campaign, &map)
@@ -360,13 +360,13 @@ impl App {
         let library = self
             .campaign_library
             .as_ref()
-            .ok_or_else(|| "the campaign library is not loaded".to_string())?
+            .ok_or_else(|| pw_i18n::t("library.error.not_loaded").to_string())?
             .clone();
         let entry = library
             .trash(campaign)
             .into_iter()
             .find(|entry| entry.id == id)
-            .ok_or_else(|| "that trash entry is no longer there".to_string())?;
+            .ok_or_else(|| pw_i18n::t("library.error.trash_gone").to_string())?;
         let name = entry.name();
         let report = library
             .restore(campaign, &entry)
@@ -374,9 +374,9 @@ impl App {
         self.refresh_library();
         self.refresh_home();
         let message = if report.renamed {
-            format!("restored {name} under a free name")
+            pw_i18n::t_args("library.notice.restored_free", &[("name", &name)])
         } else {
-            format!("restored {name}")
+            pw_i18n::t_args("library.notice.restored", &[("name", &name)])
         };
         self.library_notice = Some(message.clone());
         self.library_error = None;
@@ -389,15 +389,15 @@ impl App {
             .library_trash()
             .into_iter()
             .find(|entry| entry.id == id)
-            .ok_or_else(|| "that trash entry is no longer there".to_string())?;
+            .ok_or_else(|| pw_i18n::t("library.error.trash_gone").to_string())?;
         let campaign = self
             .library_campaign
             .clone()
-            .ok_or_else(|| "no campaign owns this map".to_string())?;
+            .ok_or_else(|| pw_i18n::t("library.error.no_campaign").to_string())?;
         let library = self
             .campaign_library
             .as_ref()
-            .ok_or_else(|| "the campaign library is not loaded".to_string())?
+            .ok_or_else(|| pw_i18n::t("library.error.not_loaded").to_string())?
             .clone();
         let report = library
             .restore(&campaign, &entry)
@@ -406,7 +406,7 @@ impl App {
             .restored
             .file_stem()
             .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_else(|| "the map".to_string());
+            .unwrap_or_else(|| pw_i18n::t("library.the_map").to_string());
         self.refresh_library();
         if let Some(index) = self.library_campaign.as_ref().and_then(|campaign| {
             campaign
@@ -417,9 +417,9 @@ impl App {
             self.library_selection = index;
         }
         let message = if report.renamed {
-            format!("restored {name} under a free name")
+            pw_i18n::t_args("library.notice.restored_free", &[("name", &name)])
         } else {
-            format!("restored {name}")
+            pw_i18n::t_args("library.notice.restored", &[("name", &name)])
         };
         self.library_notice = Some(message.clone());
         self.library_error = None;
@@ -432,7 +432,7 @@ impl App {
         let library = self
             .campaign_library
             .as_ref()
-            .ok_or_else(|| "the campaign library is not loaded".to_string())?
+            .ok_or_else(|| pw_i18n::t("library.error.not_loaded").to_string())?
             .clone();
         let moved = library
             .move_in_order(&campaign, &map, delta)
@@ -447,7 +447,10 @@ impl App {
             }) {
                 self.library_selection = index;
             }
-            self.library_notice = Some(format!("moved {}", map_display_name(&map)));
+            self.library_notice = Some(pw_i18n::t_args(
+                "library.notice.moved",
+                &[("name", &map_display_name(&map))],
+            ));
             self.library_error = None;
         }
         Ok(moved)
@@ -467,7 +470,7 @@ impl App {
         let library = self
             .campaign_library
             .as_ref()
-            .ok_or_else(|| "the campaign library is not loaded".to_string())?
+            .ok_or_else(|| pw_i18n::t("library.error.not_loaded").to_string())?
             .clone();
         let destination = library
             .move_to_folder(&campaign, &map, folder)
@@ -492,8 +495,11 @@ impl App {
         }
         let name = map_display_name(&map);
         self.library_notice = Some(match folder {
-            Some(folder) => format!("filed {name} under {folder}"),
-            None => format!("moved {name} to the top level"),
+            Some(folder) => pw_i18n::t_args(
+                "library.notice.filed",
+                &[("name", &name), ("folder", folder)],
+            ),
+            None => pw_i18n::t_args("library.notice.top", &[("name", &name)]),
         });
         self.library_error = None;
         Ok(())
@@ -504,17 +510,17 @@ impl App {
         let campaign = self
             .library_campaign
             .clone()
-            .ok_or_else(|| "no campaign owns this map".to_string())?;
+            .ok_or_else(|| pw_i18n::t("library.error.no_campaign").to_string())?;
         let library = self
             .campaign_library
             .as_ref()
-            .ok_or_else(|| "the campaign library is not loaded".to_string())?
+            .ok_or_else(|| pw_i18n::t("library.error.not_loaded").to_string())?
             .clone();
         library
             .create_folder(&campaign, name)
             .map_err(|error| error.to_string())?;
         self.refresh_library();
-        let message = format!("created folder {}", name.trim());
+        let message = pw_i18n::t_args("library.notice.folder_created", &[("folder", name.trim())]);
         self.library_notice = Some(message.clone());
         self.library_error = None;
         Ok(message)
@@ -526,13 +532,13 @@ impl App {
         let campaign = self
             .library_campaign
             .clone()
-            .ok_or_else(|| "no campaign owns this map".to_string())?;
+            .ok_or_else(|| pw_i18n::t("library.error.no_campaign").to_string())?;
         let map = campaign
             .maps
             .iter()
             .find(|map| same_path(&map.path, path))
             .cloned()
-            .ok_or_else(|| "that map is no longer in the campaign".to_string())?;
+            .ok_or_else(|| pw_i18n::t("library.error.map_gone").to_string())?;
         Ok((campaign, map))
     }
 
@@ -561,7 +567,7 @@ impl App {
     /// the map they had.
     pub fn open_selected_map(&mut self) -> Result<(), String> {
         let Some(path) = self.library_selected_path() else {
-            let message = "no maps to open".to_string();
+            let message = pw_i18n::t("home.error.no_maps").to_string();
             self.library_error = Some(message.clone());
             eprintln!("planeweaver: {message}");
             return Err(message);

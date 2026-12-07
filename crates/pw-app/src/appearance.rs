@@ -100,6 +100,23 @@ impl Default for Appearance {
 }
 
 impl Appearance {
+    /// The language the app should draw in: an explicit choice, else the
+    /// system locale when it is one of the three, else English.
+    pub fn resolved_language(&self) -> pw_i18n::Language {
+        self.resolved_language_from(pw_i18n::system_language())
+    }
+
+    /// The same rule with the system locale passed in, so a test can pin
+    /// "first run follows the system" without changing the process
+    /// environment under other tests.
+    pub fn resolved_language_from(&self, system: Option<pw_i18n::Language>) -> pw_i18n::Language {
+        self.language
+            .as_deref()
+            .and_then(pw_i18n::Language::parse)
+            .or(system)
+            .unwrap_or(pw_i18n::Language::English)
+    }
+
     /// Parse a file that may be older, newer or damaged.
     ///
     /// Unknown fields are ignored, a missing accent or language is `None`,
@@ -242,6 +259,37 @@ mod tests {
         let _ = std::fs::remove_dir_all(&directory);
         std::fs::create_dir_all(&directory).unwrap();
         directory.join("appearance.json")
+    }
+
+    #[test]
+    fn the_language_follows_the_system_only_when_it_is_one_of_the_three() {
+        let mut appearance = Appearance::default();
+        assert_eq!(
+            appearance.resolved_language_from(Some(pw_i18n::Language::Spanish)),
+            pw_i18n::Language::Spanish,
+            "a first run follows a Spanish system"
+        );
+        assert_eq!(
+            appearance.resolved_language_from(Some(pw_i18n::Language::Chinese)),
+            pw_i18n::Language::Chinese
+        );
+        assert_eq!(
+            appearance.resolved_language_from(None),
+            pw_i18n::Language::English,
+            "a system whose language is not shipped falls back to English"
+        );
+        appearance.language = Some("es".to_string());
+        assert_eq!(
+            appearance.resolved_language_from(Some(pw_i18n::Language::Chinese)),
+            pw_i18n::Language::Spanish,
+            "an explicit choice wins over the system"
+        );
+        appearance.language = Some("fr".to_string());
+        assert_eq!(
+            appearance.resolved_language_from(Some(pw_i18n::Language::Chinese)),
+            pw_i18n::Language::Chinese,
+            "an unknown stored tag is not a guess: the system decides"
+        );
     }
 
     #[test]

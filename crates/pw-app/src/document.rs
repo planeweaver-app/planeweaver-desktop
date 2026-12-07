@@ -39,11 +39,11 @@ impl LoadStage {
 
     pub fn label(self) -> &'static str {
         match self {
-            LoadStage::Decoding => "Decoding the image",
-            LoadStage::BuildingFog => "Building the fog grid",
-            LoadStage::ReadingSession => "Reading the session",
-            LoadStage::ParsingSession => "Parsing the session",
-            LoadStage::Uploading => "Uploading the first frame",
+            LoadStage::Decoding => pw_i18n::t("load.stage.decoding"),
+            LoadStage::BuildingFog => pw_i18n::t("load.stage.building_fog"),
+            LoadStage::ReadingSession => pw_i18n::t("load.stage.reading_session"),
+            LoadStage::ParsingSession => pw_i18n::t("load.stage.parsing_session"),
+            LoadStage::Uploading => pw_i18n::t("load.stage.uploading"),
         }
     }
 

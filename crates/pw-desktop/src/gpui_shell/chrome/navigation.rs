@@ -5,10 +5,10 @@ use super::*;
 /// The shortcut hints, in priority order: the row keeps a prefix that fits
 /// and omits whole items rather than squeezing a word onto a second line.
 const HINT_ITEMS: [(&str, &str); 4] = [
-    ("1–6", "tools"),
-    ("space", "players"),
-    ("[ ]", "brush"),
-    ("Ctrl Z", "undo"),
+    ("1–6", "chrome.hint.tools"),
+    ("space", "chrome.hint.players"),
+    ("[ ]", "chrome.hint.brush"),
+    ("Ctrl Z", "chrome.hint.undo"),
 ];
 const HINT_GAP: f32 = 10.0;
 const HINT_PADDING: f32 = 10.0;
@@ -62,6 +62,7 @@ fn hint_item_widths(window: &Window) -> Vec<f32> {
     HINT_ITEMS
         .iter()
         .map(|(key, label)| {
+            let label = pw_i18n::t(label);
             let kbd = (hint_text_width(window, key, kbd_text_size) + HINT_KBD_PADDING)
                 .max(HINT_KBD_MIN_WIDTH);
             kbd + HINT_ITEM_GAP
@@ -130,7 +131,7 @@ fn hint_panel(width: f32, notice: Option<&str>, cx: &App) -> AnyElement {
                 .gap(px(HINT_ITEM_GAP))
                 .flex_shrink_0()
                 .child(Kbd::label(key))
-                .child(chrome_text(label.to_string()));
+                .child(chrome_text(pw_i18n::t(label).to_string()));
             if index == 0 {
                 item = item.debug_selector(|| "pw-hint-first".into());
             }
@@ -186,10 +187,10 @@ impl DmView {
         let notice = app
             .share_notice
             .clone()
-            .map(|notice| format!("Players' window: {notice}"))
+            .map(|notice| pw_i18n::t_args("chrome.hint.players_notice", &[("notice", &notice)]))
             .or_else(|| {
                 app.save_failed()
-                    .then(|| "Save failed: the latest change is not on disk.".to_string())
+                    .then(|| pw_i18n::t("chrome.hint.save_failed").to_string())
             });
         div()
             .absolute()
@@ -217,14 +218,24 @@ impl DmView {
             .border_color(cx.theme().border)
             .shadow_md();
         for (index, (label, key, icon, panel)) in [
-            ("Maps", "M", "icons/map.svg", Panel::Library),
             (
-                "Tokens",
+                pw_i18n::t("chrome.nav.maps"),
+                "M",
+                "icons/map.svg",
+                Panel::Library,
+            ),
+            (
+                pw_i18n::t("chrome.nav.tokens"),
                 "G",
                 "icons/gallery-vertical-end.svg",
                 Panel::Tokens,
             ),
-            ("Settings", ",", "icons/settings.svg", Panel::Settings),
+            (
+                pw_i18n::t("chrome.nav.settings"),
+                ",",
+                "icons/settings.svg",
+                Panel::Settings,
+            ),
         ]
         .into_iter()
         .enumerate()
@@ -238,8 +249,11 @@ impl DmView {
                     .h_full()
                     .flex_1()
                     .selected(open)
-                    .accessibility_label(format!("Open the {label} panel"))
-                    .tooltip(format!("{label} — {key}"))
+                    .accessibility_label(pw_i18n::t_args("chrome.nav.open", &[("panel", label)]))
+                    .tooltip(pw_i18n::t_args(
+                        "chrome.nav.tooltip",
+                        &[("panel", label), ("key", key)],
+                    ))
                     .child(
                         div()
                             .w_full()
@@ -283,8 +297,18 @@ impl DmView {
             .border_color(cx.theme().border)
             .shadow_md();
         for (index, label, icon, selected) in [
-            (0usize, "DM view", "icons/layout-dashboard.svg", !preview),
-            (1, "Players", "icons/monitor-play.svg", preview),
+            (
+                0usize,
+                pw_i18n::t("chrome.view.dm"),
+                "icons/layout-dashboard.svg",
+                !preview,
+            ),
+            (
+                1,
+                pw_i18n::t("chrome.view.players"),
+                "icons/monitor-play.svg",
+                preview,
+            ),
         ] {
             let model = model.clone();
             let mut button = Button::new(("pw-view", index))
@@ -293,13 +317,13 @@ impl DmView {
                 .flex_1()
                 .selected(selected)
                 .accessibility_label(if selected {
-                    "Current view"
+                    pw_i18n::t("chrome.view.current")
                 } else if index == 1 {
-                    "Show the players' preview"
+                    pw_i18n::t("chrome.view.show_players")
                 } else {
-                    "Show the DM view"
+                    pw_i18n::t("chrome.view.show_dm")
                 })
-                .tooltip("Switch between your map and the players' preview — Space or Ctrl+Tab")
+                .tooltip(pw_i18n::t("chrome.view.tooltip"))
                 .child(
                     div()
                         .flex()
@@ -364,11 +388,11 @@ impl DmView {
             )
             .child(chrome_text(label))
             .tooltip(if sharing {
-                "Stop the players' window and unpublish the live picture"
+                pw_i18n::t("chrome.share.stop_tooltip")
             } else if open {
-                "Close the Share options"
+                pw_i18n::t("chrome.share.close_tooltip")
             } else {
-                "Open the Share options — a second screen or a cast receiver"
+                pw_i18n::t("chrome.share.open_tooltip")
             })
             .on_click(move |_, _, cx| {
                 model.update(cx, |model, cx| model.toggle_share(cx));

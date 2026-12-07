@@ -138,19 +138,19 @@ impl Tool {
     /// Reveal and Shroud each own the same action scoped to themselves:
     /// "whole map" reveals under Reveal and shrouds under Shroud.
     pub fn whole_map_label(&self) -> Option<&'static str> {
-        self.uses_brush().then_some("Whole map")
+        self.uses_brush().then_some(pw_i18n::t("tool.whole_map"))
     }
 
     /// The name the window's title shows.
     pub fn name(&self) -> &'static str {
         match self {
-            Tool::Select => "select",
-            Tool::Reveal => "reveal",
-            Tool::Shroud => "shroud",
-            Tool::Token => "token",
-            Tool::Viewport => "players' viewport",
-            Tool::Measure => "measure",
-            Tool::Ping => "ping",
+            Tool::Select => pw_i18n::t("tool.select.name"),
+            Tool::Reveal => pw_i18n::t("tool.reveal.name"),
+            Tool::Shroud => pw_i18n::t("tool.shroud.name"),
+            Tool::Token => pw_i18n::t("tool.token.name"),
+            Tool::Viewport => pw_i18n::t("tool.viewport.name"),
+            Tool::Measure => pw_i18n::t("tool.measure.name"),
+            Tool::Ping => pw_i18n::t("tool.ping.name"),
         }
     }
 
@@ -160,13 +160,13 @@ impl Tool {
     /// title are two views of one [`Tool`], never two vocabularies.
     pub fn title(&self) -> &'static str {
         match self {
-            Tool::Select => "Select",
-            Tool::Reveal => "Reveal",
-            Tool::Shroud => "Shroud",
-            Tool::Token => "Token",
-            Tool::Viewport => "Players' view",
-            Tool::Measure => "Measure",
-            Tool::Ping => "Ping",
+            Tool::Select => pw_i18n::t("tool.select.title"),
+            Tool::Reveal => pw_i18n::t("tool.reveal.title"),
+            Tool::Shroud => pw_i18n::t("tool.shroud.title"),
+            Tool::Token => pw_i18n::t("tool.token.title"),
+            Tool::Viewport => pw_i18n::t("tool.viewport.title"),
+            Tool::Measure => pw_i18n::t("tool.measure.title"),
+            Tool::Ping => pw_i18n::t("tool.ping.title"),
         }
     }
 }

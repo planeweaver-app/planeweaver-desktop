@@ -384,7 +384,10 @@ fn an_empty_directory_says_there_is_nothing_to_open() {
     let error = app
         .open_selected_map()
         .expect_err("there is nothing to open");
-    assert!(error.contains("no maps"), "the report says why: {error}");
+    assert!(
+        error.to_lowercase().contains("no maps"),
+        "the report says why: {error}"
+    );
     assert_eq!(app.document.name, "Sample map", "the old map still works");
 
     // Moving in an empty library is harmless.

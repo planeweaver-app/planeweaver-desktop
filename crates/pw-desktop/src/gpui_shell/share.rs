@@ -93,11 +93,7 @@ impl ShareRuntime {
 
 /// The words the Chromecast tab uses when the tool is not installed.
 pub(crate) fn tool_help() -> String {
-    "planeweaver-cast was not found on PATH, beside this binary, or in its \
-     workspace target. Run `cargo run -p pw-desktop` or `tools/dev/build.sh` \
-     from the repository root, then put `planeweaver-cast` on PATH or set \
-     PLANEWEAVER_CAST to its full path."
-        .to_string()
+    pw_i18n::t("share.tool_help").to_string()
 }
 
 /// Find `planeweaver-cast`: the override, a named target directory, PATH,
@@ -243,19 +239,19 @@ impl Model {
             Placement::RuleOnly | Placement::CompositorDecides => PlayerDestination::Auto,
         };
         self.app.share.notice = Some(if self.app.share.policy.placement == Placement::RuleOnly {
-            format!(
-                "Opening the players' window; Hyprland places it, and a rule pins it on {} \
-                 next time.",
-                target.label
-            )
+            pw_i18n::t_args("share.notice.rule_only", &[("target", &target.label)])
         } else {
             match (stopped_cast, replaced_window) {
-                (true, _) => format!(
-                    "Stopped the cast so the players' window can open on {}.",
-                    target.label
+                (true, _) => pw_i18n::t_args(
+                    "share.notice.stopped_cast_open",
+                    &[("target", &target.label)],
                 ),
-                (false, true) => format!("Moved the players' window to {}.", target.label),
-                (false, false) => format!("Opening the players' window on {}.", target.label),
+                (false, true) => {
+                    pw_i18n::t_args("share.notice.moved_window", &[("target", &target.label)])
+                }
+                (false, false) => {
+                    pw_i18n::t_args("share.notice.opening_window", &[("target", &target.label)])
+                }
             }
         });
         self.open_screen(destination, cx);
@@ -265,15 +261,12 @@ impl Model {
     pub(crate) fn share_screen_auto(&mut self, cx: &mut Context<Self>) {
         if self.share.cast_alive() {
             self.stop_cast(cx);
-            self.app.share.notice =
-                Some("Stopped the cast so the players' window can open.".to_string());
+            self.app.share.notice = Some(pw_i18n::t("share.notice.stopped_cast_auto").to_string());
         }
         if self.player_handle.is_some() {
             self.stop_screen(cx);
         }
-        self.app.share.notice = Some(
-            "Opening the players' window; this compositor decides where it lands.".to_string(),
-        );
+        self.app.share.notice = Some(pw_i18n::t("share.notice.opening_auto").to_string());
         self.open_screen(PlayerDestination::Auto, cx);
     }
 
@@ -300,17 +293,12 @@ impl Model {
             return;
         };
         let Some(map) = self.app.map_path.clone() else {
-            self.app.share.notice = Some(
-                "A cast needs a map file to read. Open a map from the library first; the \
-                 generated sample map has no file for the casting tool to follow."
-                    .to_string(),
-            );
+            self.app.share.notice = Some(pw_i18n::t("share.notice.cast_needs_map").to_string());
             cx.notify();
             return;
         };
         let Some(session) = self.app.session.clone() else {
-            self.app.share.notice =
-                Some("This map has no session file, so a cast has nothing to follow.".to_string());
+            self.app.share.notice = Some(pw_i18n::t("share.notice.cast_needs_session").to_string());
             cx.notify();
             return;
         };
@@ -348,28 +336,39 @@ impl Model {
             Ok(child) => {
                 self.share.cast_child = Some(child);
                 self.share.cast_target = Some(target.label());
-                self.app.share.notice = Some(format!(
-                    "{}{}Casting to {}.",
-                    if stopped_window {
-                        "Stopped the players' window. "
-                    } else {
-                        ""
-                    },
-                    if stopped_cast {
-                        "Stopped the previous cast. "
-                    } else {
-                        ""
-                    },
-                    target.name
+                self.app.share.notice = Some(pw_i18n::t_args(
+                    "share.notice.casting",
+                    &[
+                        (
+                            "prefix",
+                            if stopped_window {
+                                pw_i18n::t("share.notice.cast_stopped_window")
+                            } else {
+                                ""
+                            },
+                        ),
+                        (
+                            "prefix2",
+                            if stopped_cast {
+                                pw_i18n::t("share.notice.cast_stopped_previous")
+                            } else {
+                                ""
+                            },
+                        ),
+                        ("target", target.name.as_str()),
+                    ],
                 ));
                 self.app.share_remember_address(&target.address);
                 self.watch_cast(cx);
             }
             Err(error) => {
-                self.app.share.notice = Some(format!(
-                    "Could not start {}: {error}. {}",
-                    tool.display(),
-                    tool_help()
+                self.app.share.notice = Some(pw_i18n::t_args(
+                    "share.notice.cast_failed",
+                    &[
+                        ("tool", &tool.display().to_string()),
+                        ("error", &error.to_string()),
+                        ("help", &tool_help()),
+                    ],
                 ));
             }
         }
@@ -395,7 +394,7 @@ impl Model {
         self.stop_cast(cx);
         self.app.share.open = false;
         if was_sharing {
-            self.app.share.notice = Some("Stopped sharing.".to_string());
+            self.app.share.notice = Some(pw_i18n::t("share.notice.stopped_sharing").to_string());
         }
         self.refresh_liveness(cx);
         cx.notify();
@@ -436,9 +435,9 @@ impl Model {
                 model.share.stopping_cast = false;
                 model.app.share.stopping_cast = false;
                 model.app.share.notice = Some(if reaped {
-                    "Stopped casting.".to_string()
+                    pw_i18n::t("share.notice.stopped_casting").to_string()
                 } else {
-                    "The casting process did not exit when asked.".to_string()
+                    pw_i18n::t("share.notice.cast_would_not_exit").to_string()
                 });
                 model.refresh_liveness(cx);
                 cx.notify();
@@ -456,19 +455,23 @@ impl Model {
                         .share
                         .cast_target
                         .clone()
-                        .unwrap_or_else(|| "the receiver".to_string());
+                        .unwrap_or_else(|| pw_i18n::t("share.receiver_fallback").to_string());
                     self.share.cast_child = None;
                     self.share.cast_watch = false;
                     if !self.app.share.stopping_cast {
-                        self.app.share.notice =
-                            Some(format!("The cast to {target} ended ({status})."));
+                        self.app.share.notice = Some(pw_i18n::t_args(
+                            "share.notice.cast_ended",
+                            &[("target", &target), ("status", &status.to_string())],
+                        ));
                     }
                 }
                 Ok(None) => {}
                 Err(error) => {
                     self.share.cast_child = None;
-                    self.app.share.notice =
-                        Some(format!("Could not check the casting process: {error}."));
+                    self.app.share.notice = Some(pw_i18n::t_args(
+                        "share.notice.cast_check_failed",
+                        &[("error", &error.to_string())],
+                    ));
                 }
             }
         }
@@ -479,8 +482,8 @@ impl Model {
         if let Some(ended) = ended {
             if self.app.share.notice.is_none() {
                 self.app.share.notice = Some(match ended {
-                    ShareEnded::Screen => "The players' window closed.".to_string(),
-                    ShareEnded::Cast => "The casting process ended.".to_string(),
+                    ShareEnded::Screen => pw_i18n::t("share.notice.screen_closed").to_string(),
+                    ShareEnded::Cast => pw_i18n::t("share.notice.cast_process_ended").to_string(),
                 });
             }
         }
@@ -546,13 +549,19 @@ impl Model {
         cx: &mut Context<Self>,
     ) {
         self.app.share.discovery = match output {
-            Err(error) => Discovery::Failed(format!("The discovery tool could not run: {error}.")),
+            Err(error) => Discovery::Failed(pw_i18n::t_args(
+                "share.notice.discovery_run_failed",
+                &[("error", &error.to_string())],
+            )),
             Ok(output) if !output.status.success() => {
                 let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
                 Discovery::Failed(if stderr.is_empty() {
-                    format!("The discovery tool exited with {}.", output.status)
+                    pw_i18n::t_args(
+                        "share.notice.discovery_exit",
+                        &[("status", &output.status.to_string())],
+                    )
                 } else {
-                    format!("The discovery tool failed: {stderr}")
+                    pw_i18n::t_args("share.notice.discovery_failed", &[("stderr", &stderr)])
                 })
             }
             Ok(output) => {
@@ -560,8 +569,9 @@ impl Model {
                 match parse_discovery(&text) {
                     Ok(found) if found.is_empty() => Discovery::Empty,
                     Ok(found) => Discovery::Found(found),
-                    Err(error) => Discovery::Failed(format!(
-                        "The discovery answer could not be read: {error}."
+                    Err(error) => Discovery::Failed(pw_i18n::t_args(
+                        "share.notice.discovery_unreadable",
+                        &[("error", &error.to_string())],
                     )),
                 }
             }
@@ -572,8 +582,7 @@ impl Model {
     /// Prepare the exact rule text and show it; write nothing yet.
     pub(crate) fn prompt_rule(&mut self, output: String, cx: &mut Context<Self>) {
         let Some(style) = self.share.rule_style else {
-            self.app.share.notice =
-                Some("This platform has no compositor window rule.".to_string());
+            self.app.share.notice = Some(pw_i18n::t("share.notice.no_rule_platform").to_string());
             cx.notify();
             return;
         };
@@ -605,11 +614,13 @@ impl Model {
         };
         match share_rule::write_rule(prompt.style, &prompt.path, &prompt.output) {
             Ok(write) => {
-                self.share.rule_notice = Some(format!(
-                    "Wrote the rule for {} to {}. The original is saved at {}.",
-                    prompt.output,
-                    write.path.display(),
-                    write.backup.display()
+                self.share.rule_notice = Some(pw_i18n::t_args(
+                    "share.notice.rule_written",
+                    &[
+                        ("output", &prompt.output),
+                        ("path", &write.path.display().to_string()),
+                        ("backup", &write.backup.display().to_string()),
+                    ],
                 ));
                 self.app.share.notice = None;
             }

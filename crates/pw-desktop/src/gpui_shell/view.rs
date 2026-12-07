@@ -77,6 +77,8 @@ pub(crate) struct DmView {
     pub(crate) token_label_color_picker: Entity<ColorPickerState>,
     /// The custom accent colour in Settings.
     pub(crate) accent_picker: Entity<ColorPickerState>,
+    /// The language the inputs' placeholders were last written in.
+    pub(crate) last_language: pw_i18n::Language,
     pub(crate) grid_input: Entity<InputState>,
     pub(crate) token_size_input: Entity<InputState>,
     /// The Chromecast tab's address field.
@@ -132,7 +134,9 @@ impl DmView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let label_input = cx.new(|cx| InputState::new(window, cx).placeholder("name this token"));
+        let label_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(pw_i18n::t("tokens.label.placeholder"))
+        });
         let token_cells_input = cx.new(|cx| InputState::new(window, cx));
         let token_rotation_input = cx.new(|cx| InputState::new(window, cx));
         let token_color_picker = cx.new(|cx| {
@@ -155,17 +159,23 @@ impl DmView {
         let token_size_input = cx.new(|cx| InputState::new(window, cx));
         let cast_address_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("192.168.1.51"));
-        let rule_output_input = cx.new(|cx| InputState::new(window, cx).placeholder("DP-3"));
-        let home_campaign_name_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Campaign name"));
-        let home_confirm_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Type the campaign's name"));
-        let home_rename_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Campaign name"));
-        let home_path_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Type the folder or image path"));
-        let library_folder_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("New folder name"));
+        let rule_output_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(pw_i18n::t("share.rule.output_placeholder"))
+        });
+        let home_campaign_name_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(pw_i18n::t("home.form.name.placeholder"))
+        });
+        let home_confirm_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(pw_i18n::t("home.confirm.name.placeholder"))
+        });
+        let home_rename_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(pw_i18n::t("home.form.name.placeholder"))
+        });
+        let home_path_input = cx
+            .new(|cx| InputState::new(window, cx).placeholder(pw_i18n::t("home.path.placeholder")));
+        let library_folder_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(pw_i18n::t("library.new_folder.aria"))
+        });
 
         let mut subs = Vec::new();
         let form_name_model = model.clone();
@@ -461,6 +471,7 @@ impl DmView {
             token_color_picker,
             token_label_color_picker,
             accent_picker,
+            last_language: pw_i18n::language(),
             grid_input,
             token_size_input,
             cast_address_input,
@@ -507,6 +518,10 @@ impl DmView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.last_language != pw_i18n::language() {
+            self.last_language = pw_i18n::language();
+            self.refresh_placeholders(window, cx);
+        }
         if refresh && panel != Some(Panel::Settings) {
             // A new sheet starts at the top; the previous sheet's position
             // must not carry into it.
@@ -649,6 +664,25 @@ impl DmView {
             // Dropping the panel makes the pickers forget the token, so
             // reopening it fills them from the selection.
             self.property_token = None;
+        }
+    }
+
+    /// Re-translate the placeholders the inputs were built with.
+    ///
+    /// An input owns its placeholder string, so a language change would
+    /// otherwise leave the old language in every empty field until the window
+    /// was rebuilt. The rest of the chrome redraws from the catalogue.
+    pub(crate) fn refresh_placeholders(&self, window: &mut Window, cx: &mut Context<Self>) {
+        for (input, key) in [
+            (&self.label_input, "tokens.label.placeholder"),
+            (&self.home_campaign_name_input, "home.form.name.placeholder"),
+            (&self.home_confirm_input, "home.confirm.name.placeholder"),
+            (&self.home_path_input, "home.path.placeholder"),
+            (&self.library_folder_input, "library.new_folder.aria"),
+        ] {
+            input.update(cx, |state, cx| {
+                state.set_placeholder(pw_i18n::t(key), window, cx)
+            });
         }
     }
 

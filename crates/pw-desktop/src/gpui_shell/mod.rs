@@ -265,6 +265,12 @@ fn install_theme(cx: &mut App) {
         .map(|path| pw_app::appearance::load_appearance(&path))
         .unwrap_or_default();
 
+    // The language is a process-wide catalogue choice; it is set before the
+    // first window so no frame is ever drawn in the wrong one. A first run
+    // with no saved choice follows the system locale when it is one of the
+    // three, and English otherwise.
+    pw_i18n::set_language(appearance.resolved_language());
+
     // A named theme survives a restart. The Dark / Light hook still wins for
     // a capture, and an unknown name falls back to the default pair rather
     // than leaving the registry's first theme in place.

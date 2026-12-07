@@ -274,10 +274,10 @@ impl App {
     /// Run the confirmation in front, if its button is enabled.
     pub fn home_confirm_delete(&mut self) -> Result<(), String> {
         let Some(confirm) = self.home.as_ref().and_then(|home| home.confirm.clone()) else {
-            return Err("nothing is waiting to be deleted".to_string());
+            return Err(pw_i18n::t("home.error.nothing_to_delete").to_string());
         };
         if !confirm.typed_matches() {
-            return Err("type the campaign's name to confirm".to_string());
+            return Err(pw_i18n::t("home.error.type_name").to_string());
         }
         if let Some(path) = confirm.map_path() {
             let entry = self
@@ -290,7 +290,7 @@ impl App {
                 })
                 .cloned();
             let Some(entry) = entry else {
-                return Err("that campaign is no longer in the list".to_string());
+                return Err(pw_i18n::t("home.error.campaign_gone").to_string());
             };
             let result = self.library_delete_map_in(&entry, path);
             match result {
@@ -327,7 +327,7 @@ impl App {
             .as_ref()
             .and_then(|home| home.opened_campaign().cloned())
         else {
-            return Err("open a campaign before restoring a map".to_string());
+            return Err(pw_i18n::t("home.error.open_campaign").to_string());
         };
         let result = self.library_restore_in(&campaign, id);
         match result {
@@ -664,7 +664,7 @@ impl App {
             .as_ref()
             .and_then(HomeState::selected_path)
             .map(Path::to_path_buf)
-            .ok_or_else(|| "no maps to open".to_string())?;
+            .ok_or_else(|| pw_i18n::t("home.error.no_maps").to_string())?;
         self.home_open_path(&path)
     }
 
@@ -676,7 +676,7 @@ impl App {
             .as_ref()
             .map(|home| PathBuf::from(home.import_source.trim()))
             .filter(|path| !path.as_os_str().is_empty())
-            .ok_or("type the folder to import first")?;
+            .ok_or_else(|| pw_i18n::t("home.error.type_folder").to_string())?;
         let result = self
             .home
             .as_mut()
@@ -698,7 +698,7 @@ impl App {
             .as_ref()
             .map(|home| PathBuf::from(home.import_source.trim()))
             .filter(|path| !path.as_os_str().is_empty())
-            .ok_or("type the folder to import first")?;
+            .ok_or_else(|| pw_i18n::t("home.error.type_folder").to_string())?;
         let result = self
             .home
             .as_mut()

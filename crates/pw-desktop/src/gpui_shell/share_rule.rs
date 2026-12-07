@@ -21,14 +21,14 @@ impl ConfigLookup {
     /// A sentence for the panel when the file is not there.
     pub(crate) fn missing_sentence(looked: &[PathBuf]) -> String {
         if looked.is_empty() {
-            "No config directory was found, so there is nowhere to write the rule.".to_string()
+            pw_i18n::t("share_rule.no_config_dir").to_string()
         } else {
             let paths = looked
                 .iter()
                 .map(|path| path.display().to_string())
                 .collect::<Vec<_>>()
                 .join(", ");
-            format!("The compositor's config was not found. Looked in: {paths}.")
+            pw_i18n::t_args("share_rule.config_missing", &[("paths", &paths)])
         }
     }
 }
@@ -95,8 +95,15 @@ pub(crate) fn preview(style: RuleStyle, output: &str) -> Result<String, String> 
 /// is renamed over the original, so a crash leaves either the old file or the
 /// complete new one, never half of each.
 pub(crate) fn write_rule(style: RuleStyle, path: &Path, output: &str) -> Result<RuleWrite, String> {
-    let original = std::fs::read_to_string(path)
-        .map_err(|error| format!("could not read {}: {error}", path.display()))?;
+    let original = std::fs::read_to_string(path).map_err(|error| {
+        pw_i18n::t_args(
+            "share_rule.read_failed",
+            &[
+                ("path", &path.display().to_string()),
+                ("error", &error.to_string()),
+            ],
+        )
+    })?;
     let edit =
         apply_rule(&original, style, output).map_err(|error: RuleError| error.to_string())?;
     if edit.text == original {
@@ -109,8 +116,15 @@ pub(crate) fn write_rule(style: RuleStyle, path: &Path, output: &str) -> Result<
     }
 
     let backup = backup_path(path);
-    std::fs::write(&backup, original.as_bytes())
-        .map_err(|error| format!("could not write the backup {}: {error}", backup.display()))?;
+    std::fs::write(&backup, original.as_bytes()).map_err(|error| {
+        pw_i18n::t_args(
+            "share_rule.backup_failed",
+            &[
+                ("path", &backup.display().to_string()),
+                ("error", &error.to_string()),
+            ],
+        )
+    })?;
 
     let directory = path.parent().unwrap_or_else(|| Path::new("."));
     let file_name = path
@@ -130,9 +144,12 @@ pub(crate) fn write_rule(style: RuleStyle, path: &Path, output: &str) -> Result<
     });
     if let Err(error) = write {
         let _ = std::fs::remove_file(&temporary);
-        return Err(format!(
-            "could not write {} atomically: {error}",
-            path.display()
+        return Err(pw_i18n::t_args(
+            "share_rule.write_failed",
+            &[
+                ("path", &path.display().to_string()),
+                ("error", &error.to_string()),
+            ],
         ));
     }
     Ok(RuleWrite {

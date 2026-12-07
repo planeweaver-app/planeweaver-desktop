@@ -43,7 +43,10 @@ pub(crate) fn choose(request: &PathRequest) -> DialogOutcome {
         .set_title(request.title())
         .set_directory(&request.start);
     if request.kind == PathKind::MapFile {
-        dialog = dialog.add_filter("Map images", pw_store::library::IMAGE_EXTENSIONS);
+        dialog = dialog.add_filter(
+            pw_i18n::t("dialog.filter.map_images"),
+            pw_store::library::IMAGE_EXTENSIONS,
+        );
     }
     let picked = match request.kind {
         PathKind::Folder => dialog.pick_folder(),
@@ -83,13 +86,10 @@ fn dialog_policy(
         return DialogPolicy::Open;
     }
     if !wayland && !x11 {
-        return DialogPolicy::Unavailable("there is no display to open a file dialog on");
+        return DialogPolicy::Unavailable("dialog.unavailable.no_display");
     }
     if !session_bus && !helper {
-        return DialogPolicy::Unavailable(
-            "the desktop portal is not reachable (no session bus) and no zenity or kdialog \
-             helper is installed",
-        );
+        return DialogPolicy::Unavailable("dialog.unavailable.no_portal");
     }
     DialogPolicy::Open
 }
@@ -113,7 +113,7 @@ fn preflight() -> Result<(), String> {
         helper,
     ) {
         DialogPolicy::Open => Ok(()),
-        DialogPolicy::Unavailable(reason) => Err(reason.to_string()),
+        DialogPolicy::Unavailable(reason) => Err(pw_i18n::t(reason).to_string()),
     }
 }
 
@@ -157,11 +157,14 @@ pub(crate) fn reveal_in_file_manager(path: &std::path::Path) -> Result<(), Strin
     };
     match command.status() {
         Ok(status) if status.success() => Ok(()),
-        Ok(status) => Err(format!(
-            "the file manager exited with {}",
-            status.code().unwrap_or(-1)
+        Ok(status) => Err(pw_i18n::t_args(
+            "dialog.reveal.exit",
+            &[("code", &status.code().unwrap_or(-1).to_string())],
         )),
-        Err(error) => Err(format!("could not start the file manager: {error}")),
+        Err(error) => Err(pw_i18n::t_args(
+            "dialog.reveal.failed",
+            &[("error", &error.to_string())],
+        )),
     }
 }
 
@@ -187,14 +190,11 @@ mod tests {
     fn linux_without_display_bus_or_helper_still_refuses() {
         assert_eq!(
             dialog_policy("linux", false, false, false, false),
-            DialogPolicy::Unavailable("there is no display to open a file dialog on")
+            DialogPolicy::Unavailable("dialog.unavailable.no_display")
         );
         assert_eq!(
             dialog_policy("linux", true, false, false, false),
-            DialogPolicy::Unavailable(
-                "the desktop portal is not reachable (no session bus) and no zenity or kdialog \
-                 helper is installed"
-            )
+            DialogPolicy::Unavailable("dialog.unavailable.no_portal")
         );
     }
 

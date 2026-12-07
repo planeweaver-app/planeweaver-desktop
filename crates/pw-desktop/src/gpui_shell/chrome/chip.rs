@@ -87,7 +87,14 @@ impl DmView {
             };
             (
                 model.app.document.name.clone(),
-                format!("{width:.0} × {height:.0} · fog {fog}"),
+                pw_i18n::t_args(
+                    "chrome.identity.meta",
+                    &[
+                        ("width", &format!("{width:.0}")),
+                        ("height", &format!("{height:.0}")),
+                        ("fog", &fog),
+                    ],
+                ),
             )
         };
         let layout = self.hud_layout(cx);
@@ -104,8 +111,8 @@ impl DmView {
                     .h(px(16.0))
                     .text_color(cx.theme().muted_foreground),
             )
-            .tooltip("Back to campaigns")
-            .accessibility_label("Back to the campaign start screen")
+            .tooltip(pw_i18n::t("chrome.identity.back.tooltip"))
+            .accessibility_label(pw_i18n::t("chrome.identity.back.label"))
             .on_click(move |_, _, cx| {
                 home_model.update(cx, |model, cx| {
                     // The write is already on its own timer; going home must

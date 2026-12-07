@@ -64,7 +64,7 @@ impl HomeState {
             .roots()
             .first()
             .cloned()
-            .ok_or("no campaign folder is configured")?;
+            .ok_or_else(|| pw_i18n::t("home.form.error.no_folder").to_string())?;
 
         if self
             .index
@@ -72,7 +72,10 @@ impl HomeState {
             .iter()
             .any(|campaign| campaign.name.eq_ignore_ascii_case(&name))
         {
-            return Err(format!("a campaign named {name} already exists"));
+            return Err(pw_i18n::t_args(
+                "home.form.error.exists",
+                &[("name", &name)],
+            ));
         }
 
         let sources = match self.form.maps_path() {
@@ -80,52 +83,83 @@ impl HomeState {
             None => None,
         };
 
-        std::fs::create_dir_all(&root)
-            .map_err(|error| format!("could not create {}: {error}", root.display()))?;
+        std::fs::create_dir_all(&root).map_err(|error| {
+            pw_i18n::t_args(
+                "home.form.error.create_failed",
+                &[
+                    ("path", &root.display().to_string()),
+                    ("error", &error.to_string()),
+                ],
+            )
+        })?;
         let directory = root.join(&name);
         match std::fs::symlink_metadata(&directory) {
             Ok(_) => {
-                return Err(format!(
-                    "a campaign named {name} already exists in {}",
-                    root.display()
+                return Err(pw_i18n::t_args(
+                    "home.form.error.exists_in",
+                    &[("name", &name), ("root", &root.display().to_string())],
                 ))
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(error) => {
-                return Err(format!(
-                    "could not inspect {}: {error}",
-                    directory.display()
+                return Err(pw_i18n::t_args(
+                    "home.form.error.inspect_failed",
+                    &[
+                        ("path", &directory.display().to_string()),
+                        ("error", &error.to_string()),
+                    ],
                 ))
             }
         }
-        std::fs::create_dir(&directory)
-            .map_err(|error| format!("could not create {}: {error}", directory.display()))?;
+        std::fs::create_dir(&directory).map_err(|error| {
+            pw_i18n::t_args(
+                "home.form.error.create_failed",
+                &[
+                    ("path", &directory.display().to_string()),
+                    ("error", &error.to_string()),
+                ],
+            )
+        })?;
         let maps = directory.join("maps");
         if let Err(error) = std::fs::create_dir(&maps) {
             // A half-created campaign is worse than no campaign: remove the
             // directory this call made, and leave anything else alone.
             let _ = std::fs::remove_dir(&directory);
-            return Err(format!("could not create {}: {error}", maps.display()));
+            return Err(pw_i18n::t_args(
+                "home.form.error.create_failed",
+                &[
+                    ("path", &maps.display().to_string()),
+                    ("error", &error.to_string()),
+                ],
+            ));
         }
 
-        let mut message = format!("Created {}", directory.display());
+        let mut message = pw_i18n::t_args(
+            "home.form.created",
+            &[("path", &directory.display().to_string())],
+        );
         let mut first: Option<std::path::PathBuf> = None;
         if let Some(sources) = sources {
             let report = import_into_campaign(&directory, &sources);
             let total = report.outcomes.len();
-            message.push_str(&format!(
-                ". Copied {} of {} {} into {}",
-                report.copied_count(),
-                total,
-                if total == 1 { "image" } else { "images" },
-                report.maps_dir.display()
+            message.push_str(&pw_i18n::t_args(
+                "home.form.copied",
+                &[
+                    ("copied", &report.copied_count().to_string()),
+                    ("total", &total.to_string()),
+                    (
+                        "images",
+                        &pw_i18n::tn("home.form.images", total as u64, &[]),
+                    ),
+                    ("path", &report.maps_dir.display().to_string()),
+                ],
             ));
             first = report
                 .copied()
                 .filter_map(|outcome| outcome.destination().map(Path::to_path_buf))
                 .next();
         } else {
-            message.push_str(". No maps yet");
+            message.push_str(pw_i18n::t("home.form.no_maps"));
         }
 
         self.opened = Some(directory.clone());

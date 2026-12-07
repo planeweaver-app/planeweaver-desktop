@@ -24,12 +24,13 @@ use super::*;
 /// The open map is named in words because the row marks it with a hue as well
 /// as a tick; a listener hears the tick's meaning, not its colour.
 fn map_row_name(label: &str, filed: bool, open: bool) -> String {
-    match (filed, open) {
-        (true, true) => format!("Select {label}, in a folder, open on the map"),
-        (true, false) => format!("Select {label}, in a folder"),
-        (false, true) => format!("Select {label}, open on the map"),
-        (false, false) => format!("Select {label}"),
-    }
+    let key = match (filed, open) {
+        (true, true) => "library.row.in_folder_open",
+        (true, false) => "library.row.in_folder",
+        (false, true) => "library.row.open",
+        (false, false) => "library.row.select",
+    };
+    pw_i18n::t_args(key, &[("name", label)])
 }
 
 /// Why the selected map's Delete does nothing, or nothing when it does.
@@ -38,7 +39,7 @@ fn map_row_name(label: &str, filed: bool, open: bool) -> String {
 /// reachable with a finger, and a disabled button that does not say why is a
 /// dead end.
 fn delete_reason(is_open: bool) -> Option<&'static str> {
-    is_open.then_some("The open map cannot be deleted. Open another map first.")
+    is_open.then_some(pw_i18n::t("library.delete.open_reason"))
 }
 
 impl DmView {
@@ -73,7 +74,7 @@ impl DmView {
         body = body.child(public_body);
         self.panel_card(
             Panel::Library,
-            "Map library",
+            pw_i18n::t("panel.library.title"),
             body.into_any_element(),
             None,
             cx,
@@ -90,14 +91,10 @@ impl DmView {
     ) -> Div {
         let open_path = model.read(cx).app.map_path.clone();
         let kind = match campaign.kind {
-            pw_store::library::CampaignKind::Campaign => "Campaign",
-            pw_store::library::CampaignKind::LooseFolder => "Folder of maps",
+            pw_store::library::CampaignKind::Campaign => pw_i18n::t("library.campaign"),
+            pw_store::library::CampaignKind::LooseFolder => pw_i18n::t("library.loose_folder"),
         };
-        let map_word = if campaign.maps.len() == 1 {
-            "map"
-        } else {
-            "maps"
-        };
+        let map_word = pw_i18n::tn("library.map_count", campaign.maps.len() as u64, &[]);
         let mut body = div()
             .flex()
             .flex_col()
@@ -117,9 +114,9 @@ impl DmView {
                     .w(px(15.0))
                     .h(px(15.0)),
             )
-            .child(chrome_text("Add maps…"))
-            .tooltip("Copy images into this campaign; the originals are never touched")
-            .accessibility_label("Add maps")
+            .child(chrome_text(pw_i18n::t("library.add_maps")))
+            .tooltip(pw_i18n::t("library.add_maps.tooltip"))
+            .accessibility_label(pw_i18n::t("library.add_maps.label"))
             .on_click(move |_, _, cx| {
                 let add_model = add_model.clone();
                 let start = add_start.clone();
@@ -128,7 +125,7 @@ impl DmView {
                 });
             });
         body = body.child(panel_section(
-            "Campaign",
+            pw_i18n::t("library.campaign.section"),
             div()
                 .flex()
                 .flex_col()
@@ -150,7 +147,10 @@ impl DmView {
                             div()
                                 .text_size(px(11.0))
                                 .text_color(cx.theme().muted_foreground)
-                                .child(format!("{kind} · {} {map_word}", campaign.maps.len())),
+                                .child(pw_i18n::t_args(
+                                    "library.campaign.summary",
+                                    &[("kind", kind), ("maps", &map_word)],
+                                )),
                         ),
                 )
                 .child(add)
@@ -165,8 +165,8 @@ impl DmView {
         let maps_content = if campaign.maps.is_empty() {
             panel_empty(
                 "icons/map.svg",
-                "No maps yet",
-                "Add maps copies images in; it never moves them.",
+                pw_i18n::t("library.empty.title"),
+                pw_i18n::t("library.empty.description"),
                 cx,
             )
         } else {
@@ -210,7 +210,7 @@ impl DmView {
                                         div()
                                             .text_size(px(10.0))
                                             .text_color(cx.theme().muted_foreground)
-                                            .child("in a folder"),
+                                            .child(pw_i18n::t("library.row.in_a_folder")),
                                     )
                                 }),
                         )
@@ -230,7 +230,12 @@ impl DmView {
                                         .h(px(12.0))
                                         .text_color(open_ink),
                                 )
-                                .child(div().text_size(px(10.0)).text_color(open_ink).child("open"))
+                                .child(
+                                    div()
+                                        .text_size(px(10.0))
+                                        .text_color(open_ink)
+                                        .child(pw_i18n::t("library.row.open_badge")),
+                                )
                                 .into_any_element()
                         })
                         .on_click(move |_, _, cx| {
@@ -244,7 +249,11 @@ impl DmView {
             }
             list.into_any_element()
         };
-        body = body.child(panel_section("Maps", maps_content, cx));
+        body = body.child(panel_section(
+            pw_i18n::t("chrome.nav.maps"),
+            maps_content,
+            cx,
+        ));
 
         // The selected map's operations. Selecting a row never loads a map by
         // itself, so a row can be filed or deleted without opening it.
@@ -264,8 +273,11 @@ impl DmView {
             let mut actions = div().flex().flex_wrap().items_center().gap(px(4.0)).child(
                 Button::new("pw-library-open-selected")
                     .primary()
-                    .child(chrome_text("Open"))
-                    .accessibility_label(format!("Open {open_name}"))
+                    .child(chrome_text(pw_i18n::t("library.open")))
+                    .accessibility_label(pw_i18n::t_args(
+                        "library.open_named",
+                        &[("name", &open_name)],
+                    ))
                     .on_click(move |_, _, cx| {
                         let open_model = open_model.clone();
                         let target = open_target.clone();
@@ -280,8 +292,11 @@ impl DmView {
             actions = actions.child(
                 Button::new("pw-library-move-up")
                     .ghost()
-                    .child(chrome_text("Move up"))
-                    .accessibility_label(format!("Move {up_name} earlier in the campaign"))
+                    .child(chrome_text(pw_i18n::t("library.move_up")))
+                    .accessibility_label(pw_i18n::t_args(
+                        "library.move_up.label",
+                        &[("name", &up_name)],
+                    ))
                     .on_click(move |_, _, cx| {
                         let up_model = up_model.clone();
                         let target = up_target.clone();
@@ -300,8 +315,11 @@ impl DmView {
             actions = actions.child(
                 Button::new("pw-library-move-down")
                     .ghost()
-                    .child(chrome_text("Move down"))
-                    .accessibility_label(format!("Move {down_name} later in the campaign"))
+                    .child(chrome_text(pw_i18n::t("library.move_down")))
+                    .accessibility_label(pw_i18n::t_args(
+                        "library.move_down.label",
+                        &[("name", &down_name)],
+                    ))
                     .on_click(move |_, _, cx| {
                         let down_model = down_model.clone();
                         let target = down_target.clone();
@@ -334,12 +352,12 @@ impl DmView {
                                 cx.theme().danger
                             }),
                     )
-                    .child(chrome_text("Delete"))
-                    .tooltip(
-                        "Moves the map to the campaign's trash. You can restore it from \
-                         Recently deleted.",
-                    )
-                    .accessibility_label(format!("Delete {delete_name}"))
+                    .child(chrome_text(pw_i18n::t("library.delete")))
+                    .tooltip(pw_i18n::t("library.delete.tooltip"))
+                    .accessibility_label(pw_i18n::t_args(
+                        "library.delete.label",
+                        &[("name", &delete_name)],
+                    ))
                     .disabled(is_open)
                     .on_click(move |_, _, cx| {
                         let delete_model = delete_model.clone();
@@ -360,7 +378,7 @@ impl DmView {
                     selected_section.child(panel_hint(reason, cx).into_any_element());
             }
             body = body.child(panel_section(
-                format!("Selected map — {name}"),
+                pw_i18n::t_args("library.selected_section", &[("name", &name)]),
                 selected_section.into_any_element(),
                 cx,
             ));
@@ -382,8 +400,11 @@ impl DmView {
                     .is_some_and(|map| map.folder.is_none());
                 let mut top = Button::new("pw-library-folder-top")
                     .h(px(30.0))
-                    .child(chrome_text("Top level"))
-                    .accessibility_label(format!("File {top_name} in Top level"))
+                    .child(chrome_text(pw_i18n::t("library.top_level")))
+                    .accessibility_label(pw_i18n::t_args(
+                        "library.file_in_top",
+                        &[("name", &top_name)],
+                    ))
                     .on_click(move |_, _, cx| {
                         let top_model = top_model.clone();
                         let target = top_target.clone();
@@ -408,7 +429,10 @@ impl DmView {
                     let mut button = Button::new(("pw-library-folder", index))
                         .h(px(30.0))
                         .child(chrome_text(folder.clone()))
-                        .accessibility_label(format!("File {select_name} in {folder_name}"))
+                        .accessibility_label(pw_i18n::t_args(
+                            "library.file_in",
+                            &[("name", &select_name), ("folder", &folder_name)],
+                        ))
                         .on_click(move |_, _, cx| {
                             let folder_model = folder_model.clone();
                             let target = folder_target.clone();
@@ -429,7 +453,11 @@ impl DmView {
                     };
                     folders = folders.child(button);
                 }
-                body = body.child(panel_section("File in", folders.into_any_element(), cx));
+                body = body.child(panel_section(
+                    pw_i18n::t("library.file_in_section"),
+                    folders.into_any_element(),
+                    cx,
+                ));
             }
 
             // A new folder is created empty; the File in segments can then
@@ -437,21 +465,21 @@ impl DmView {
             let create_model = model.clone();
             let folder_input = self.library_folder_input.clone();
             body = body.child(panel_section(
-                "New folder",
+                pw_i18n::t("library.new_folder"),
                 div()
                     .flex()
                     .items_end()
                     .gap(px(6.0))
                     .child(
                         Input::new(&self.library_folder_input)
-                            .aria_label("New folder name")
+                            .aria_label(pw_i18n::t("library.new_folder.aria"))
                             .flex_1(),
                     )
                     .child(
                         Button::new("pw-library-create-folder")
                             .ghost()
-                            .child(chrome_text("Create"))
-                            .accessibility_label("Create folder")
+                            .child(chrome_text(pw_i18n::t("library.create")))
+                            .accessibility_label(pw_i18n::t("library.create.label"))
                             .on_click(move |_, window, cx| {
                                 let name = folder_input.read(cx).value().to_string();
                                 let create_model = create_model.clone();
@@ -486,7 +514,10 @@ impl DmView {
                 list = list.child(
                     ListItem::new(("pw-library-trash", index))
                         .min_h(px(32.0))
-                        .accessibility_label(format!("{entry_name}, deleted"))
+                        .accessibility_label(pw_i18n::t_args(
+                            "library.trash.row",
+                            &[("name", &entry_name)],
+                        ))
                         .child(
                             div()
                                 .text_size(px(13.0))
@@ -498,8 +529,11 @@ impl DmView {
                             let id = id.clone();
                             Button::new(("pw-library-restore", index))
                                 .ghost()
-                                .child(chrome_text("Restore"))
-                                .accessibility_label(format!("Restore {restore_name}"))
+                                .child(chrome_text(pw_i18n::t("library.restore")))
+                                .accessibility_label(pw_i18n::t_args(
+                                    "library.restore.label",
+                                    &[("name", &restore_name)],
+                                ))
                                 .on_click(move |_, _, cx| {
                                     let restore_model = restore_model.clone();
                                     let id = id.clone();
@@ -515,7 +549,7 @@ impl DmView {
                 );
             }
             body = body.child(panel_section(
-                "Recently deleted",
+                pw_i18n::t("library.recently_deleted"),
                 list.into_any_element(),
                 cx,
             ));
@@ -561,7 +595,7 @@ impl DmView {
                     .w(px(15.0))
                     .h(px(15.0)),
             )
-            .child(chrome_text("Open another map…"));
+            .child(chrome_text(pw_i18n::t("library.open_another")));
         if !open_start.is_dir() {
             open_start = std::env::current_dir().unwrap_or_else(|_| open_start.clone());
         }
@@ -572,19 +606,12 @@ impl DmView {
             open_model.update(cx, |model, cx| model.open_library_open_dialog(start, cx));
         });
         body = body.child(panel_section(
-            "Map",
+            pw_i18n::t("library.map_section"),
             div()
                 .flex()
                 .flex_col()
                 .gap(px(8.0))
-                .child(
-                    panel_hint(
-                        "No campaign owns this map. Open another map, or move this one into a \
-                         campaign to manage it there.",
-                        cx,
-                    )
-                    .into_any_element(),
-                )
+                .child(panel_hint(pw_i18n::t("library.no_campaign.hint"), cx).into_any_element())
                 .child(open_button)
                 .into_any_element(),
             cx,
@@ -604,7 +631,10 @@ impl DmView {
                     is_open,
                     ListItem::new(("pw-library-recent", index))
                         .min_h(px(32.0))
-                        .accessibility_label(format!("Open {name}"))
+                        .accessibility_label(pw_i18n::t_args(
+                            "library.open_named",
+                            &[("name", &name)],
+                        ))
                         .child(
                             Icon::default()
                                 .path("icons/file-image.svg")
@@ -623,7 +653,7 @@ impl DmView {
                                 div()
                                     .text_size(px(10.0))
                                     .text_color(cx.theme().primary)
-                                    .child("open"),
+                                    .child(pw_i18n::t("library.row.open_badge")),
                             )
                         })
                         .on_click(move |_, _, cx| {
@@ -635,7 +665,7 @@ impl DmView {
                 ));
             }
             body = body.child(panel_section(
-                "Used this session",
+                pw_i18n::t("library.used_session"),
                 list.into_any_element(),
                 cx,
             ));
@@ -666,7 +696,7 @@ impl DmView {
                         .as_ref()
                         .is_some_and(|path| same_path(path, &entry.path));
                     let row_model = model.clone();
-                    let accessible = format!("Open {name}");
+                    let accessible = pw_i18n::t_args("library.open_named", &[("name", &name)]);
                     group = group.child(panel_row(
                         index == selection,
                         ListItem::new(("pw-library-row", index))
@@ -695,7 +725,7 @@ impl DmView {
                                             div()
                                                 .text_size(px(10.0))
                                                 .text_color(cx.theme().muted_foreground)
-                                                .child("open"),
+                                                .child(pw_i18n::t("library.row.open_badge")),
                                         )
                                     }),
                             )
@@ -711,7 +741,7 @@ impl DmView {
                 listed = listed.child(group);
             }
             body = body.child(panel_section(
-                "Maps in these folders",
+                pw_i18n::t("library.folders_section"),
                 listed.into_any_element(),
                 cx,
             ));

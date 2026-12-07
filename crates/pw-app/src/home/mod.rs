@@ -93,9 +93,9 @@ impl HomeSection {
     /// The one-word name the tab and the heading use.
     pub fn label(self) -> &'static str {
         match self {
-            Self::Maps => "Maps",
-            Self::Characters => "Characters",
-            Self::Notes => "Notes",
+            Self::Maps => pw_i18n::t("home.section.maps"),
+            Self::Characters => pw_i18n::t("home.section.characters"),
+            Self::Notes => pw_i18n::t("home.section.notes"),
         }
     }
 
@@ -841,7 +841,7 @@ impl HomeState {
     /// use, so the typed fallback can be corrected instead of losing it.
     pub fn reject_path(&mut self, mut request: PathRequest, path: &Path, error: String) {
         request.state = PathState::Unavailable {
-            reason: "The system dialog returned a path this action cannot use.".to_string(),
+            reason: pw_i18n::t("home.error.path_unusable").to_string(),
             typed: path.display().to_string(),
             error: Some(error),
         };
@@ -908,7 +908,7 @@ impl HomeState {
         };
         let text = typed.trim();
         if text.is_empty() {
-            return Err("type a path first".to_string());
+            return Err(pw_i18n::t("home.error.type_path").to_string());
         }
         let path = path::expand_home(text);
         path::check_path(request.kind, &path)?;
@@ -931,7 +931,10 @@ impl HomeState {
             return Err("no campaign delete is waiting".to_string());
         };
         if typed.trim() != name {
-            return Err(format!("type {name} to delete it"));
+            return Err(pw_i18n::t_args(
+                "home.error.type_name_delete",
+                &[("name", &name)],
+            ));
         }
         let Some(entry) = self
             .index
@@ -940,7 +943,7 @@ impl HomeState {
             .find(|entry| same_path(&entry.path, &campaign))
             .cloned()
         else {
-            return Err("that campaign is no longer in the list".to_string());
+            return Err(pw_i18n::t("home.error.campaign_gone").to_string());
         };
         let report = self
             .library
@@ -957,7 +960,7 @@ impl HomeState {
         self.confirm = None;
         self.menu = None;
         self.refresh();
-        let message = format!("moved {} to the system trash", report.name);
+        let message = pw_i18n::t_args("home.notice.trashed_system", &[("name", &report.name)]);
         self.notice = Some(message.clone());
         self.error = None;
         Ok(message)
@@ -980,7 +983,7 @@ impl HomeState {
             .find(|entry| same_path(&entry.path, &rename.campaign))
             .cloned()
         else {
-            let message = "that campaign is no longer in the list".to_string();
+            let message = pw_i18n::t("home.error.campaign_gone").to_string();
             if let Some(form) = self.rename.as_mut() {
                 form.error = Some(message.clone());
             }
@@ -1009,7 +1012,10 @@ impl HomeState {
         if let Some(index) = self.campaign_position(&renamed) {
             self.campaign_selection = index;
         }
-        let message = format!("renamed {} to {}", entry.name, rename.name.trim());
+        let message = pw_i18n::t_args(
+            "home.notice.renamed",
+            &[("old", &entry.name), ("new", rename.name.trim())],
+        );
         self.notice = Some(message.clone());
         self.error = None;
         Ok(message)
@@ -1052,7 +1058,7 @@ impl HomeState {
             .roots()
             .first()
             .cloned()
-            .ok_or("no campaign folder is configured")?;
+            .ok_or_else(|| pw_i18n::t("home.form.error.no_folder").to_string())?;
         let name = source_name(source);
         let directory = free_campaign_directory(&root, &name);
         let report = import_into_campaign(&directory, &sources);
@@ -1086,7 +1092,7 @@ impl HomeState {
     pub fn import_image_into_opened(&mut self, source: &Path) -> Result<String, String> {
         let index = self
             .opened_index()
-            .ok_or("open a campaign before importing a map")?;
+            .ok_or_else(|| pw_i18n::t("home.error.open_campaign_import").to_string())?;
         self.import_into_path(index, source)
     }
 
@@ -1156,7 +1162,10 @@ pub(crate) fn collect_sources(source: &Path) -> Result<Vec<PathBuf>, String> {
         .collect();
     files.sort();
     if files.is_empty() {
-        return Err(format!("no map images in {}", source.display()));
+        return Err(pw_i18n::t_args(
+            "home.error.no_images",
+            &[("path", &source.display().to_string())],
+        ));
     }
     Ok(files)
 }
@@ -1218,19 +1227,32 @@ pub(crate) fn describe_import(report: &ImportReport) -> String {
             )
         })
         .count();
-    let image_word = if total == 1 { "image" } else { "images" };
-    let mut message = format!(
-        "Copied {copied} of {total} {image_word} into {}",
-        report.maps_dir.display()
+    let images = pw_i18n::tn("home.form.images", total as u64, &[]);
+    let mut message = pw_i18n::t_args(
+        "home.form.imported",
+        &[
+            ("copied", &copied.to_string()),
+            ("total", &total.to_string()),
+            ("images", &images),
+            ("path", &report.maps_dir.display().to_string()),
+        ],
     );
     if renamed > 0 {
-        message.push_str(&format!(" ({renamed} renamed to avoid overwriting)"));
+        message.push_str(&pw_i18n::t_args(
+            "home.form.renamed",
+            &[("renamed", &renamed.to_string())],
+        ));
     }
     if let Some(skipped) = report.skipped().next() {
-        message.push_str(&format!(
-            "; skipped {}: {}",
-            skipped.source.display(),
-            skipped.reason().unwrap_or("no reason")
+        message.push_str(&pw_i18n::t_args(
+            "home.form.skipped",
+            &[
+                ("name", &skipped.source.display().to_string()),
+                (
+                    "reason",
+                    skipped.reason().unwrap_or(pw_i18n::t("home.no_reason")),
+                ),
+            ],
         ));
     }
     message

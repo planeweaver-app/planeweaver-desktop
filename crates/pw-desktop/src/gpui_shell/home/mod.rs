@@ -92,7 +92,8 @@ impl Model {
         match path {
             Some(path) => self.request_open_map(path, true, cx),
             None => {
-                self.app.set_home_error("no maps to open".to_string());
+                self.app
+                    .set_home_error(pw_i18n::t("home.error.no_maps").to_string());
                 eprintln!("planeweaver: could not open the map: no map is selected");
             }
         }

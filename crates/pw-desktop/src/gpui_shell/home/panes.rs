@@ -132,23 +132,19 @@ const MAP_PREVIEW_HEIGHT_SHORT: f32 = 84.0;
 /// How a map's own state is worded under its name.
 fn map_meta(map: &pw_store::library::MapEntry) -> String {
     let state = if map.has_saved_state() {
-        "Saved session"
+        pw_i18n::t("home.map.saved_session")
     } else {
-        "New map"
+        pw_i18n::t("home.map.new")
     };
     match &map.folder {
-        Some(folder) => format!("{folder} · {state}"),
+        Some(folder) => pw_i18n::t_args("home.map.meta", &[("folder", folder), ("state", state)]),
         None => state.to_string(),
     }
 }
 
 /// `1 map`, `4 maps`: the count in the words a person would say.
-fn count_label(count: usize, noun: &str) -> String {
-    if count == 1 {
-        format!("1 {noun}")
-    } else {
-        format!("{count} {noun}s")
-    }
+fn count_label(count: usize, base: &str) -> String {
+    pw_i18n::tn(base, count as u64, &[])
 }
 
 /// The two letters an avatar stands for.
@@ -184,7 +180,7 @@ fn note_excerpt(title: &str, body: &str) -> String {
     };
     line.map(plain_excerpt)
         .filter(|line| !line.is_empty())
-        .unwrap_or_else(|| "No text yet".to_string())
+        .unwrap_or_else(|| pw_i18n::t("home.note.no_text").to_string())
 }
 
 /// A note's first line as it reads, without the Markdown that would only
@@ -234,7 +230,7 @@ fn attribute_text(value: &pw_core::character::AttributeValue) -> String {
 /// A character's first few attributes, in one quiet line.
 fn character_detail(character: &pw_core::character::Character) -> String {
     if character.attributes.is_empty() {
-        return "No details yet".to_string();
+        return pw_i18n::t("home.character.no_details").to_string();
     }
     character
         .attributes
@@ -433,15 +429,19 @@ impl DmView {
                         .map(|campaign| {
                             let maps = campaign.maps.len();
                             let count = if maps == 0 {
-                                "No maps yet".to_string()
+                                pw_i18n::t("home.no_maps").to_string()
                             } else {
-                                count_label(maps, "map")
+                                count_label(maps, "home.count.map")
                             };
                             let meta = match campaign.kind {
                                 pw_store::library::CampaignKind::Campaign => count,
-                                pw_store::library::CampaignKind::LooseFolder => {
-                                    format!("Folder of maps · {count}")
-                                }
+                                pw_store::library::CampaignKind::LooseFolder => pw_i18n::t_args(
+                                    "home.campaign.meta",
+                                    &[
+                                        ("kind", pw_i18n::t("home.kind.loose_folder")),
+                                        ("count", &count),
+                                    ],
+                                ),
                             };
                             CampaignLine {
                                 name: campaign.name.clone(),
@@ -459,8 +459,8 @@ impl DmView {
                             name: path
                                 .file_name()
                                 .map(|name| name.to_string_lossy().into_owned())
-                                .unwrap_or_else(|| "A campaign".to_string()),
-                            meta: "Folder is gone".to_string(),
+                                .unwrap_or_else(|| pw_i18n::t("home.menu.a_campaign").to_string()),
+                            meta: pw_i18n::t("home.campaign.folder_gone").to_string(),
                             kind: pw_store::library::CampaignKind::Campaign,
                             missing: true,
                         });
@@ -509,15 +509,22 @@ impl DmView {
                         index: home.campaign_selection,
                         name: campaign.name.clone(),
                         maps: campaign.maps.len(),
-                        meta: format!(
-                            "{} · {}",
-                            match campaign.kind {
-                                pw_store::library::CampaignKind::Campaign => "Campaign",
-                                pw_store::library::CampaignKind::LooseFolder => {
-                                    "Folder of maps"
-                                }
-                            },
-                            count_label(campaign.maps.len(), "map")
+                        meta: pw_i18n::t_args(
+                            "home.campaign.meta",
+                            &[
+                                (
+                                    "kind",
+                                    match campaign.kind {
+                                        pw_store::library::CampaignKind::Campaign => {
+                                            pw_i18n::t("home.kind.campaign")
+                                        }
+                                        pw_store::library::CampaignKind::LooseFolder => {
+                                            pw_i18n::t("home.kind.loose_folder")
+                                        }
+                                    },
+                                ),
+                                ("count", &count_label(campaign.maps.len(), "home.count.map")),
+                            ],
                         ),
                         folder: folder_label(&campaign.path),
                         row: (!campaign.maps.is_empty()).then_some(crate::HomeRow {
@@ -528,8 +535,12 @@ impl DmView {
                 opened_line: home.opened_campaign().map(|campaign| OpenedLine {
                     name: campaign.name.clone(),
                     kind: match campaign.kind {
-                        pw_store::library::CampaignKind::Campaign => "Campaign",
-                        pw_store::library::CampaignKind::LooseFolder => "Folder of maps",
+                        pw_store::library::CampaignKind::Campaign => {
+                            pw_i18n::t("home.kind.campaign")
+                        }
+                        pw_store::library::CampaignKind::LooseFolder => {
+                            pw_i18n::t("home.kind.loose_folder")
+                        }
                     },
                     folder: folder_label(&campaign.path),
                     path: campaign.path.clone(),
@@ -541,7 +552,7 @@ impl DmView {
                     name: path
                         .file_name()
                         .map(|name| name.to_string_lossy().into_owned())
-                        .unwrap_or_else(|| "This campaign".to_string()),
+                        .unwrap_or_else(|| pw_i18n::t("home.menu.this_campaign").to_string()),
                     folder: folder_label(path),
                 }),
                 trash: home
@@ -768,8 +779,8 @@ impl DmView {
                         cx.theme().muted_foreground
                     }),
             )
-            .tooltip("Settings — ,")
-            .accessibility_label("Settings")
+            .tooltip(pw_i18n::t("home.settings.tooltip"))
+            .accessibility_label(pw_i18n::t("panel.settings.title"))
             .on_click(move |_, window, cx| {
                 settings_model.update(cx, |model, cx| {
                     model.app.home_open_settings();
@@ -788,9 +799,9 @@ impl DmView {
                     .w(px(15.0))
                     .h(px(15.0)),
             )
-            .label("New campaign")
-            .tooltip("Create an empty campaign (N)")
-            .accessibility_label("New campaign")
+            .label(pw_i18n::t("home.new_campaign"))
+            .tooltip(pw_i18n::t("home.new_campaign.tooltip"))
+            .accessibility_label(pw_i18n::t("home.new_campaign"))
             .on_click(move |_, window, cx| {
                 model.update(cx, |model, cx| model.home_new_campaign(cx));
                 window.focus(&focus, cx);
@@ -818,7 +829,7 @@ impl DmView {
                             .text_size(px(16.0))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(cx.theme().foreground)
-                            .child("Planeweaver"),
+                            .child(pw_i18n::t("app.name")),
                     ),
             )
             .child(
@@ -872,8 +883,8 @@ impl DmView {
                     .h(px(14.0))
                     .text_color(cx.theme().muted_foreground),
             )
-            .tooltip("Scan the campaign folders again")
-            .accessibility_label("Scan the campaign folders again")
+            .tooltip(pw_i18n::t("home.scan.tooltip"))
+            .accessibility_label(pw_i18n::t("home.scan.tooltip"))
             .on_click(move |_, window, cx| {
                 refresh_model.update(cx, |model, cx| {
                     model.app.refresh_home();
@@ -901,7 +912,7 @@ impl DmView {
                             .text_size(px(12.0))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(cx.theme().foreground)
-                            .child("Campaigns"),
+                            .child(pw_i18n::t("home.sidebar.campaigns")),
                     )
                     .child(
                         div()
@@ -923,7 +934,7 @@ impl DmView {
             .track_scroll(&self.home_campaign_scroll)
             .px(px(8.0))
             .role(gpui_kit::Role::Navigation)
-            .aria_label("Campaigns");
+            .aria_label(pw_i18n::t("home.sidebar.campaigns"));
         if snapshot.campaigns.is_empty() {
             // The main pane carries the explanation; the list only says it
             // is empty, so the same sentence is not on screen twice.
@@ -933,7 +944,7 @@ impl DmView {
                     .py(px(10.0))
                     .text_size(px(11.0))
                     .text_color(cx.theme().muted_foreground)
-                    .child("Nothing here yet."),
+                    .child(pw_i18n::t("home.sidebar.empty")),
             );
         } else {
             for (index, campaign) in snapshot.campaigns.iter().enumerate() {
@@ -942,14 +953,16 @@ impl DmView {
         }
 
         let roots = if snapshot.roots.is_empty() {
-            "no folder is configured".to_string()
+            pw_i18n::t("home.roots.none").to_string()
         } else if snapshot.roots.len() == 1 {
             folder_label(&snapshot.roots[0])
         } else {
-            format!(
-                "{} and {} more",
-                folder_label(&snapshot.roots[0]),
-                snapshot.roots.len() - 1
+            pw_i18n::t_args(
+                "home.roots.and_more",
+                &[
+                    ("first", &folder_label(&snapshot.roots[0])),
+                    ("count", &(snapshot.roots.len() - 1).to_string()),
+                ],
             )
         };
         let change_model = self.model.clone();
@@ -964,9 +977,9 @@ impl DmView {
                     .h(px(13.0))
                     .text_color(cx.theme().muted_foreground),
             )
-            .label("Change…")
-            .tooltip("Change the folders Planeweaver looks in (,)")
-            .accessibility_label("Change the folders Planeweaver looks in")
+            .label(pw_i18n::t("home.roots.change"))
+            .tooltip(pw_i18n::t("home.roots.change.tooltip"))
+            .accessibility_label(pw_i18n::t("home.roots.change.label"))
             .on_click(move |_, window, cx| {
                 change_model.update(cx, |model, cx| {
                     model.app.home_open_settings();
@@ -987,7 +1000,7 @@ impl DmView {
                 div()
                     .text_size(px(11.0))
                     .text_color(cx.theme().muted_foreground)
-                    .child("Looking in"),
+                    .child(pw_i18n::t("home.roots.looking_in")),
             )
             .child(
                 div()
@@ -1026,13 +1039,18 @@ impl DmView {
                             .text_size(px(11.0))
                             .text_color(cx.theme().foreground)
                             .truncate()
-                            .child(format!("Could not read {}", folder_label(&failure.root))),
+                            .child(pw_i18n::t_args(
+                                "home.scan.failed",
+                                &[("folder", &folder_label(&failure.root))],
+                            )),
                     )
                     .role(gpui_kit::Role::Alert)
-                    .aria_label(format!(
-                        "Could not read {}: {}",
-                        folder_label(&failure.root),
-                        failure.reason
+                    .aria_label(pw_i18n::t_args(
+                        "home.scan.failed.reason",
+                        &[
+                            ("folder", &folder_label(&failure.root)),
+                            ("reason", &failure.reason),
+                        ],
                     )),
             );
         }
@@ -1100,16 +1118,19 @@ impl DmView {
             }
         };
         let label = if campaign.missing {
-            format!("Campaign folder is gone: {}", campaign.name)
+            pw_i18n::t_args("home.campaign.row.gone_label", &[("name", &campaign.name)])
         } else {
-            format!("Open campaign {}, {}", campaign.name, campaign.meta)
+            pw_i18n::t_args(
+                "home.campaign.row.open_label",
+                &[("name", &campaign.name), ("meta", &campaign.meta)],
+            )
         };
         let description = if campaign.missing {
-            "Its folder was not found; the pane says where it was".to_string()
+            pw_i18n::t("home.campaign.missing.description").to_string()
         } else if open {
-            "This campaign is open".to_string()
+            pw_i18n::t("home.campaign.open.description").to_string()
         } else {
-            "Shows its maps, characters and notes".to_string()
+            pw_i18n::t("home.preview.description").to_string()
         };
         let mut row = div()
             .id(("pw-home-campaign", index))
@@ -1172,7 +1193,7 @@ impl DmView {
                                     div()
                                         .text_size(px(11.0))
                                         .text_color(cx.theme().primary)
-                                        .child("Open"),
+                                        .child(pw_i18n::t("home.campaign.open_badge")),
                                 )
                                 .child(
                                     div()
@@ -1212,8 +1233,14 @@ impl DmView {
                         .h(px(15.0))
                         .text_color(cx.theme().muted_foreground),
                 )
-                .tooltip(format!("More actions for {}", campaign.name))
-                .accessibility_label(format!("More actions for {}", campaign.name))
+                .tooltip(pw_i18n::t_args(
+                    "home.more_actions",
+                    &[("name", &campaign.name)],
+                ))
+                .accessibility_label(pw_i18n::t_args(
+                    "home.more_actions",
+                    &[("name", &campaign.name)],
+                ))
                 .on_click(move |_, _, cx| {
                     menu_model.update(cx, |model, cx| {
                         model.app.home_open_campaign_menu(index);
@@ -1299,9 +1326,9 @@ impl DmView {
                     .w(px(15.0))
                     .h(px(15.0)),
             )
-            .label("Scan again")
-            .tooltip("Look for the campaign's folder again")
-            .accessibility_label("Scan the campaign folders again")
+            .label(pw_i18n::t("home.scan_again"))
+            .tooltip(pw_i18n::t("home.scan_again.tooltip"))
+            .accessibility_label(pw_i18n::t("home.scan.tooltip"))
             .on_click(move |_, window, cx| {
                 model.update(cx, |model, cx| {
                     model.app.refresh_home();
@@ -1324,7 +1351,7 @@ impl DmView {
             .border_color(cx.theme().danger)
             .shadow_sm()
             .role(gpui_kit::Role::Alert)
-            .aria_label("This campaign's folder is gone")
+            .aria_label(pw_i18n::t("home.missing.title"))
             .child(
                 Icon::default()
                     .path("icons/triangle-alert.svg")
@@ -1340,16 +1367,16 @@ impl DmView {
                     .text_color(cx.theme().foreground)
                     .role(gpui_kit::Role::Heading)
                     .aria_level(1)
-                    .child("This campaign's folder is gone"),
+                    .child(pw_i18n::t("home.missing.title")),
             )
             .child(
                 div()
                     .text_size(px(12.0))
                     .text_color(cx.theme().foreground)
-                    .child(format!(
-                    "\u{201c}{}\u{201d} was at {}. It may be on a drive that is not plugged in.",
-                    missing.name, missing.folder
-                )),
+                    .child(pw_i18n::t_args(
+                        "home.missing.body",
+                        &[("name", &missing.name), ("folder", &missing.folder)],
+                    )),
             )
             .child(div().mt(px(4.0)).child(scan))
             .into_any_element()
@@ -1360,15 +1387,15 @@ impl DmView {
     fn home_welcome(&mut self, snapshot: &HomeSnapshot, cx: &mut Context<Self>) -> AnyElement {
         let no_campaigns = snapshot.campaigns.is_empty();
         let title = if no_campaigns {
-            "No campaigns yet"
+            pw_i18n::t("home.welcome.no_campaigns")
         } else {
-            "Choose a campaign"
+            pw_i18n::t("home.welcome.choose")
         };
         let lead = if no_campaigns {
             "A campaign is a folder with your maps in it. Make one, or bring a folder of \
              images in as the first one."
         } else {
-            "Pick one on the left to see its maps, characters and notes."
+            pw_i18n::t("home.welcome.choose.lead")
         };
         let create_model = self.model.clone();
         let create_focus = self.focus.clone();
@@ -1383,9 +1410,9 @@ impl DmView {
                     .w(px(15.0))
                     .h(px(15.0)),
             )
-            .label("New campaign")
-            .tooltip("Create an empty campaign (N)")
-            .accessibility_label("New campaign")
+            .label(pw_i18n::t("home.new_campaign"))
+            .tooltip(pw_i18n::t("home.new_campaign.tooltip"))
+            .accessibility_label(pw_i18n::t("home.new_campaign"))
             .on_click(move |_, window, cx| {
                 create_model.update(cx, |model, cx| model.home_new_campaign(cx));
                 window.focus(&create_focus, cx);
@@ -1404,9 +1431,9 @@ impl DmView {
                     .w(px(15.0))
                     .h(px(15.0)),
             )
-            .label("Import a folder…")
-            .tooltip("Copy a folder of images in as a new campaign")
-            .accessibility_label("Import a folder of images as a new campaign")
+            .label(pw_i18n::t("home.import_folder"))
+            .tooltip(pw_i18n::t("home.import_folder.tooltip"))
+            .accessibility_label(pw_i18n::t("home.import_folder.label"))
             .on_click(move |_, window, cx| {
                 folder_model.update(cx, |model, cx| {
                     model.home_choose_path(PathTarget::ImportNewCampaign, cx)
@@ -1427,9 +1454,9 @@ impl DmView {
                     .w(px(15.0))
                     .h(px(15.0)),
             )
-            .label("Open a map image…")
-            .tooltip("Open a picture on its own, outside any campaign (O)")
-            .accessibility_label("Open a map image")
+            .label(pw_i18n::t("home.open_image"))
+            .tooltip(pw_i18n::t("home.open_image.tooltip"))
+            .accessibility_label(pw_i18n::t("home.open_image.label"))
             .on_click(move |_, window, cx| {
                 open_model.update(cx, |model, cx| {
                     model.home_choose_path(PathTarget::OpenMap, cx)
@@ -1450,9 +1477,9 @@ impl DmView {
                     .w(px(15.0))
                     .h(px(15.0)),
             )
-            .label("Import an image…")
-            .tooltip("Copy an image into a new campaign; the original is never moved (I)")
-            .accessibility_label("Import an image into a new campaign")
+            .label(pw_i18n::t("home.import_image"))
+            .tooltip(pw_i18n::t("home.import_image.tooltip"))
+            .accessibility_label(pw_i18n::t("home.import_image.label"))
             .on_click(move |_, window, cx| {
                 import_model.update(cx, |model, cx| {
                     model.home_choose_path(PathTarget::ImportImageNewCampaign, cx)
@@ -1490,7 +1517,7 @@ impl DmView {
         }
         if no_campaigns {
             let roots = if snapshot.roots.is_empty() {
-                "no folder is configured".to_string()
+                pw_i18n::t("home.roots.none").to_string()
             } else {
                 snapshot
                     .roots
@@ -1508,12 +1535,12 @@ impl DmView {
                         .mt(px(18.0))
                         .child(home_action_column(
                             create,
-                            "Makes an empty campaign folder; add maps after.",
+                            pw_i18n::t("home.new_campaign.description"),
                             cx,
                         ))
                         .child(home_action_column(
                             import_folder,
-                            "Copies a folder of images into a new campaign.",
+                            pw_i18n::t("home.import_folder.description"),
                             cx,
                         )),
                 )
@@ -1521,7 +1548,10 @@ impl DmView {
                     div()
                         .text_size(px(11.0))
                         .text_color(cx.theme().muted_foreground)
-                        .child(format!("Looking in {roots}")),
+                        .child(pw_i18n::t_args(
+                            "home.roots.looking_in_named",
+                            &[("roots", &roots)],
+                        )),
                 )
                 .into_any_element();
         }
@@ -1536,7 +1566,7 @@ impl DmView {
                         .text_size(px(12.0))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(cx.theme().foreground)
-                        .child("Or work from an image"),
+                        .child(pw_i18n::t("home.work_from_image")),
                 )
                 .child(
                     div()
@@ -1545,12 +1575,12 @@ impl DmView {
                         .gap(px(16.0))
                         .child(home_action_column(
                             open_map,
-                            "The picture opens alone. Nothing is copied.",
+                            pw_i18n::t("home.open_image.description"),
                             cx,
                         ))
                         .child(home_action_column(
                             import.into_any_element(),
-                            "Copies it into a new campaign named after its folder.",
+                            pw_i18n::t("home.import_image.description"),
                             cx,
                         )),
                 ),
@@ -1566,11 +1596,11 @@ impl DmView {
         let model = self.model.clone();
         let focus = self.focus.clone();
         let index = preview.index;
-        let label = if preview.maps == 1 {
-            format!("Open campaign {}, 1 map", preview.name)
-        } else {
-            format!("Open campaign {}, {} maps", preview.name, preview.maps)
-        };
+        let label = pw_i18n::tn(
+            "home.preview.open_label",
+            preview.maps as u64,
+            &[("name", &preview.name)],
+        );
         div()
             .id("pw-home-preview")
             .w_full()
@@ -1589,7 +1619,7 @@ impl DmView {
             .hover(|style| style.border_color(cx.theme().muted_foreground))
             .role(gpui_kit::Role::Button)
             .aria_label(label)
-            .aria_description("Shows its maps, characters and notes")
+            .aria_description(pw_i18n::t("home.preview.description"))
             .on_click(move |_, window, cx| {
                 model.update(cx, |model, cx| {
                     model.app.home_open_campaign(index);
@@ -1674,7 +1704,7 @@ impl DmView {
                             .text_size(px(12.0))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(cx.theme().primary_foreground)
-                            .child("Open campaign")
+                            .child(pw_i18n::t("home.preview.open"))
                             .child(
                                 Icon::default()
                                     .path("icons/chevron-right.svg")
@@ -1702,9 +1732,9 @@ impl DmView {
                     .h(px(15.0))
                     .text_color(cx.theme().muted_foreground),
             )
-            .label("Open map…")
-            .tooltip("Open a map image on its own, outside this campaign (O)")
-            .accessibility_label("Open a map image on its own")
+            .label(pw_i18n::t("home.open_map"))
+            .tooltip(pw_i18n::t("home.open_map.tooltip"))
+            .accessibility_label(pw_i18n::t("home.open_map.label"))
             .on_click(move |_, window, cx| {
                 open_model.update(cx, |model, cx| {
                     model.home_choose_path(PathTarget::OpenMap, cx)
@@ -1725,11 +1755,9 @@ impl DmView {
                     .w(px(15.0))
                     .h(px(15.0)),
             )
-            .label("Import image…")
-            .tooltip(
-                "Copy an image into this campaign; the original is never moved or overwritten (I)",
-            )
-            .accessibility_label("Import a map image into this campaign")
+            .label(pw_i18n::t("home.import_image_short"))
+            .tooltip(pw_i18n::t("home.import_into_campaign.tooltip"))
+            .accessibility_label(pw_i18n::t("home.import_into_campaign.label"))
             .on_click(move |_, window, cx| {
                 import_model.update(cx, |model, cx| {
                     model.home_choose_path(PathTarget::ImportImageIntoOpened, cx)
@@ -1738,12 +1766,17 @@ impl DmView {
             })
             .into_any_element();
 
-        let meta = format!(
-            "{} · {} · {} · {}",
-            opened.kind,
-            count_label(opened.maps, "map"),
-            count_label(opened.characters, "character"),
-            count_label(opened.notes, "note"),
+        let meta = pw_i18n::t_args(
+            "home.campaign.header.meta",
+            &[
+                ("kind", opened.kind),
+                ("maps", &count_label(opened.maps, "home.count.map")),
+                (
+                    "characters",
+                    &count_label(opened.characters, "home.count.character"),
+                ),
+                ("notes", &count_label(opened.notes, "home.count.note")),
+            ],
         );
         let reveal_model = self.model.clone();
         let reveal_path = opened.path.clone();
@@ -1757,9 +1790,9 @@ impl DmView {
                     .h(px(13.0))
                     .text_color(cx.theme().muted_foreground),
             )
-            .label("Reveal in file manager")
-            .tooltip("Reveal in file manager")
-            .accessibility_label("Reveal the campaign folder in your file manager")
+            .label(pw_i18n::t("home.reveal"))
+            .tooltip(pw_i18n::t("home.reveal"))
+            .accessibility_label(pw_i18n::t("home.reveal.campaign.label"))
             .on_click(move |_, _, cx| {
                 reveal_model.update(cx, |model, cx| {
                     model.reveal_in_file_manager(reveal_path.clone(), cx);
@@ -1853,7 +1886,7 @@ impl DmView {
                 cx.theme().border
             })
             .role(gpui_kit::Role::TabList)
-            .aria_label("Campaign sections")
+            .aria_label(pw_i18n::t("home.sections.label"))
             .child(div().flex().items_center().gap(px(4.0)).children(segments))
             .into_any_element()
     }
@@ -1872,7 +1905,10 @@ impl DmView {
         let tab_focus = self.focus.clone();
         let active = snapshot.section == section;
         let focused = snapshot.focus == HomeFocus::Sections && active;
-        let label = format!("{}, {}", section.label(), count);
+        let label = pw_i18n::t_args(
+            "home.tab.label",
+            &[("section", section.label()), ("count", &count.to_string())],
+        );
         let hover_border = if active {
             cx.theme().primary
         } else {
@@ -1993,9 +2029,15 @@ impl DmView {
             let restore = Button::new(entry.id.clone())
                 .ghost()
                 .h(px(26.0))
-                .label("Restore")
-                .tooltip(format!("Put {} back in the campaign", entry.name))
-                .accessibility_label(format!("Restore {}", entry.name))
+                .label(pw_i18n::t("home.restore"))
+                .tooltip(pw_i18n::t_args(
+                    "home.restore.tooltip",
+                    &[("name", &entry.name)],
+                ))
+                .accessibility_label(pw_i18n::t_args(
+                    "home.restore.label",
+                    &[("name", &entry.name)],
+                ))
                 .on_click(move |_, _, cx| {
                     model.update(cx, |model, cx| {
                         let _ = model.app.home_restore_map(&id);
@@ -2043,7 +2085,7 @@ impl DmView {
                     .text_color(cx.theme().foreground)
                     .role(gpui_kit::Role::Heading)
                     .aria_level(2)
-                    .child("Recently deleted"),
+                    .child(pw_i18n::t("library.recently_deleted")),
             )
             .child(rows)
             .into_any_element()
@@ -2078,8 +2120,8 @@ impl DmView {
                     .h(px(14.0))
                     .text_color(cx.theme().muted_foreground),
             )
-            .tooltip(format!("More actions for {}", map.name))
-            .accessibility_label(format!("More actions for {}", map.name))
+            .tooltip(pw_i18n::t_args("home.more_actions", &[("name", &map.name)]))
+            .accessibility_label(pw_i18n::t_args("home.more_actions", &[("name", &map.name)]))
             .on_click(move |_, _, cx| {
                 menu_model.update(cx, |model, cx| {
                     model.app.home_open_map_menu(row);
@@ -2105,7 +2147,10 @@ impl DmView {
             .cursor_pointer()
             .hover(move |style| style.border_color(hover_border))
             .role(gpui_kit::Role::Button)
-            .aria_label(format!("Open map {}", map.name))
+            .aria_label(pw_i18n::t_args(
+                "home.map.open_label",
+                &[("name", &map.name)],
+            ))
             .aria_description(map.meta.clone())
             .when(selected, |card| card.aria_active_descendant())
             .on_click(move |_, _, cx| {
@@ -2201,7 +2246,7 @@ impl DmView {
             .shadow_sm()
             .p(px(2.0))
             .role(gpui_kit::Role::List)
-            .aria_label("Characters");
+            .aria_label(pw_i18n::t("home.section.characters"));
         for (index, character) in snapshot.characters.iter().enumerate() {
             card = card.child(
                 div()
@@ -2283,7 +2328,7 @@ impl DmView {
             .shadow_sm()
             .p(px(2.0))
             .role(gpui_kit::Role::List)
-            .aria_label("Notes");
+            .aria_label(pw_i18n::t("home.section.notes"));
         for (index, note) in snapshot.notes.iter().enumerate() {
             card = card.child(
                 div()
@@ -2345,18 +2390,18 @@ impl DmView {
         let (icon, title, description) = match section {
             HomeSection::Maps => (
                 "icons/file-image.svg",
-                "No maps yet",
-                "Import an image to copy a map into this campaign. The original is never moved or overwritten.",
+                pw_i18n::t("home.no_maps"),
+                pw_i18n::t("home.empty.maps.description"),
             ),
             HomeSection::Characters => (
                 "icons/users.svg",
-                "No characters yet",
-                "A character is a file in the campaign's characters folder. They appear here once the campaign has some.",
+                pw_i18n::t("home.empty.characters.title"),
+                pw_i18n::t("home.empty.characters.description"),
             ),
             HomeSection::Notes => (
                 "icons/notebook-text.svg",
-                "No notes yet",
-                "Notes are Markdown files in the campaign's notes folder. They appear here once the campaign has some.",
+                pw_i18n::t("home.empty.notes.title"),
+                pw_i18n::t("home.empty.notes.description"),
             ),
         };
         let mut panel = div()
@@ -2404,9 +2449,9 @@ impl DmView {
                         .w(px(15.0))
                         .h(px(15.0)),
                 )
-                .label("Import an image…")
-                .tooltip("Copy an image into this campaign (I)")
-                .accessibility_label("Import a map image into this campaign")
+                .label(pw_i18n::t("home.import_image"))
+                .tooltip(pw_i18n::t("home.empty.import.tooltip"))
+                .accessibility_label(pw_i18n::t("home.import_into_campaign.label"))
                 .on_click(move |_, window, cx| {
                     import_model.update(cx, |model, cx| {
                         model.home_choose_path(PathTarget::ImportImageIntoOpened, cx)
@@ -2495,13 +2540,13 @@ impl DmView {
             .campaigns
             .get(index)
             .map(|campaign| (campaign.name.clone(), snapshot.roots.first().cloned()))
-            .unwrap_or_else(|| ("its campaign".to_string(), None));
+            .unwrap_or_else(|| (pw_i18n::t("home.menu.its_campaign").to_string(), None));
         let folder = self.model.read(cx).app.home_campaign_folder(index).or(path);
         let open = menu_item(
             ("pw-home-menu-open-campaign", index),
             "icons/book-open.svg",
-            "Open campaign",
-            Some("Show its maps, characters and notes".to_string()),
+            pw_i18n::t("home.preview.open"),
+            Some(pw_i18n::t("home.preview.description").to_string()),
             false,
             cx,
             move |_, _, cx| {
@@ -2515,8 +2560,8 @@ impl DmView {
         let import = menu_item(
             ("pw-home-menu-import", index),
             "icons/image-plus.svg",
-            "Import image…",
-            Some("Copy an image into this campaign; the original is never moved (I)".to_string()),
+            pw_i18n::t("home.import_image_short"),
+            Some(pw_i18n::t("home.menu.import.tooltip").to_string()),
             false,
             cx,
             move |_, _, cx| {
@@ -2529,8 +2574,8 @@ impl DmView {
         let reveal = menu_item(
             ("pw-home-menu-reveal-campaign", index),
             "icons/folder-open.svg",
-            "Reveal in file manager",
-            Some("Open this campaign's folder in your file manager".to_string()),
+            pw_i18n::t("home.reveal"),
+            Some(pw_i18n::t("home.menu.reveal_campaign.tooltip").to_string()),
             false,
             cx,
             move |_, _, cx| {
@@ -2546,8 +2591,8 @@ impl DmView {
         let rename = menu_item(
             ("pw-home-menu-rename", index),
             "icons/pencil.svg",
-            "Rename campaign…",
-            Some("Rename the campaign's folder".to_string()),
+            pw_i18n::t("home.menu.rename"),
+            Some(pw_i18n::t("home.menu.rename.tooltip").to_string()),
             false,
             cx,
             move |_, _, cx| {
@@ -2560,8 +2605,8 @@ impl DmView {
         let delete = menu_item(
             ("pw-home-menu-delete-campaign", index),
             "icons/trash.svg",
-            "Delete campaign…",
-            Some("Delete the campaign's folder and everything in it".to_string()),
+            pw_i18n::t("home.menu.delete_campaign"),
+            Some(pw_i18n::t("home.menu.delete_campaign.tooltip").to_string()),
             true,
             cx,
             move |_, _, cx| {
@@ -2578,7 +2623,7 @@ impl DmView {
         body = body.child(menu_separator());
         body.child(rename)
             .child(delete)
-            .aria_label(format!("More actions for {name}"))
+            .aria_label(pw_i18n::t_args("home.more_actions", &[("name", &name)]))
             .into_any_element()
     }
 
@@ -2598,13 +2643,13 @@ impl DmView {
             .iter()
             .find(|map| map.row == row)
             .map(|map| map.name.clone())
-            .unwrap_or_else(|| "this map".to_string());
+            .unwrap_or_else(|| pw_i18n::t("home.menu.this_map").to_string());
         let path = self.model.read(cx).app.home_map_file(row);
         let open = menu_item(
             ("pw-home-menu-open-map", row.map),
             "icons/folder-open.svg",
-            "Open map",
-            Some("Open this map in the editor".to_string()),
+            pw_i18n::t("home.menu.open_map"),
+            Some(pw_i18n::t("home.menu.open_map.tooltip").to_string()),
             false,
             cx,
             move |_, _, cx| {
@@ -2618,8 +2663,8 @@ impl DmView {
         let reveal = menu_item(
             ("pw-home-menu-reveal-map", row.map),
             "icons/folder-open.svg",
-            "Reveal in file manager",
-            Some("Show this map's folder in your file manager".to_string()),
+            pw_i18n::t("home.reveal"),
+            Some(pw_i18n::t("home.menu.reveal_map.tooltip").to_string()),
             false,
             cx,
             move |_, _, cx| {
@@ -2635,8 +2680,8 @@ impl DmView {
         let delete = menu_item(
             ("pw-home-menu-delete-map", row.map),
             "icons/trash.svg",
-            "Delete map…",
-            Some("Move the map and its session to the campaign's trash".to_string()),
+            pw_i18n::t("home.menu.delete_map"),
+            Some(pw_i18n::t("home.menu.delete_map.tooltip").to_string()),
             true,
             cx,
             move |_, _, cx| {
@@ -2651,7 +2696,7 @@ impl DmView {
             .child(reveal)
             .child(menu_separator())
             .child(delete)
-            .aria_label(format!("More actions for {name}"))
+            .aria_label(pw_i18n::t_args("home.more_actions", &[("name", &name)]))
             .into_any_element()
     }
 
@@ -2695,29 +2740,30 @@ impl DmView {
             // Nothing to choose yet: the keys on the right are the whole
             // instruction, and the sentence is already in the pane.
             (false, _) if snapshot.campaigns.is_empty() => String::new(),
-            (false, HomeFocus::Actions) => "Actions · ← → choose".to_string(),
-            (false, _) => "Campaigns · ↑ ↓ choose".to_string(),
-            (true, HomeFocus::Actions) => "Actions · ← → choose".to_string(),
-            (true, HomeFocus::Campaigns) => "Campaigns · ↑ ↓ choose".to_string(),
-            (true, HomeFocus::Sections) => {
-                format!("{} · ← → switch", snapshot.section.label())
-            }
-            (true, HomeFocus::Cards) => "Maps · ← → choose".to_string(),
+            (false, HomeFocus::Actions) => pw_i18n::t("home.hint.actions").to_string(),
+            (false, _) => pw_i18n::t("home.hint.campaigns").to_string(),
+            (true, HomeFocus::Actions) => pw_i18n::t("home.hint.actions").to_string(),
+            (true, HomeFocus::Campaigns) => pw_i18n::t("home.hint.campaigns").to_string(),
+            (true, HomeFocus::Sections) => pw_i18n::t_args(
+                "home.hint.sections",
+                &[("section", snapshot.section.label())],
+            ),
+            (true, HomeFocus::Cards) => pw_i18n::t("home.hint.maps").to_string(),
         };
         let mut keys = div()
             .flex()
             .items_center()
             .gap(px(12.0))
-            .child(hint_item("Tab", "next", cx))
-            .child(hint_item("Enter", "open", cx))
-            .child(hint_item("N", "new", cx))
-            .child(hint_item("O", "open map", cx))
-            .child(hint_item("I", "import", cx))
-            .child(hint_item(",", "settings", cx));
+            .child(hint_item("Tab", pw_i18n::t("home.hint.next"), cx))
+            .child(hint_item("Enter", pw_i18n::t("home.hint.open"), cx))
+            .child(hint_item("N", pw_i18n::t("home.hint.new"), cx))
+            .child(hint_item("O", pw_i18n::t("home.hint.open_map"), cx))
+            .child(hint_item("I", pw_i18n::t("home.hint.import"), cx))
+            .child(hint_item(",", pw_i18n::t("home.hint.settings"), cx));
         if snapshot.opened_line.is_some() {
-            keys = keys.child(hint_item("Esc", "close", cx));
+            keys = keys.child(hint_item("Esc", pw_i18n::t("home.hint.close"), cx));
         }
-        keys = keys.child(hint_item("Q", "quit", cx));
+        keys = keys.child(hint_item("Q", pw_i18n::t("home.hint.quit"), cx));
 
         div()
             .h(px(32.0))
@@ -2804,9 +2850,9 @@ mod formatting_tests {
 
     #[test]
     fn counts_and_initials_say_what_a_person_would() {
-        assert_eq!(count_label(0, "map"), "0 maps");
-        assert_eq!(count_label(1, "map"), "1 map");
-        assert_eq!(count_label(4, "note"), "4 notes");
+        assert_eq!(count_label(0, "home.count.map"), "0 maps");
+        assert_eq!(count_label(1, "home.count.map"), "1 map");
+        assert_eq!(count_label(4, "home.count.note"), "4 notes");
         assert_eq!(initials("Rowan"), "R");
         assert_eq!(initials("The Hollow King"), "TK");
         assert_eq!(initials("  "), "");

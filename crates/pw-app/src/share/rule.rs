@@ -62,17 +62,11 @@ pub enum RuleError {
 
 impl fmt::Display for RuleError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            RuleError::InvalidOutput => write!(
-                f,
-                "the output name contains characters a compositor config cannot carry"
-            ),
-            RuleError::UnmatchedMarkers => write!(
-                f,
-                "the file has one Planeweaver marker without its pair; not touching it"
-            ),
-            RuleError::NoRule => write!(f, "this platform has no compositor window rule"),
-        }
+        f.write_str(pw_i18n::t(match self {
+            RuleError::InvalidOutput => "share.rule.invalid_output",
+            RuleError::UnmatchedMarkers => "share.rule.unmatched_markers",
+            RuleError::NoRule => "share.rule.no_rule",
+        }))
     }
 }
 

@@ -64,17 +64,20 @@ pub enum DiscoveryError {
 impl fmt::Display for DiscoveryError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            DiscoveryError::EmptyOutput => write!(f, "the discovery tool printed nothing"),
-            DiscoveryError::NotJson(error) => {
-                write!(f, "the discovery output was not JSON: {error}")
+            DiscoveryError::EmptyOutput => {
+                f.write_str(pw_i18n::t("share.cast.error.discovery_empty"))
             }
-            DiscoveryError::NotAnArray => write!(
-                f,
-                "the discovery output was not the agreed array of receivers"
-            ),
-            DiscoveryError::Element { index, reason } => {
-                write!(f, "receiver {index} was not usable: {reason}")
+            DiscoveryError::NotJson(error) => f.write_str(&pw_i18n::t_args(
+                "share.cast.error.discovery_json",
+                &[("error", error)],
+            )),
+            DiscoveryError::NotAnArray => {
+                f.write_str(pw_i18n::t("share.cast.error.discovery_shape"))
             }
+            DiscoveryError::Element { index, reason } => f.write_str(&pw_i18n::t_args(
+                "share.cast.error.discovery_element",
+                &[("index", &index.to_string()), ("reason", reason)],
+            )),
         }
     }
 }
@@ -146,12 +149,10 @@ pub enum AddressError {
 
 impl fmt::Display for AddressError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            AddressError::Empty => write!(f, "type the receiver's address"),
-            AddressError::NotAnAddress => {
-                write!(f, "that is not an address; use one such as 192.168.1.51")
-            }
-        }
+        f.write_str(match self {
+            AddressError::Empty => pw_i18n::t("share.cast.error.empty_address"),
+            AddressError::NotAnAddress => pw_i18n::t("share.cast.error.not_address"),
+        })
     }
 }
 
