@@ -1,9 +1,14 @@
 name: Linux
 
 on:
-  push:
-  pull_request:
   workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -22,7 +27,7 @@ jobs:
           ssh-private-key: ${{ secrets.CORE_DEPLOY_KEY }}
       - name: fetch core over SSH
         run: |
-          git config --global url."git@github.com:planeweaver-app/".insteadOf "https://github.com/planeweaver-app/"
+          git config --global url."git@github.com:planeweaver-app/planeweaver-core".insteadOf "https://github.com/planeweaver-app/planeweaver-core"
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
         with:
