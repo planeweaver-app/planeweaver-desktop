@@ -63,6 +63,44 @@ pub(crate) fn theme_failures() -> &'static [(String, String)] {
     THEME_FAILURES.get().map(Vec::as_slice).unwrap_or_default()
 }
 
+/// Load the chosen theme and paint the person's accent over it.
+///
+/// A theme file resets every colour, including the primary and its label, so
+/// the accent is applied again after every theme change as well as after an
+/// accent change. The boundary pass runs last and may leave the ring alone,
+/// because the fitted accent already clears 3:1.
+pub(crate) fn apply_appearance_to_theme(cx: &mut App, appearance: &pw_app::Appearance) {
+    let named = ThemeRegistry::global(cx)
+        .themes()
+        .get(appearance.theme.as_str())
+        .cloned();
+    if let Some(config) = named {
+        Theme::update(cx, |theme| theme.apply_config(&config));
+    }
+    Theme::update(cx, apply_product_theme_style);
+    let accent = appearance
+        .accent
+        .and_then(|accent| hsla_from_hex(&accent.to_hex()));
+    Theme::update(cx, |theme| {
+        apply_accent(theme, accent);
+    });
+    Theme::update(cx, apply_boundary_tokens);
+}
+
+/// Persist the appearance and repaint the chrome from it.
+pub(crate) fn commit_appearance(
+    cx: &mut App,
+    model: &Entity<Model>,
+    change: impl FnOnce(&mut pw_app::App),
+) {
+    model.update(cx, |model, _| {
+        change(&mut model.app);
+        let _ = model.app.save_appearance();
+    });
+    let appearance = model.read(cx).app.appearance.clone();
+    apply_appearance_to_theme(cx, &appearance);
+}
+
 /// One entry in the theme menu: its name, its mode and the config to apply.
 type ThemeEntry = (SharedString, ThemeMode, Rc<ThemeConfig>);
 
@@ -77,6 +115,7 @@ pub(crate) fn theme_menu(
     themes: Vec<ThemeEntry>,
     active: SharedString,
     open: Rc<std::cell::Cell<bool>>,
+    model: Option<Entity<Model>>,
     cx: &App,
 ) -> impl IntoElement {
     let active_mode = themes
@@ -117,9 +156,9 @@ pub(crate) fn theme_menu(
     let content_themes = themes;
     let content_active = active;
     let content_open = open.clone();
+    let content_model = model;
     let menu =
         move |_state: &mut PopoverState, _window: &mut Window, cx: &mut Context<PopoverState>| {
-            let theme = cx.theme();
             let mut list = div()
                 .flex()
                 .flex_col()
@@ -133,7 +172,9 @@ pub(crate) fn theme_menu(
                 let selected = content_active == *name;
                 let config = Rc::clone(config);
                 let name_for_tooltip = name.clone();
+                let name_for_state = name.clone();
                 let open = content_open.clone();
+                let model = content_model.clone();
                 let mut row = Button::new(("pw-theme-option", index))
                     .w_full()
                     .h(px(28.0))
@@ -165,17 +206,23 @@ pub(crate) fn theme_menu(
                     .tooltip(format!("Use the {name_for_tooltip} theme"))
                     .accessibility_label(format!("Use the {name_for_tooltip} theme"))
                     .on_click(move |_, _, cx| {
-                        Theme::update(cx, |theme| theme.apply_config(&config));
-                        // A theme config resets every colour, and switching
-                        // mode may re-apply it after the closure; the boundary
-                        // tokens are raised in an edit of their own.
-                        Theme::update(cx, apply_boundary_tokens);
+                        if let Some(model) = &model {
+                            let model = model.clone();
+                            commit_appearance(cx, &model, |app| {
+                                app.set_theme_name(name_for_state.clone());
+                            });
+                        } else {
+                            Theme::update(cx, |theme| theme.apply_config(&config));
+                            Theme::update(cx, apply_product_theme_style);
+                            Theme::update(cx, apply_boundary_tokens);
+                        }
                         open.set(false);
                         cx.refresh_windows();
                     });
                 row = if selected { row.primary() } else { row.ghost() };
                 list = list.child(row);
             }
+            let theme = cx.theme();
             div()
                 .w(px(320.0))
                 .p(px(4.0))
@@ -206,14 +253,146 @@ impl DmView {
     ///
     /// The list is read from the registry rather than written here, so a
     /// theme added later appears without a second table.
-    fn theme_selector(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn theme_selector(&self, model: &Entity<Model>, cx: &mut Context<Self>) -> AnyElement {
         let themes: Vec<_> = ThemeRegistry::global(cx)
             .sorted_themes()
             .into_iter()
             .map(|theme| (theme.name.clone(), theme.mode, Rc::clone(theme)))
             .collect();
         let active = Theme::global(cx).theme_name().clone();
-        theme_menu(themes, active, self.theme_menu_open.clone(), cx).into_any_element()
+        theme_menu(
+            themes,
+            active,
+            self.theme_menu_open.clone(),
+            Some(model.clone()),
+            cx,
+        )
+        .into_any_element()
+    }
+
+    /// The accent: a small palette, a custom colour and a way back to the
+    /// theme's own.
+    ///
+    /// The swatches show the colour after fitting, not the raw preset value,
+    /// so what a person previews is what the deck will wear. The line under
+    /// the control says which happened: used exactly, moved for contrast, or
+    /// refused.
+    fn accent_selector(&self, model: &Entity<Model>, cx: &mut Context<Self>) -> AnyElement {
+        let current = model.read(cx).app.appearance.accent;
+        let theme = cx.theme().clone();
+        let requested = current
+            .and_then(|accent| hsla_from_hex(&accent.to_hex()))
+            .unwrap_or(theme.primary);
+        let fit = fit_accent(&theme, requested);
+
+        let mut swatches = div().flex().flex_wrap().gap(px(6.0));
+        for (index, preset) in ACCENT_PRESETS.iter().enumerate() {
+            let colour = hsla_from_hex(preset).expect("a preset is a hex colour");
+            let preset_fit = fit_accent(&theme, colour);
+            let accent = preset_fit.map(|fit| fit.accent).unwrap_or(colour);
+            let label_colour = preset_fit
+                .map(|fit| fit.foreground)
+                .unwrap_or(theme.primary_foreground);
+            let selected = current.is_some_and(|accent| accent.to_hex() == *preset);
+            let model_for_preset = model.clone();
+            let picker_for_preset = self.accent_picker.clone();
+            let name = preset.to_string();
+            swatches = swatches.child(
+                Button::new(("pw-accent-preset", index))
+                    .ghost()
+                    .w(px(30.0))
+                    .h(px(30.0))
+                    .selected(selected)
+                    .debug_selector(move || format!("pw-accent-preset-{index}"))
+                    .child(
+                        div()
+                            .w(px(20.0))
+                            .h(px(20.0))
+                            .rounded(px(10.0))
+                            .bg(accent)
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .when(selected, |square| {
+                                square.child(
+                                    Icon::default()
+                                        .path("icons/check.svg")
+                                        .w(px(12.0))
+                                        .h(px(12.0))
+                                        .text_color(label_colour),
+                                )
+                            }),
+                    )
+                    .tooltip(format!("Use {name} as the accent"))
+                    .accessibility_label(format!("Use {name} as the accent"))
+                    .on_click(move |_, window, cx| {
+                        let accent =
+                            pw_app::appearance::AccentColor::parse(&name).expect("a preset parses");
+                        commit_appearance(cx, &model_for_preset, |app| {
+                            app.set_accent(Some(accent));
+                        });
+                        let picker = picker_for_preset.clone();
+                        picker.update(cx, |state, cx| {
+                            state.set_value(colour, window, cx);
+                        });
+                        cx.refresh_windows();
+                    }),
+            );
+        }
+
+        let custom = ColorPicker::new(&self.accent_picker)
+            .accessibility_label("Custom accent colour")
+            .into_any_element();
+
+        let model_for_reset = model.clone();
+        let reset = Button::new("pw-accent-reset")
+            .ghost()
+            .h(px(30.0))
+            .disabled(current.is_none())
+            .label("Use the theme's accent")
+            .tooltip("Drop the chosen accent and use the theme's own")
+            .accessibility_label("Use the theme's own accent")
+            .on_click(move |_, _, cx| {
+                commit_appearance(cx, &model_for_reset, |app| {
+                    app.set_accent(None);
+                });
+                cx.refresh_windows();
+            })
+            .into_any_element();
+
+        let note = match (current, fit) {
+            (None, _) => "Using the theme's own accent.".to_string(),
+            (Some(_), Some(fit)) if !fit.adjusted => format!(
+                "{} used as chosen. Its label is {:.1}:1 and its edge {:.1}:1.",
+                hex_from_hsla(fit.accent),
+                contrast_ratio(fit.foreground, fit.accent),
+                contrast_ratio(fit.accent, theme.popover)
+            ),
+            (Some(_), Some(fit)) => format!(
+                "Adjusted to {} (from {}) so its label keeps 4.5:1 and its edge clears 3:1.",
+                hex_from_hsla(fit.accent),
+                hex_from_hsla(fit.requested)
+            ),
+            (Some(accent), None) => format!(
+                "{} was refused: it cannot keep its label readable. The theme's accent stays.",
+                accent.to_hex()
+            ),
+        };
+
+        panel_section(
+            "Accent",
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(8.0))
+                .child(swatches)
+                .child(custom)
+                .child(reset)
+                .child(panel_hint(note, cx).into_any_element())
+                .into_any_element(),
+            cx,
+        )
+        .into_any_element()
     }
 }
 
@@ -408,7 +587,8 @@ impl DmView {
                 .flex()
                 .flex_col()
                 .gap(px(6.0))
-                .child(self.theme_selector(cx))
+                .child(self.theme_selector(model, cx))
+                .child(self.accent_selector(model, cx))
                 .child(
                     panel_hint(
                         format!(
@@ -747,7 +927,7 @@ mod tests {
                 .flex()
                 .flex_col()
                 .gap(px(12.0))
-                .child(theme_menu(themes, active, self.open.clone(), cx))
+                .child(theme_menu(themes, active, self.open.clone(), None, cx))
                 .child(
                     div()
                         .w_full()

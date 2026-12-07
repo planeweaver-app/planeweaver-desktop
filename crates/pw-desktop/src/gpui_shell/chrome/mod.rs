@@ -235,6 +235,17 @@ pub(crate) fn apply_boundary_tokens(theme: &mut Theme) {
     theme.scrollbar_thumb_hover = raise(theme.scrollbar_thumb_hover);
 }
 
+/// The shape the product gives every theme it wears.
+///
+/// Applying a theme file resets its radius, shadow and focus-ring settings,
+/// so this runs again after every theme change, not only at start-up.
+pub(crate) fn apply_product_theme_style(theme: &mut Theme) {
+    theme.radius = px(8.0);
+    theme.radius_lg = px(12.0);
+    theme.shadow = true;
+    theme.focus_ring = true;
+}
+
 impl DmView {
     /// This frame's chrome placement, from the model's own state.
     pub(crate) fn hud_layout(&self, cx: &App) -> ChromeLayout {
@@ -432,12 +443,15 @@ pub(crate) fn panel_of(app: &crate::App) -> Option<Panel> {
     }
 }
 
+mod accent;
 mod chip;
 mod library;
 mod menu;
 mod navigation;
 mod overlay;
 mod panel;
+
+pub(crate) use accent::{apply_accent, fit_accent, hex_from_hsla, hsla_from_hex, ACCENT_PRESETS};
 
 pub(crate) use panel::{
     panel_empty, panel_footer, panel_hint, panel_section, panel_status, StatusTone,
@@ -451,7 +465,7 @@ mod tokens;
 
 pub(crate) use menu::ContextMenu;
 pub(crate) use navigation::apply_view_segment_press;
-pub(crate) use settings::{load_shipped_themes, SettingsField};
+pub(crate) use settings::{apply_appearance_to_theme, load_shipped_themes, SettingsField};
 pub(crate) use tokens::{cells_text, hsla_from_token_color, token_color_from_hsla};
 
 #[cfg(test)]

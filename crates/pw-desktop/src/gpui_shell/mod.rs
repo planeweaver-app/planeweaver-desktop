@@ -260,26 +260,61 @@ fn install_theme(cx: &mut App) {
         eprintln!("planeweaver: theme {file} could not be added: {reason}");
     }
 
-    // Dark is the product's default. The hook exists so a screenshot can
-    // prove the light theme without a pointer.
-    let mode = match std::env::var("PLANEWEAVER_GPUI_THEME").as_deref() {
-        Ok("light") => ThemeMode::Light,
-        _ => ThemeMode::Dark,
+    // The person's own choices, from the same file the Settings sheet writes.
+    let appearance = pw_app::appearance::appearance_path()
+        .map(|path| pw_app::appearance::load_appearance(&path))
+        .unwrap_or_default();
+
+    // A named theme survives a restart. The Dark / Light hook still wins for
+    // a capture, and an unknown name falls back to the default pair rather
+    // than leaving the registry's first theme in place.
+    let env_mode = match std::env::var("PLANEWEAVER_GPUI_THEME").as_deref() {
+        Ok("light") => Some(ThemeMode::Light),
+        Ok("dark") => Some(ThemeMode::Dark),
+        _ => None,
     };
+    let named = ThemeRegistry::global(cx)
+        .themes()
+        .get(appearance.theme.as_str())
+        .cloned();
+    let mode = env_mode
+        .or_else(|| named.as_ref().map(|config| config.mode))
+        .unwrap_or(ThemeMode::Dark);
     Theme::change(mode, None, cx);
+    if env_mode.is_none() {
+        if let Some(config) = named {
+            Theme::update(cx, |theme| theme.apply_config(&config));
+        }
+    }
     // Panels show their scrollbar whenever the content overflows and hide it
     // when it does not; the track and thumb come from the active theme.
     Theme::set_scrollbar_mode(ScrollbarMode::Always, cx);
-    Theme::update(cx, |theme| {
-        theme.radius = px(8.0);
-        theme.radius_lg = px(12.0);
-        theme.shadow = true;
-        theme.focus_ring = true;
-    });
+    Theme::update(cx, chrome::apply_product_theme_style); // The accent is fitted after the theme's own colours and before the
+                                                          // boundary pass: it writes the primary and its label, and the ring the
+                                                          // boundary pass may leave alone because the accent already clears 3:1.
+    let accent = std::env::var("PLANEWEAVER_GPUI_ACCENT")
+        .ok()
+        .and_then(|hex| chrome::hsla_from_hex(&hex))
+        .or_else(|| {
+            appearance
+                .accent
+                .and_then(|accent| chrome::hsla_from_hex(&accent.to_hex()))
+        });
+    if let Some(accent) = accent {
+        Theme::update(cx, |theme| {
+            if chrome::apply_accent(theme, Some(accent)).is_none() {
+                eprintln!(
+                    "planeweaver: accent {} cannot meet the contrast rules; kept the theme's own",
+                    chrome::hex_from_hsla(accent)
+                );
+            }
+        });
+    }
     // The theme's input border, focus ring and scrollbar thumb ship below 3:1
     // against their own surface in both default themes. They are raised from
-    // the theme's own foreground in a second edit: `Theme::change` may re-apply
-    // the mode's config after the first one, and a config resets every colour.
+    // the theme's own foreground in a second edit: `Theme::change` may
+    // re-apply the mode's config after the first one, and a config resets
+    // every colour.
     Theme::update(cx, chrome::apply_boundary_tokens);
 }
 

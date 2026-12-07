@@ -76,6 +76,14 @@ pub struct App {
     /// here so a test (or a run with `PLANEWEAVER_PREFERENCES`) reads and
     /// writes the same file for the whole session.
     pub preferences: Option<PathBuf>,
+    /// The theme, accent and language chosen for this person.
+    ///
+    /// They are per-user state, never document state: a theme does not travel
+    /// with a map. [`App::save_appearance`] writes them back immediately, so a
+    /// crash between a choice and a quit does not lose it.
+    pub appearance: Appearance,
+    /// Where [`App::appearance`] was read from and is written to.
+    pub appearance_path: Option<PathBuf>,
     /// The players' frame shape, width divided by height.
     ///
     /// It is the players' window's own shape when that window exists, and
@@ -372,6 +380,11 @@ impl App {
             .as_deref()
             .map(crate::share::preferences::load_preferences)
             .unwrap_or_default();
+        let appearance_path = crate::appearance::appearance_path();
+        let appearance = appearance_path
+            .as_deref()
+            .map(crate::appearance::load_appearance)
+            .unwrap_or_default();
         let (mut document, map) = match args.image.as_deref() {
             Some(path) => load_map(path, args.grid),
             None => (sample_document(args.grid), sample_map()),
@@ -417,6 +430,8 @@ impl App {
                 ..ShareState::default()
             },
             preferences,
+            appearance,
+            appearance_path,
             player_aspect: 16.0 / 9.0,
             share_notice: None,
             view_width: WIDTH,

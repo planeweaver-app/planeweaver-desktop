@@ -37,6 +37,7 @@
 //! and calls it. Nothing here names a platform key or a window.
 
 pub mod app;
+pub mod appearance;
 pub mod args;
 pub mod assets;
 pub mod camera;
@@ -57,6 +58,7 @@ pub mod tokens;
 pub mod tools;
 
 pub use app::{App, PlayersFrameKey, HEIGHT, WIDTH};
+pub use appearance::{AccentColor, Appearance, DEFAULT_THEME};
 pub use args::{Args, USAGE};
 pub use assets::Assets;
 pub(crate) use camera::ViewportDrag;

@@ -75,6 +75,8 @@ pub(crate) struct DmView {
     /// The selected token's body and label colours.
     pub(crate) token_color_picker: Entity<ColorPickerState>,
     pub(crate) token_label_color_picker: Entity<ColorPickerState>,
+    /// The custom accent colour in Settings.
+    pub(crate) accent_picker: Entity<ColorPickerState>,
     pub(crate) grid_input: Entity<InputState>,
     pub(crate) token_size_input: Entity<InputState>,
     /// The Chromecast tab's address field.
@@ -140,6 +142,15 @@ impl DmView {
             ColorPickerState::new(window, cx)
                 .default_value(hsla_from_token_color(TokenColor::LIGHT))
         });
+        let initial_accent = model
+            .read(cx)
+            .app
+            .appearance
+            .accent
+            .and_then(|accent| hsla_from_hex(&accent.to_hex()))
+            .unwrap_or_else(|| cx.theme().primary);
+        let accent_picker =
+            cx.new(|cx| ColorPickerState::new(window, cx).default_value(initial_accent));
         let grid_input = cx.new(|cx| InputState::new(window, cx));
         let token_size_input = cx.new(|cx| InputState::new(window, cx));
         let cast_address_input =
@@ -340,6 +351,29 @@ impl DmView {
             },
         ));
 
+        let accent_model = model.clone();
+        subs.push(cx.subscribe(
+            &accent_picker,
+            move |_this, _state, event: &ColorPickerEvent, cx| {
+                let ColorPickerEvent::Change(Some(color)) = event else {
+                    return;
+                };
+                let rgba = Rgba::from(*color);
+                let channel = |value: f32| (value.clamp(0.0, 1.0) * 255.0).round() as u8;
+                let accent = pw_app::appearance::AccentColor::new(
+                    channel(rgba.r),
+                    channel(rgba.g),
+                    channel(rgba.b),
+                );
+                accent_model.update(cx, |model, _| {
+                    model.app.set_accent(Some(accent));
+                    let _ = model.app.save_appearance();
+                });
+                let appearance = accent_model.read(cx).app.appearance.clone();
+                apply_appearance_to_theme(cx, &appearance);
+            },
+        ));
+
         let settings_subscriptions = [
             (grid_input.clone(), SettingsField::Grid),
             (token_size_input.clone(), SettingsField::TokenSize),
@@ -426,6 +460,7 @@ impl DmView {
             token_rotation_input,
             token_color_picker,
             token_label_color_picker,
+            accent_picker,
             grid_input,
             token_size_input,
             cast_address_input,
@@ -455,7 +490,11 @@ impl DmView {
         // The colour pickers own a hex field of their own. Without it here,
         // typing a colour would switch tools on every hex digit: `3` is a
         // valid hex digit and the Token tool's key.
-        for picker in [&self.token_color_picker, &self.token_label_color_picker] {
+        for picker in [
+            &self.token_color_picker,
+            &self.token_label_color_picker,
+            &self.accent_picker,
+        ] {
             inputs.push(picker.read(cx).hex_input().clone());
         }
         inputs
@@ -488,6 +527,17 @@ impl DmView {
             };
             self.set_input_value(&self.grid_input.clone(), &values.0, window, cx);
             self.set_input_value(&self.token_size_input.clone(), &values.1, window, cx);
+            let accent = {
+                let model = self.model.read(cx);
+                model
+                    .app
+                    .appearance
+                    .accent
+                    .and_then(|accent| hsla_from_hex(&accent.to_hex()))
+                    .unwrap_or_else(|| cx.theme().primary)
+            };
+            let picker = self.accent_picker.clone();
+            picker.update(cx, |state, cx| state.set_value(accent, window, cx));
             // Proof hook: a screenshot of a field being edited. It puts the
             // text in and focuses the field, once, as the panel opens. Off
             // unless asked for, like the other hooks.
