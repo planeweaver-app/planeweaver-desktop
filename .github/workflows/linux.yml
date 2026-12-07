@@ -3,6 +3,7 @@ name: Linux
 on:
   push:
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -13,12 +14,15 @@ jobs:
     runs-on: ubuntu-22.04
     env:
       CARGO_NET_GIT_FETCH_WITH_CLI: "true"
+      GIT_SSH_COMMAND: "ssh -o StrictHostKeyChecking=accept-new"
     steps:
-      - name: read the private core repository
-        env:
-          GITHUB_TOKEN: ${{ secrets.CORE_READ_TOKEN }}
+      - name: authenticate to the private core repository
+        uses: webfactory/ssh-agent@dc588b651fe13675774614f8e6a936a468676387 # v0.9.0
+        with:
+          ssh-private-key: ${{ secrets.CORE_DEPLOY_KEY }}
+      - name: fetch core over SSH
         run: |
-          git config --global url."https://x-access-token:${GITHUB_TOKEN}@github.com/".insteadOf "https://github.com/"
+          git config --global url."git@github.com:planeweaver-app/".insteadOf "https://github.com/planeweaver-app/"
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
         with:

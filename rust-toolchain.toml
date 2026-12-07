@@ -1,5 +1,5 @@
 [toolchain]
-# CI pins 1.100.1 through the toolchain action; the working tree uses the
-# machine stable, which is 1.100.1 today.
-channel = "stable"
+# Pinned: GPUI needs 1.100+, and a runner's preinstalled `stable` may be a
+# different version from the one this workspace builds with.
+channel = "1.100.1"
 components = ["rustfmt", "clippy"]
