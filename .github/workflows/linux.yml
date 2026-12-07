@@ -16,7 +16,10 @@ permissions:
 jobs:
   test:
     name: test and AppImage
-    runs-on: ubuntu-22.04
+    # 24.04, not 22.04: the pipewire 0.3.48 headers in jammy declare the SPA
+    # helpers libspa-sys needs as macros, and libspa 0.10 cannot bind them.
+    # The cost is the glibc floor; the job prints it.
+    runs-on: ubuntu-24.04
     env:
       CARGO_NET_GIT_FETCH_WITH_CLI: "true"
       GIT_SSH_COMMAND: "ssh -o StrictHostKeyChecking=accept-new"
