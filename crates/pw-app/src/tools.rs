@@ -219,14 +219,24 @@ impl App {
             Tool::Shroud => false,
             _ => return,
         };
+        self.seal_token_edit();
         let at = Hlc::new(self.next_stamp(), 0, [0; 16]);
+        let entries_before = self.document.fog.undo_stack().len();
         let edit_started = std::time::Instant::now();
         let edit = if reveal {
             fog_edit::clear_all(&mut self.document, at)
         } else {
             fog_edit::shroud_all(&mut self.document, at)
         };
+        let entries_after = self.document.fog.undo_stack().len();
         let edit_ms = edit_started.elapsed().as_secs_f64() * 1000.0;
+        // Whole-map reveal and shroud are one inverse each (a mask, not a
+        // cell list). Not recording it when nothing changed keeps a no-op
+        // press out of the history, as it is out of the revision.
+        if edit.changed > 0 {
+            let dropped = usize::from(entries_after <= entries_before);
+            self.record_fog_step(1, dropped);
+        }
         let publish_started = std::time::Instant::now();
         if edit.changed > 0 {
             self.publish_to_players();
@@ -256,6 +266,8 @@ impl App {
     /// pixels. The GPUI shell's pointer is in logical pixels, so it converts
     /// its 12-point handle through the window scale as well as the zoom.
     pub fn begin_tool_with_tolerance(&mut self, tolerance: f32) {
+        // A press on the map ends any panel edit stream that is typing.
+        self.seal_token_edit();
         // Shift inverts the brush: with it held, the reveal brush
         // shrouds and the shroud brush reveals. That is how the legacy
         // application lets one brush do both without switching tools.

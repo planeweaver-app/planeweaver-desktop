@@ -24,7 +24,8 @@
 //!
 //! * [`app`] builds the state; [`camera`] owns pan, zoom and the players'
 //!   viewport; [`paint`] the fog strokes; [`tokens`] the tokens and their
-//!   selection; [`measure`] the DM's ruler; [`publish`] what the players see;
+//!   selection; `history` the one undo history fog and tokens share;
+//!   [`measure`] the DM's ruler; [`publish`] what the players see;
 //!   [`session`] the file; [`library`] the map list; [`home`] the start
 //!   screen's campaigns, its new-campaign form and its system-dialog request; [`panels`]
 //!   and [`glance`] what a shell reads; [`share`] the Share panel's tab, targets, policy,
@@ -43,6 +44,7 @@ pub mod assets;
 pub mod camera;
 pub mod document;
 pub mod glance;
+mod history;
 pub mod home;
 pub mod keys;
 pub mod library;
@@ -68,6 +70,7 @@ pub use document::{
     MAP_ASSET,
 };
 pub use glance::{brush_disc_diameter, GlanceState};
+pub use history::UNDO_DEPTH;
 pub use home::{
     validate_campaign_name, CampaignForm, CampaignRename, HomeConfirm, HomeFocus, HomeMenu,
     HomeRow, HomeSection, HomeState, PathKind, PathRequest, PathState, PathTarget, Screen,

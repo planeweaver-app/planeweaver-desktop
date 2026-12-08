@@ -18,6 +18,17 @@ pub struct Stroke {
     /// can report that same position. That second one is a duplicate; the
     /// first is the dab that starts the stroke.
     painted: bool,
+    /// How many inverses this stroke recorded in the fog's own stack.
+    ///
+    /// A stroke is painted once per frame, and each frame records the cells
+    /// it changed. The DM's step is the whole stroke, so the history keeps
+    /// this count and undoes all of them with one Ctrl+Z.
+    undo_entries: usize,
+    /// How many of those inverses the grid's bound discarded.
+    ///
+    /// Only possible when the stack was already full; the history shrinks
+    /// the step it would otherwise claim.
+    undo_dropped: usize,
 }
 
 impl App {
@@ -31,10 +42,15 @@ impl App {
         let Some(cursor) = self.cursor else {
             return;
         };
+        // A pointer gesture ends any token edit stream; the next Ctrl+Z
+        // must take them in the order the DM did them.
+        self.seal_token_edit();
         self.painting = Some(Stroke {
             mode,
             last: cursor,
             painted: false,
+            undo_entries: 0,
+            undo_dropped: 0,
         });
         self.pending_paint = None;
         self.paint_to(cursor);
@@ -70,6 +86,7 @@ impl App {
         let continuing = stroke.painted;
         self.stamp += 1;
         let at = Hlc::new(self.stamp, 0, [0; 16]);
+        let entries_before = self.document.fog.undo_stack().len();
         // A stroke is stamped continuously between the two points, so a
         // fast drag does not leave a dotted line.
         let edit = if continuing {
@@ -77,9 +94,18 @@ impl App {
         } else {
             fog_edit::stroke(&mut self.document, &[last, point], &self.brush, mode, at)
         };
+        let entries_after = self.document.fog.undo_stack().len();
         if let Some(stroke) = self.painting.as_mut() {
             stroke.last = point;
             stroke.painted = true;
+            if edit.changed > 0 {
+                // The edit recorded an inverse. If the stack did not grow,
+                // it was full and the grid dropped its oldest one.
+                stroke.undo_entries += 1;
+                if entries_after <= entries_before {
+                    stroke.undo_dropped += 1;
+                }
+            }
         }
         edit.changed > 0
     }
@@ -132,7 +158,9 @@ impl App {
             // The release can arrive before the frame that would have
             // painted the last motion; publish what was painted, not less.
             self.paint_pending();
-            self.painting = None;
+            let stroke = self.painting.take().expect("checked above");
+            // One stroke is one undo step, however many frames painted it.
+            self.record_fog_step(stroke.undo_entries, stroke.undo_dropped);
             self.publish_to_players();
             self.schedule_save();
         }

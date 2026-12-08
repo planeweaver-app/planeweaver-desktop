@@ -220,9 +220,13 @@ impl App {
         if token.image.is_none() {
             token.kind = pw_core::token::TokenKind::Marker;
         }
+        let id = token.id;
         self.document.tokens.push(token);
         let at = Hlc::new(self.next_stamp(), 0, [0; 16]);
         self.document.touch(at);
+        // Placing a token is one gesture and one step. Placing three in a
+        // row is three: a click is not a stream.
+        self.record_token_step(crate::history::TokenStep::Added { ids: vec![id] });
         // A token is document state the players draw. Coalesce a burst of
         // placements rather than rebuild their scene per press.
         self.request_publish();
@@ -276,6 +280,7 @@ impl App {
         if self.document.tokens[index].label == label {
             return false;
         }
+        let before = self.document.tokens[index].clone();
         let at = Hlc::new(self.next_stamp(), 0, [0; 16]);
         let token = &mut self.document.tokens[index];
         token.label = label;
@@ -284,6 +289,9 @@ impl App {
             counter: token.revision.counter + 1,
         };
         self.document.touch(at);
+        // A label is typed one key at a time; the history coalesces the
+        // stream into one step, so Ctrl+Z takes the word back whole.
+        self.record_token_edit(id, crate::history::EditKind::Label, before);
         // The player window draws the published-token snapshot. A label is
         // typed one key at a time, so debounce the publish instead of
         // rebuilding their scene per keystroke.
@@ -300,10 +308,16 @@ impl App {
     /// published copy is deliberately untouched, as with the label: token
     /// properties are document state and the projector shows them after the
     /// next publish.
-    fn edit_token(&mut self, id: uuid::Uuid, edit: impl FnOnce(&mut Token) -> bool) -> bool {
+    fn edit_token(
+        &mut self,
+        id: uuid::Uuid,
+        kind: crate::history::EditKind,
+        edit: impl FnOnce(&mut Token) -> bool,
+    ) -> bool {
         let Some(index) = self.document.tokens.iter().position(|token| token.id == id) else {
             return false;
         };
+        let before = self.document.tokens[index].clone();
         let at = Hlc::new(self.next_stamp(), 0, [0; 16]);
         let token = &mut self.document.tokens[index];
         if !edit(token) {
@@ -314,6 +328,10 @@ impl App {
             counter: token.revision.counter + 1,
         };
         self.document.touch(at);
+        // A slider or a colour picker reports a stream; the history keeps
+        // one step for it. A preset and the field are the same property, so
+        // they coalesce with each other too.
+        self.record_token_edit(id, kind, before);
         // Panel edits (size, rotation, colour, lock, visibility) arrive as
         // a stream while the DM drags a slider or types; one publish after
         // the burst is one players' render.
@@ -324,7 +342,8 @@ impl App {
 
     /// Apply one panel edit to a token.
     pub fn apply_token_edit(&mut self, id: uuid::Uuid, edit: TokenEdit) -> bool {
-        self.edit_token(id, |token| match edit {
+        let kind = edit.kind();
+        self.edit_token(id, kind, |token| match edit {
             TokenEdit::Size(size) => {
                 let changed = (token.size.cells - size.cells).abs() > f32::EPSILON;
                 token.size = size;

@@ -649,6 +649,13 @@ impl App {
         let (columns, _) = document.fog_resolution();
 
         self.document = document;
+        // Undo belongs to the open map: the old document's inverses mean
+        // nothing here, and a step that crossed a load would be a lie.
+        self.clear_history();
+        // The new document's revision is ahead of this run's counter; the
+        // next edit has to sort after it, or a merge would prefer the state
+        // the edit replaced.
+        self.stamp = self.document.revision.hlc.wall_time.max(1);
         self.map = Arc::new(image);
         self.session = Some(session);
         self.map_path = Some(path.to_path_buf());

@@ -158,8 +158,7 @@ impl App {
                 self.paste_tokens();
             }
             // Delete and Backspace remove the whole selection in one
-            // document change. The token layer has no undo of its own, so
-            // this is one save and one revision, not one undo step.
+            // document change and one undo step (ADR 0014).
             Key::Delete | Key::Backspace => {
                 self.delete_selected_tokens();
             }
@@ -175,11 +174,16 @@ impl App {
             Key::Tab if self.modifiers.control => {
                 self.toggle_player_view();
             }
-            // Undo, on the key a DM expects it on. The fog's undo is a new
-            // edit with a later timestamp, so it wins the merge against the
-            // edit it undoes - which is why it is worth having at all.
-            // Ctrl+Z, on the key a DM expects it on.
-            Key::Z if self.modifiers.control => self.undo(),
+            // Undo, on the key a DM expects it on: the last thing they did,
+            // fog or token, in the order it happened. Both domains' undo is
+            // a new edit with a later timestamp, so it wins the merge
+            // against the edit it undoes - which is why it is worth having
+            // at all.
+            //
+            // There is no redo, so Ctrl+Shift+Z is deliberately inert
+            // rather than a second way to undo: a key that claims to redo
+            // and reverses an edit instead would be worse than no key.
+            Key::Z if self.modifiers.control && !self.modifiers.shift => self.undo(),
             // Publishing to the players by hand. The desktop fork
             // publishes when a stroke ends, so this is for the DM who
             // wants to show something before they have finished painting

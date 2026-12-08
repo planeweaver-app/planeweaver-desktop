@@ -70,7 +70,7 @@ pub use pw_app::{
     LoadStage, LoadedMap, MeasureMode, MeasureUnit, Measurement, Modifiers, PathKind, PathRequest,
     PathState, PathTarget, Screen, SelectionAction, SelectionMenu, SettingsScope, Stroke,
     TokenEdit, TokenSelection, Tool, ViewportGrab, DEFAULT_CELL_FEET, FEET_TO_METRES, HEIGHT,
-    MAP_ASSET, MAX_BRUSH_RADIUS, MIN_BRUSH_RADIUS, USAGE, WIDTH,
+    MAP_ASSET, MAX_BRUSH_RADIUS, MIN_BRUSH_RADIUS, UNDO_DEPTH, USAGE, WIDTH,
 };
 
 /// When the process started, for the cold-start measurement.

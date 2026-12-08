@@ -7,6 +7,7 @@ use std::sync::Arc;
 use pw_core::brush::Brush;
 use pw_core::map::{AssetRef, MapDocument};
 use pw_core::projection::Camera;
+use pw_core::token::Token;
 use pw_core::Point;
 use pw_render::gpu::AssetImage;
 
@@ -284,6 +285,25 @@ pub struct App {
     /// operation that must work with no desktop clipboard, and a paste has
     /// to make new token ids rather than refer to the originals.
     pub(crate) token_clipboard: TokenClipboard,
+    /// The open document's undo history: fog and token edits in one order.
+    ///
+    /// It belongs to the document, not to the application: opening another
+    /// map starts a new one, and nothing about it reaches the session file.
+    /// See the `history` module.
+    pub(crate) history: crate::history::History,
+    /// A token edit stream that is still one undo step.
+    ///
+    /// Typing a label, dragging a colour picker or holding a size field is
+    /// one edit to the DM, not one per keystroke. The step is committed by
+    /// the next edit of another property, a pointer gesture, an undo or the
+    /// coalescing window ending.
+    pub(crate) pending_token_edit: Option<crate::history::PendingTokenEdit>,
+    /// The token a Select drag grabbed, as it was at the press.
+    ///
+    /// The drag itself moves the token once per pointer report; the undo
+    /// step is the whole gesture, so the "before" is taken at the press and
+    /// committed at the release.
+    pub(crate) drag_before: Option<Token>,
     /// The cursor, in map-image pixels.
     ///
     /// `None` until the pointer has actually moved over the window. A
@@ -393,6 +413,11 @@ impl App {
         if let Some(path) = session.as_deref() {
             load_session(&mut document, path);
         }
+        // Continue the stamp where the saved document left it. Starting at
+        // one again would stamp the first edit of this run - and the undo
+        // of a saved token - older than the session it edits, so a merge
+        // would let the state the undo removed win.
+        let stamp = document.revision.hlc.wall_time.max(1);
         let (map_width, map_height) = document.size();
         let player_document = document.clone();
 
@@ -492,8 +517,11 @@ impl App {
             pings: pw_core::ping::Pings::default(),
             transient_revision: 0,
             token_clipboard: TokenClipboard::default(),
+            history: crate::history::History::default(),
+            pending_token_edit: None,
+            drag_before: None,
             cursor: None,
-            stamp: 1,
+            stamp,
             session,
             modifiers: Modifiers::default(),
             save_due: None,

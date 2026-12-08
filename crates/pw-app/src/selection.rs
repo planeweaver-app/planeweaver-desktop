@@ -94,6 +94,9 @@ impl App {
     /// instead, so a token that happens to be under the pointer later in the
     /// drag is never grabbed by a pan.
     pub(crate) fn begin_select(&mut self) {
+        // A pointer gesture ends any panel edit stream: typing a label and
+        // then grabbing the token are two things the DM did.
+        self.seal_token_edit();
         let Some(cursor) = self.cursor else {
             return;
         };
@@ -112,6 +115,16 @@ impl App {
                 }
             }
             None => SelectionGrab::Pan,
+        };
+        // A drag moves the token once per pointer report; the undo step is
+        // the gesture, so its "before" is the token at the press.
+        self.drag_before = match grab {
+            SelectionGrab::Token {
+                index,
+                movable: true,
+                ..
+            } => self.document.tokens.get(index).cloned(),
+            _ => None,
         };
         self.select_drag = Some(SelectDrag {
             grab,
@@ -193,6 +206,25 @@ impl App {
             SelectionGrab::Token { id, movable, .. } => {
                 if drag.moved {
                     if movable {
+                        // The motions were the work; the release is the
+                        // step. One drag is one Ctrl+Z, not one per report.
+                        if let Some(before) = self.drag_before.take() {
+                            if let Some(after) = self
+                                .document
+                                .tokens
+                                .iter()
+                                .find(|token| token.id == id)
+                                .cloned()
+                            {
+                                if after != before {
+                                    self.record_token_step(crate::history::TokenStep::Changed {
+                                        id,
+                                        before: Box::new(before),
+                                        after: Box::new(after),
+                                    });
+                                }
+                            }
+                        }
                         // The token was moved; publish the finished drag so
                         // the players' picture and the pill follow, and save
                         // the deferred edit. The motions themselves never
@@ -202,12 +234,18 @@ impl App {
                         self.schedule_save();
                     }
                 } else if drag.control {
+                    self.drag_before = None;
                     self.token_selection.toggle(id);
                     self.sync_selection_draft();
                 } else {
+                    self.drag_before = None;
                     self.select_token(id);
                 }
             }
+        }
+        // A pan grabs no token; nothing may leak into the next gesture.
+        if !matches!(drag.grab, SelectionGrab::Token { .. }) {
+            self.drag_before = None;
         }
         panned
     }
@@ -217,26 +255,34 @@ impl App {
         self.select_drag.is_some()
     }
 
-    /// Delete every selected token in one document change.
+    /// Delete every selected token in one document change and one undo
+    /// step.
     ///
-    /// The token layer has no undo of its own: Ctrl+Z undoes the fog, not a
-    /// token edit. Deleting the whole selection is therefore one document
-    /// revision and one save, but it is not reversible through the fog's
-    /// undo stack.
+    /// The tokens are kept with the index they occupied: undo puts them
+    /// back where they were, not merely back, so the draw order is restored
+    /// too.
     pub fn delete_selected_tokens(&mut self) -> bool {
         if self.token_selection.is_empty() {
             return false;
         }
+        self.seal_token_edit();
         let ids: Vec<Uuid> = self.token_selection.ids().to_vec();
-        let before = self.document.tokens.len();
-        self.document
-            .tokens
-            .retain(|token| !ids.contains(&token.id));
-        if self.document.tokens.len() == before {
+        let mut removed: Vec<(usize, Token)> = Vec::new();
+        let mut index = 0usize;
+        self.document.tokens.retain(|token| {
+            let keep = !ids.contains(&token.id);
+            if !keep {
+                removed.push((index, token.clone()));
+            }
+            index += 1;
+            keep
+        });
+        if removed.is_empty() {
             return false;
         }
         let at = Hlc::new(self.next_stamp(), 0, [0; 16]);
         self.document.touch(at);
+        self.record_token_step(crate::history::TokenStep::Removed { tokens: removed });
         self.clear_selection();
         self.request_publish();
         self.schedule_save();
@@ -281,6 +327,8 @@ impl App {
             self.document.tokens.push(token);
         }
         self.document.touch(at);
+        // One paste is one step, however many tokens it pasted.
+        self.record_token_step(crate::history::TokenStep::Added { ids: ids.clone() });
         self.token_selection.select_many(ids);
         self.sync_selection_draft();
         self.request_publish();
@@ -314,6 +362,7 @@ impl App {
             self.document.tokens.push(token);
         }
         self.document.touch(at);
+        self.record_token_step(crate::history::TokenStep::Added { ids: ids.clone() });
         self.token_selection.select_many(ids);
         self.sync_selection_draft();
         self.request_publish();

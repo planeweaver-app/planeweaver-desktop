@@ -158,19 +158,54 @@ impl App {
         // reached the projector.
     }
 
-    /// Undo the last edit to the fog.
+    /// Undo the last thing the DM did, fog or tokens.
     ///
-    /// The undo is a **new edit** carrying a later timestamp, not the
-    /// removal of an old one. That is what makes it survive a merge: it
-    /// wins against the edit it undoes, so the fog stays undone on every
-    /// device rather than coming back on the next sync.
+    /// There is one Ctrl+Z and one history, so the answer is the last step
+    /// in the order it happened, not the last step in one domain. The
+    /// history and the reason it marks fog steps rather than copying their
+    /// inverses are in the `history` module.
     ///
-    /// The document's revision moves, because from the outside this is a
-    /// change like any other.
+    /// Both domains undo the same way: as a **new edit** carrying a later
+    /// timestamp, not as the removal of an old one. That is what makes the
+    /// undo survive a merge — it wins against the edit it undoes, so the
+    /// fog stays undone and a restored token is not overwritten by the
+    /// stale state it replaced.
+    ///
+    /// An undo edits the document, so it moves the revision, runs the same
+    /// publish and the same deferred save as the edit it reverses. It does
+    /// not touch a token's stream that is still typing: the stream is
+    /// sealed first, so one Ctrl+Z takes the whole word back.
     pub fn undo(&mut self) {
+        // A gesture that is still under the pointer is not a step yet, and
+        // taking an older step while it runs would leave the two out of
+        // order (or remove the token the drag is holding). The release
+        // commits it, and the next Ctrl+Z takes it.
+        if self.painting.is_some() || self.select_drag.is_some() {
+            return;
+        }
+        // A label or a colour picker that is still streaming is one edit in
+        // progress. Seal it before taking a step, or the undo would leave
+        // half of it in the stack and take the other half back.
+        self.seal_token_edit();
+        // Fog inverses recorded by a driver hook that never went through a
+        // gesture are not the DM's steps and are not taken.
+        let Some(step) = self.history.pop() else {
+            return;
+        };
         self.stamp += 1;
         let at = Hlc::new(self.stamp, 0, [0; 16]);
-        let changed = self.document.fog.undo(at);
+        let changed = match step {
+            crate::history::Step::Fog { entries } => {
+                let mut changed = 0;
+                // A stroke can cover several inverses; the step is the whole
+                // stroke, so it pops them in the order they were recorded.
+                for _ in 0..entries {
+                    changed += self.document.fog.undo(at);
+                }
+                changed
+            }
+            crate::history::Step::Token(edit) => usize::from(self.apply_token_step(*edit, at)),
+        };
         if changed == 0 {
             return;
         }
