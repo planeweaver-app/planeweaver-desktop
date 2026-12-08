@@ -78,6 +78,11 @@ executable and the bundled libraries; `patchelf` is not needed, because
 The AppDir contains:
 
 - `usr/bin/planeweaver` — the stripped release binary, 58,637,832 bytes.
+- `usr/bin/planeweaver-cast` — the stripped release sender from
+  `tools/planeweaver-cast`, built with that workspace's own lockfile. It is
+  beside the app on purpose: `locate_cast_tool` looks there before PATH, so
+  the Chromecast tab uses the bundled sender and a system copy cannot shadow
+  it.
 - `planeweaver.desktop`, `usr/share/applications/planeweaver.desktop`, the
   hicolor icons at 16/24/32/48/64/128/256/512/1024 plus the scalable SVG, and
   `planeweaver.png`/`.DirIcon`.
@@ -98,15 +103,20 @@ Deliberately **not** bundled:
   is the XDG portal, with zenity/kdialog only as its fallback.
 - Native Wayland client libraries: this build has GPUI's X11 feature, not the
   Wayland backend. On a Wayland session it needs XWayland.
-- `planeweaver-cast`: the separate cast-sender workspace with `tvpipe` is not
-  part of the desktop AppImage. Build it from the repository if casting is
-  needed.
+
+The cast sender is an ordinary host binary that shares the AppImage's glibc
+floor; it does not bring its own loader. `AppRun` exports the AppImage's
+`LD_LIBRARY_PATH`, but the app starts the sender with `LD_LIBRARY_PATH`,
+`APPDIR`, `ARGV0` and `OWD` removed, so a bundled library cannot load into it.
 
 ## glibc floor
 
-This binary is built against the host's glibc 2.44. `readelf --version-info`
-includes `GLIBC_2.44`, so the AppImage will not start on distributions with
-an older glibc. The script does not claim portability below 2.44.
+Both binaries are built against the host's glibc 2.44. `readelf --version-info`
+includes `GLIBC_2.44` in `planeweaver` and `planeweaver-cast`, so the AppImage
+will not start (and the sender will not run) on distributions with an older
+glibc. Bundling the sender does not add a loader or widen the floor; it is
+built on the same machine as the app. The script does not claim portability
+below 2.44.
 
 ## Verification on this machine
 
@@ -130,8 +140,19 @@ PNG image data, 1280 x 720, 8-bit/color RGBA, non-interlaced
 niri session (`DP-3: 2560x1440`, `HDMI-A-1: 1080x1920`); that exercises the
 platform/capture probe, not a window.
 
+The AppImage's own sender was run end to end from the extracted AppDir
+against the Google TV at `192.168.1.12:8009`: `connected: true` after
+3,433 ms, 15 fps requested, one frame for an unchanged map, `status: "ok"`.
+The packaged app also cast to the same receiver, and its child was
+`/tmp/.mount_*/usr/bin/planeweaver-cast` with `LD_LIBRARY_PATH`, `APPDIR`,
+`ARGV0` and `OWD` absent from its environment.
+
 The AppImage at `target-agents/dist/planeweaver-x86_64.AppImage` is
-21,666,296 bytes. `ldd` on the extracted binary with
+26,425,848 bytes, 4,612,096 bytes (about 4.4 MiB) more than the 21,813,752
+bytes of the AppImage without the sender. The packaged `usr/bin/planeweaver-cast`
+is 11,798,456 bytes after stripping; the AppImage is compressed with zstd, so
+the image grows by much less than the binary. `ldd` on the extracted binary
+with
 `LD_LIBRARY_PATH=<AppDir>/usr/lib` resolves `libpipewire`,
 `libxcb`, `libxkbcommon`, `libxkbcommon-x11`, `libXau`, `libXdmcp` and
 `libxcb-xkb` from the AppDir; `libgcc_s`, `libm`, `libc` and the loader come
@@ -145,6 +166,9 @@ from the system.
 - The dump exercised the host's Vulkan driver, not a bundled driver. A machine
   without a working Vulkan/GL loader and driver is not covered.
 - glibc 2.44 is a hard floor; older distributions are not supported by this
-  build.
-- The cast sender is not in the AppImage, so the Chromecast tab reports it
-  absent unless a user supplies it separately.
+  build, and the same floor applies to the bundled sender.
+- A failing cast now shows the sender's own last stderr lines in the Share
+  panel. The panel was proved with a real connection refusal (`exit status
+  3`); the `exit status 1` the maintainer reported was not reproduced on this
+  machine, because each cast here connected. The next occurrence will name
+  its own cause instead of showing the status alone.

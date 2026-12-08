@@ -94,6 +94,9 @@
 //! * `PLANEWEAVER_GPUI_SHARE_PROBE=1` opens the Share panel, starts the
 //!   players' window, prints the control's word, stops it and prints the word
 //!   again. It is the headless proof for the Share control.
+//! * `PLANEWEAVER_GPUI_CAST=ADDRESS` opens the Share panel on the Chromecast
+//!   tab and casts to that address (or discovered name), so the panel's
+//!   result and a failing sender's notice can be captured without a mouse.
 //! * `PLANEWEAVER_GPUI_RULE=OUTPUT` opens Share on the Screen tab and shows
 //!   the exact rule block for that output. It previews only and writes
 //!   nothing; a rule still needs its button's press. With
@@ -590,6 +593,27 @@ pub fn run(args: Args) -> Result<(), String> {
                     cx.update(|cx| cx.quit());
                 })
                 .detach();
+            }
+
+            // A scripted cast: open Share on the Chromecast tab and choose
+            // the address or name in the variable. The panel's result is then
+            // a picture, and a failed sender's notice is read from the panel
+            // rather than guessed from a bare status code.
+            if let Ok(cast) = std::env::var("PLANEWEAVER_GPUI_CAST") {
+                if !quit_soon {
+                    let cast_model = model.clone();
+                    cx.spawn(async move |cx| {
+                        cx.background_executor()
+                            .timer(Duration::from_millis(500))
+                            .await;
+                        cast_model.update(cx, |model, cx| {
+                            model.set_share_tab(pw_app::share::ShareTab::Chromecast, cx);
+                            model.open_share(cx);
+                            model.share_cast(pw_app::share::CastTarget::at_address(&cast), cx);
+                        });
+                    })
+                    .detach();
+                }
             }
         });
 

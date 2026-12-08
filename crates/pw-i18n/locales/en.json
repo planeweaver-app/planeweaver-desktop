@@ -449,6 +449,7 @@
     "share.kind.screen": "the players' window",
     "share.notice.cast_check_failed": "Could not check the casting process: {error}.",
     "share.notice.cast_ended": "The cast to {target} ended ({status}).",
+    "share.notice.cast_ended_output": "The cast to {target} ended ({status}). The sender said: {output}",
     "share.notice.cast_failed": "Could not start {tool}: {error}. {help}",
     "share.notice.cast_needs_map": "A cast needs a map file to read. Open a map from the library first; the generated sample map has no file for the casting tool to follow.",
     "share.notice.cast_needs_session": "This map has no session file, so a cast has nothing to follow.",

@@ -8,9 +8,11 @@
 use super::share_rule::ConfigLookup;
 use super::*;
 
+use std::ffi::OsString;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use pw_app::share::{
@@ -41,6 +43,8 @@ pub(crate) struct ShareRuntime {
     pub(crate) cancel_open: bool,
     /// The living casting process, if one was started.
     pub(crate) cast_child: Option<Child>,
+    /// Where the casting child's stderr is written, so a failure can say why.
+    pub(crate) cast_log: Option<PathBuf>,
     /// A child is being stopped. It is still alive while this is true, so
     /// the control still says Stop sharing.
     pub(crate) stopping_cast: bool,
@@ -65,6 +69,7 @@ impl Default for ShareRuntime {
             opening_screen: false,
             cancel_open: false,
             cast_child: None,
+            cast_log: None,
             stopping_cast: false,
             cast_target: None,
             cast_watch: false,
@@ -96,11 +101,14 @@ pub(crate) fn tool_help() -> String {
     pw_i18n::t("share.tool_help").to_string()
 }
 
-/// Find `planeweaver-cast`: the override, a named target directory, PATH,
-/// beside this binary, then the cast workspace's own target.
+/// Find `planeweaver-cast`: the override, a named target directory, beside
+/// this binary, PATH, then the cast workspace's own target.
 ///
-/// The last two are what make `cargo run -p pw-desktop` work: the repository's
-/// cargo runner builds `tools/planeweaver-cast/target/release/planeweaver-cast`
+/// Beside the binary comes before PATH on purpose. An AppImage ships the
+/// sender under `usr/bin`, and `AppRun` puts that directory first on PATH;
+/// but a system or older copy on PATH must never take its place. The last
+/// entry is what makes `cargo run -p pw-desktop` work: the repository's cargo
+/// runner builds `tools/planeweaver-cast/target/release/planeweaver-cast`
 /// first (`.cargo/config.toml`), and the app finds it there without a second
 /// manual command. The cast workspace keeps its own lockfile, so this lookup
 /// adds no tvpipe dependency to the main workspace.
@@ -116,14 +124,6 @@ pub(crate) fn locate_cast_tool() -> Option<PathBuf> {
             return found(path);
         }
     }
-    if let Some(paths) = std::env::var_os("PATH") {
-        for directory in std::env::split_paths(&paths) {
-            let candidate = directory.join(executable_name());
-            if candidate.is_file() {
-                return found(candidate);
-            }
-        }
-    }
     if let Some(beside) = std::env::current_exe()
         .ok()
         .and_then(|path| path.parent().map(Path::to_path_buf))
@@ -133,8 +133,119 @@ pub(crate) fn locate_cast_tool() -> Option<PathBuf> {
             return found(beside);
         }
     }
+    if let Some(paths) = std::env::var_os("PATH") {
+        for directory in std::env::split_paths(&paths) {
+            let candidate = directory.join(executable_name());
+            if candidate.is_file() {
+                return found(candidate);
+            }
+        }
+    }
     let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     cast_in_target(&workspace.join("tools/planeweaver-cast/target"))
+}
+
+/// The AppImage's own variables that must not reach the external sender.
+///
+/// `AppRun` exports `LD_LIBRARY_PATH=$APPDIR/usr/lib`, and the AppImage
+/// runtime exports `APPDIR`, `ARGV0` and `OWD`. The sender is an ordinary
+/// host binary either way, but a child that inherits the AppImage's library
+/// path can load a bundled library instead of the system one, which is the
+/// kind of failure that never reproduces in a terminal. Casting children get
+/// their environment filtered instead of inherited. `CARGO_MANIFEST_DIR`'s
+/// sibling on PATH is unrelated; this removes only these four names.
+const CAST_ENVIRONMENT_SCRUB: [&str; 4] = ["LD_LIBRARY_PATH", "APPDIR", "ARGV0", "OWD"];
+
+/// A copy of `vars` without the AppImage variables. The rest is inherited
+/// exactly as before, so PATH, `DISPLAY`, `WAYLAND_DISPLAY`, `HOME` and the
+/// rest of the session still reach the sender.
+pub(crate) fn cast_environment(
+    vars: impl Iterator<Item = (OsString, OsString)>,
+) -> Vec<(OsString, OsString)> {
+    vars.filter(|(name, _)| {
+        !CAST_ENVIRONMENT_SCRUB
+            .iter()
+            .any(|scrubbed| name == std::ffi::OsStr::new(scrubbed))
+    })
+    .collect()
+}
+
+/// A fresh file for one cast's stderr.
+fn cast_log_path() -> PathBuf {
+    static SEQUENCE: AtomicU64 = AtomicU64::new(0);
+    let sequence = SEQUENCE.fetch_add(1, Ordering::Relaxed);
+    std::env::temp_dir().join(format!(
+        "planeweaver-cast-{}-{sequence}.stderr",
+        std::process::id()
+    ))
+}
+
+/// The sender's last useful words, for the panel.
+///
+/// A status code alone cannot be acted on. The sender writes its diagnosis to
+/// stderr; the panel shows a short tail of it inside its own translated
+/// sentence, not a dump. MangoHud's timestamped lines and the JSON summary (on
+/// stdout) are not diagnosis, and the `planeweaver-cast:` prefix is noise on
+/// every line of a tool that is already named in the sentence.
+fn cast_stderr_tail(path: &Path) -> Option<String> {
+    let body = std::fs::read_to_string(path).ok()?;
+    let lines: Vec<&str> = body
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .filter(|line| !line.starts_with('['))
+        .filter(|line| !line.starts_with('{'))
+        .map(|line| line.strip_prefix("planeweaver-cast: ").unwrap_or(line))
+        .collect();
+    if lines.is_empty() {
+        return None;
+    }
+    let start = lines.len().saturating_sub(3);
+    let mut tail = lines[start..].join(" — ");
+    const LIMIT: usize = 400;
+    if tail.chars().count() > LIMIT {
+        tail = tail.chars().take(LIMIT).collect::<String>() + "…";
+    }
+    Some(tail)
+}
+
+/// Remove a finished cast's stderr file.
+fn forget_cast_log(path: Option<PathBuf>) {
+    if let Some(path) = path {
+        let _ = std::fs::remove_file(path);
+    }
+}
+
+/// What the panel says when a cast's process is gone.
+///
+/// A failure gets the sender's own last words inside the translated sentence;
+/// a status code on its own is not a diagnosis. A clean end keeps the short
+/// sentence, because its stderr is progress, not a reason.
+fn cast_ended_notice(
+    target: &str,
+    status: &std::process::ExitStatus,
+    log: Option<&Path>,
+) -> String {
+    let detail = if status.success() {
+        None
+    } else {
+        log.and_then(cast_stderr_tail)
+    };
+    let status_text = status.to_string();
+    match detail {
+        Some(detail) => pw_i18n::t_args(
+            "share.notice.cast_ended_output",
+            &[
+                ("target", target),
+                ("status", &status_text),
+                ("output", &detail),
+            ],
+        ),
+        None => pw_i18n::t_args(
+            "share.notice.cast_ended",
+            &[("target", target), ("status", &status_text)],
+        ),
+    }
 }
 
 fn cast_in_target(target: &Path) -> Option<PathBuf> {
@@ -321,6 +432,13 @@ impl Model {
         } else {
             target.address.clone()
         };
+        // The child's stderr is the diagnosis the panel shows when the cast
+        // ends badly. A file, not a pipe: the exit and the last line race in
+        // a pipe, while a closed file is complete when `try_wait` reaps.
+        let log = cast_log_path();
+        let stderr = std::fs::File::create(&log)
+            .map(Stdio::from)
+            .unwrap_or_else(|_| Stdio::null());
         let mut command = Command::new(&tool);
         command
             .arg("--map")
@@ -331,10 +449,14 @@ impl Model {
             .arg(&cast_to)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::null());
+            .stderr(stderr)
+            // Never inherit the AppImage's library path and mount variables.
+            .env_clear()
+            .envs(cast_environment(std::env::vars_os()));
         match command.spawn() {
             Ok(child) => {
                 self.share.cast_child = Some(child);
+                self.share.cast_log = Some(log);
                 self.share.cast_target = Some(target.label());
                 self.app.share.notice = Some(pw_i18n::t_args(
                     "share.notice.casting",
@@ -362,6 +484,7 @@ impl Model {
                 self.watch_cast(cx);
             }
             Err(error) => {
+                forget_cast_log(Some(log));
                 self.app.share.notice = Some(pw_i18n::t_args(
                     "share.notice.cast_failed",
                     &[
@@ -423,6 +546,7 @@ impl Model {
         let Some(mut child) = self.share.cast_child.take() else {
             return;
         };
+        let log = self.share.cast_log.take();
         self.share.stopping_cast = true;
         self.app.share.stopping_cast = true;
         let model = cx.entity();
@@ -431,6 +555,7 @@ impl Model {
                 .background_executor()
                 .spawn(async move { terminate_child(&mut child) })
                 .await;
+            forget_cast_log(log);
             model.update(cx, |model, cx| {
                 model.share.stopping_cast = false;
                 model.app.share.stopping_cast = false;
@@ -458,16 +583,19 @@ impl Model {
                         .unwrap_or_else(|| pw_i18n::t("share.receiver_fallback").to_string());
                     self.share.cast_child = None;
                     self.share.cast_watch = false;
+                    // A failure's diagnosis is on stderr; a clean end's is
+                    // not worth reading. Either way the file is done with.
+                    let log = self.share.cast_log.take();
                     if !self.app.share.stopping_cast {
-                        self.app.share.notice = Some(pw_i18n::t_args(
-                            "share.notice.cast_ended",
-                            &[("target", &target), ("status", &status.to_string())],
-                        ));
+                        self.app.share.notice =
+                            Some(cast_ended_notice(&target, &status, log.as_deref()));
                     }
+                    forget_cast_log(log);
                 }
                 Ok(None) => {}
                 Err(error) => {
                     self.share.cast_child = None;
+                    forget_cast_log(self.share.cast_log.take());
                     self.app.share.notice = Some(pw_i18n::t_args(
                         "share.notice.cast_check_failed",
                         &[("error", &error.to_string())],
@@ -534,6 +662,10 @@ impl Model {
                 .spawn(async move {
                     Command::new(tool)
                         .args(["--discover", "--json", "--discover-timeout", "2"])
+                        // Discovery is the same external binary: it must not
+                        // inherit the AppImage's library path either.
+                        .env_clear()
+                        .envs(cast_environment(std::env::vars_os()))
                         .output()
                 })
                 .await;
@@ -674,8 +806,11 @@ pub(crate) fn terminate_child(child: &mut Child) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{terminate_child, tool_help, RulePrompt, ShareRuntime};
+    use super::{
+        cast_ended_notice, cast_environment, terminate_child, tool_help, RulePrompt, ShareRuntime,
+    };
     use pw_app::share::RuleStyle;
+    use std::ffi::OsString;
     use std::path::PathBuf;
     use std::process::Command;
     use std::time::Duration;
@@ -743,5 +878,75 @@ mod tests {
         let help = tool_help();
         assert!(help.contains("tools/dev/build.sh"));
         assert!(help.contains("PLANEWEAVER_CAST"));
+    }
+
+    #[test]
+    fn a_cast_child_does_not_inherit_the_appimages_environment() {
+        let inherited = [
+            ("LD_LIBRARY_PATH", "/tmp/.mount_planew/usr/lib"),
+            ("APPDIR", "/tmp/.mount_planew"),
+            ("ARGV0", "/home/kioraga/Applications/planeweaver.AppImage"),
+            ("OWD", "/home/kioraga"),
+            ("WAYLAND_DISPLAY", "wayland-1"),
+            ("PATH", "/tmp/.mount_planew/usr/bin:/usr/bin"),
+        ]
+        .into_iter()
+        .map(|(name, value)| (OsString::from(name), OsString::from(value)))
+        .collect::<Vec<_>>();
+
+        let kept = cast_environment(inherited.into_iter());
+
+        for scrubbed in ["LD_LIBRARY_PATH", "APPDIR", "ARGV0", "OWD"] {
+            assert!(
+                !kept.iter().any(|(name, _)| name == scrubbed),
+                "{scrubbed} must not reach the casting child"
+            );
+        }
+        assert!(
+            kept.iter().any(|(name, _)| name == "WAYLAND_DISPLAY"),
+            "the rest of the session still reaches the sender"
+        );
+        assert!(
+            kept.iter().any(|(name, _)| name == "PATH"),
+            "the sender still needs a PATH"
+        );
+    }
+
+    #[test]
+    fn a_failed_cast_notice_carries_the_senders_stderr() {
+        let directory = temporary("stderr");
+        let log = directory.join("cast.stderr");
+        std::fs::write(
+            &log,
+            "planeweaver-cast: map \"demo\" 1400x1050 px, grid 70\n\
+             [2026-12-08 12:00:00.000] [MANGOHUD] [info] noise\n\
+             planeweaver-cast: receiver 192.168.1.12 at 192.168.1.12 (Cast)\n\
+             planeweaver-cast: cannot render without a GPU device: no adapter\n",
+        )
+        .unwrap();
+        let failed = Command::new("sh")
+            .args(["-c", "exit 1"])
+            .status()
+            .expect("a shell that exits 1");
+
+        let notice = cast_ended_notice("Salón", &failed, Some(&log));
+
+        assert!(
+            notice.contains("cannot render without a GPU device: no adapter"),
+            "the panel must show the sender's own diagnosis, not only the status: {notice}"
+        );
+        assert!(
+            notice.contains(&failed.to_string()),
+            "the sentence still names the status: {notice}"
+        );
+        assert!(
+            !notice.contains("MANGOHUD"),
+            "the panel is not a raw stderr dump: {notice}"
+        );
+        assert!(
+            !notice.contains("planeweaver-cast:"),
+            "the sender is named in the sentence, not repeated on every line: {notice}"
+        );
+        let _ = std::fs::remove_dir_all(&directory);
     }
 }

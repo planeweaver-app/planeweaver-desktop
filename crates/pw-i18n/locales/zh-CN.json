@@ -449,6 +449,7 @@
     "share.kind.screen": "玩家窗口",
     "share.notice.cast_check_failed": "无法检查投屏进程：{error}。",
     "share.notice.cast_ended": "向 {target} 的投屏已结束（{status}）。",
+    "share.notice.cast_ended_output": "向 {target} 的投屏已结束（{status}）。发送端说：{output}",
     "share.notice.cast_failed": "无法启动 {tool}：{error}。{help}",
     "share.notice.cast_needs_map": "投屏需要读取地图文件。请先从库中打开地图；生成的示例地图没有可供投屏工具跟随的文件。",
     "share.notice.cast_needs_session": "此地图没有会话文件，投屏无内容可跟随。",

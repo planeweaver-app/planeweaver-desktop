@@ -449,6 +449,7 @@
     "share.kind.screen": "la ventana de los jugadores",
     "share.notice.cast_check_failed": "No se pudo comprobar el proceso de emisión: {error}.",
     "share.notice.cast_ended": "La emisión a {target} terminó ({status}).",
+    "share.notice.cast_ended_output": "La emisión a {target} terminó ({status}). El emisor dijo: {output}",
     "share.notice.cast_failed": "No se pudo iniciar {tool}: {error}. {help}",
     "share.notice.cast_needs_map": "Una emisión necesita un archivo de mapa que leer. Abre primero un mapa desde la biblioteca; el mapa de ejemplo generado no tiene archivo que la herramienta de emisión pueda seguir.",
     "share.notice.cast_needs_session": "Este mapa no tiene archivo de sesión, así que la emisión no tiene nada que seguir.",

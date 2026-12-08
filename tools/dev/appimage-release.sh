@@ -17,9 +17,10 @@ Builds the desktop application with tools/dev/cargo.sh and writes:
 
   $CARGO_TARGET_DIR/dist/planeweaver-x86_64.AppImage
 
-The AppImage contains planeweaver, its desktop entry and icons, an AppRun,
-and the non-universal shared libraries it links. The separate
-planeweaver-cast workspace is not included. The host glibc floor is inherited.
+The AppImage contains planeweaver, planeweaver-cast, its desktop entry and
+icons, an AppRun, and the non-universal shared libraries it links. Both
+binaries inherit this machine's glibc floor; the cast sender is built from
+tools/planeweaver-cast with its own lockfile.
 EOF
 }
 
@@ -139,12 +140,32 @@ printf '%s  %s\n' "$runtime_sha256" "$runtime" | sha256sum -c -
     exit 1
 }
 
+# The Chromecast tab runs a second binary. Build it from its own workspace and
+# lockfile (tvpipe must not enter the app's workspace), into that workspace's
+# target so the dev `cargo run` lookup and the packaged copy are the same
+# build. `--locked` keeps the tvpipe pin exact.
+cast_root="$root/tools/planeweaver-cast"
+cast="$cast_root/target/release/planeweaver-cast"
+CARGO_TARGET_DIR="$cast_root/target" \
+    "$root/tools/dev/cargo.sh" build --release --locked \
+    --manifest-path "$cast_root/Cargo.toml"
+
+[[ -f "$cast" ]] || {
+    printf 'appimage-release: expected %s after the cast build\n' "$cast" >&2
+    exit 1
+}
+
 rm -rf "$appdir"
 mkdir -p "$appdir/usr/bin" "$appdir/usr/lib" \
     "$appdir/usr/share/applications" "$appdir/usr/share/icons/hicolor"
 
 install -Dm755 "$exe" "$appdir/usr/bin/planeweaver"
 strip --strip-unneeded "$appdir/usr/bin/planeweaver"
+
+# Beside the app, which is where `locate_cast_tool` looks before PATH, so a
+# system copy can never take the bundled sender's place.
+install -Dm755 "$cast" "$appdir/usr/bin/planeweaver-cast"
+strip --strip-unneeded "$appdir/usr/bin/planeweaver-cast"
 
 install -Dm644 packaging/planeweaver.desktop \
     "$appdir/usr/share/applications/planeweaver.desktop"
