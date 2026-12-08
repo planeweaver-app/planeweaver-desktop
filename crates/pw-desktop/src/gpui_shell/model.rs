@@ -42,6 +42,22 @@ pub(crate) fn reveal_new_token(app: &mut crate::App, before: usize) -> bool {
 // ---------------------------------------------------------------------------
 // The model both windows read
 
+/// Adopt a finished load as the editor's map, naming the file that was asked
+/// for.
+///
+/// [`crate::App::adopt_loaded`] takes the map's path, not its session's: the
+/// path is what the identity card, the map library and the recent list show.
+/// Handing it `LoadedMap::session` (the `.planeweaver.json` beside the image)
+/// made every start-screen open name the fog file as the map.
+fn adopt_map(
+    app: &mut crate::App,
+    path: &std::path::Path,
+    loaded: crate::LoadedMap,
+    from_home: bool,
+) {
+    app.adopt_loaded(path, loaded, from_home);
+}
+
 /// Measurement scaffolding: one map open, timed from the request to the
 /// first frame that draws it.
 pub(crate) struct OpenTrace {
@@ -56,6 +72,10 @@ pub(crate) struct OpenTrace {
 /// A loaded map waiting for one overlay frame before it is installed.
 pub(crate) struct PendingInstall {
     pub(crate) loaded: crate::LoadedMap,
+    /// The map file that was asked for. Not `loaded.session`: the session is
+    /// the fog's file beside the map, and adopting it as the map would name
+    /// the wrong thing everywhere the path is shown or scanned.
+    pub(crate) path: std::path::PathBuf,
     pub(crate) from_home: bool,
     pub(crate) trace: bool,
     pub(crate) requested: Instant,
@@ -132,6 +152,14 @@ pub(crate) struct Model {
     pub(crate) pending_install: Option<PendingInstall>,
     /// One frame is spent showing "Uploading" before the map frame blocks.
     pub(crate) install_after_overlay: bool,
+    /// Counts the maps this window has adopted.
+    ///
+    /// The renderers cache uploaded textures by asset name and a map has a
+    /// name of its own, so a new map is a new upload. The old map's texture
+    /// would stay in the cache for the rest of the run, tens of megabytes
+    /// per map; the two views watch this counter to drop their renderer (and
+    /// with it the old textures) when the map changes.
+    pub(crate) map_epoch: u64,
     /// Quit once the open trace has seen its first frame (a hook run).
     pub(crate) quit_after_open: bool,
     /// The tool dock starts collapsed to its icon column: the DM's map is
@@ -189,6 +217,7 @@ impl Model {
             opening: None,
             pending_install: None,
             install_after_overlay: false,
+            map_epoch: 0,
             quit_after_open: false,
             // Collapsed is the product default; the hook opens the dock
             // before the first frame for its screenshot.
@@ -514,6 +543,7 @@ impl Model {
                 opening.stage = LoadStage::Uploading;
                 self.pending_install = Some(PendingInstall {
                     loaded,
+                    path: opening.path.clone(),
                     from_home: opening.from_home,
                     trace: opening.trace,
                     requested: opening.requested,
@@ -562,11 +592,24 @@ impl Model {
 
     fn install_pending(&mut self, pending: PendingInstall, cx: &mut Context<Self>) {
         let installed = Instant::now();
-        let path = pending.loaded.session.clone();
-        self.app
-            .adopt_loaded(&path, pending.loaded, pending.from_home);
+        let PendingInstall {
+            loaded,
+            path,
+            from_home,
+            trace,
+            requested,
+            loaded_at,
+        } = pending;
+        // The requested map file, not the session beside it: the session
+        // path is only where the fog is saved.
+        adopt_map(&mut self.app, &path, loaded, from_home);
+        // The map's pixels are new, and the renderer's texture cache is keyed
+        // by asset name; a fresh cache is what frees the old map's texture
+        // and keeps this run at one map's worth of video memory.
+        self.map_epoch = self.map_epoch.wrapping_add(1);
+        self.shared_textures = SharedTextures::new();
         self.fit(cx);
-        if pending.from_home {
+        if from_home {
             if let Some(handle) = self.dm_handle {
                 let title = self.app.title();
                 let _ = handle.update(cx, |_, window, _| window.set_window_title(&title));
@@ -575,10 +618,10 @@ impl Model {
         if let Some(opening) = self.opening.as_mut() {
             opening.stage = LoadStage::Uploading;
         }
-        if pending.trace {
+        if trace {
             self.open_trace = Some(OpenTrace {
-                requested: pending.requested,
-                loaded: Some(pending.loaded_at),
+                requested,
+                loaded: Some(loaded_at),
                 installed: Some(installed),
                 background: true,
             });
@@ -668,6 +711,10 @@ impl Model {
         eprintln!("planeweaver: open: requested {}", path.display());
         match self.app.open_map(&path) {
             Ok(()) => {
+                // The map's pixels are new: drop the renderer caches that
+                // still hold the previous map's texture.
+                self.map_epoch = self.map_epoch.wrapping_add(1);
+                self.shared_textures = SharedTextures::new();
                 let loaded = Instant::now();
                 eprintln!(
                     "planeweaver: open: loaded in {:.1} ms (the UI thread was blocked)",
@@ -1147,9 +1194,10 @@ impl Model {
 
 #[cfg(test)]
 mod tests {
-    use super::{leave_players_view, preview_is_stale, reveal_new_token};
-    use crate::{App, Args, GlanceState, Tool};
+    use super::{adopt_map, leave_players_view, preview_is_stale, reveal_new_token};
+    use crate::{App, Args, GlanceState, LoadedMap, Tool};
     use pw_core::Point;
+    use std::path::{Path, PathBuf};
 
     fn app() -> App {
         App::new(Args {
@@ -1164,6 +1212,84 @@ mod tests {
             dump: None,
             list_extensions: None,
         })
+    }
+
+    /// A directory that cleans itself up.
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new(name: &str) -> Self {
+            let path = std::env::temp_dir()
+                .join(format!("planeweaver-shell-{}-{name}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&path);
+            std::fs::create_dir_all(&path).unwrap();
+            Self(path)
+        }
+
+        fn path(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// A solid map of one size, so two maps differ in name, pixels and size.
+    fn write_map(path: &Path, width: u32, height: u32, rgba: [u8; 4]) {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).unwrap();
+        }
+        let mut pixels = Vec::with_capacity((width * height * 4) as usize);
+        for _ in 0..width * height {
+            pixels.extend_from_slice(&rgba);
+        }
+        image::RgbaImage::from_raw(width, height, pixels)
+            .unwrap()
+            .save(path)
+            .unwrap();
+    }
+
+    /// A finished load, as the background loader hands it back.
+    fn loaded(path: &Path) -> LoadedMap {
+        crate::load_map_for_open(path, 70).expect("the map loads")
+    }
+
+    #[test]
+    fn a_finished_load_adopts_the_map_that_was_asked_for() {
+        // The shell hands the adopted document a path; it must be the map
+        // file the DM chose, never the `.planeweaver.json` beside it. The
+        // session is only where the fog is written, and adopting it as the
+        // map made the identity card, the library and the recent list name
+        // a JSON file.
+        let temp = TempDir::new("adopt-path");
+        let a = temp.path().join("a.png");
+        let b = temp.path().join("b.png");
+        write_map(&a, 300, 200, [40, 80, 140, 255]);
+        write_map(&b, 500, 400, [200, 60, 40, 255]);
+        let mut app = app();
+
+        adopt_map(&mut app, &a, loaded(&a), false);
+        assert_eq!(app.document.name, "a");
+        let first = app.document.id;
+        assert_eq!(app.document.size(), (300.0, 200.0));
+        assert_eq!(app.map_path.as_deref(), Some(a.as_path()));
+        assert_eq!(
+            app.session.as_deref(),
+            Some(crate::session_path(&a).as_path()),
+            "the fog is still saved beside the map"
+        );
+
+        adopt_map(&mut app, &b, loaded(&b), false);
+        assert_eq!(app.document.name, "b", "the second map is the document");
+        assert_ne!(
+            app.document.id, first,
+            "a fresh document, not the first one"
+        );
+        assert_eq!(app.document.size(), (500.0, 400.0));
+        assert_eq!(app.map_path.as_deref(), Some(b.as_path()));
     }
 
     #[test]

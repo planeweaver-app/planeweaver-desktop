@@ -41,7 +41,6 @@ fn sharing(tool: Tool) -> ChromeInput {
 use crate::{brush_disc_diameter, App, Args, GlanceState, Key, Tool};
 use gpui_kit::{hsla, Rgba};
 use pw_core::token::{TokenColor, TokenSize};
-
 #[test]
 fn the_only_shell_is_gpui() {
     // No arguments, and the flag older scripts pass, both run GPUI.
@@ -520,4 +519,123 @@ fn the_players_output_is_the_one_that_is_not_the_dm_s() {
         choose_player_output(&outputs, Some("DP-3"), Some("HDMI-A-9")).as_deref(),
         Some("HDMI-A-1")
     );
+}
+
+mod map_pixels {
+    //! The picture follows the document: a second map is its own pixels.
+    //!
+    //! This is the seam that failed. The renderer caches an uploaded texture
+    //! by the asset's name, and the map layer used to call every map `map`,
+    //! so the first map's texture was still what the window drew after a
+    //! second one was adopted. The state (name, size, id) changed; the
+    //! picture did not.
+
+    use crate::{App, Args};
+    use std::path::{Path, PathBuf};
+
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new(name: &str) -> Self {
+            let path = std::env::temp_dir().join(format!(
+                "planeweaver-map-pixels-{}-{name}",
+                std::process::id()
+            ));
+            let _ = std::fs::remove_dir_all(&path);
+            std::fs::create_dir_all(&path).unwrap();
+            Self(path)
+        }
+
+        fn path(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn write_map(path: &Path, width: u32, height: u32, rgba: [u8; 4]) {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).unwrap();
+        }
+        let mut pixels = Vec::with_capacity((width * height * 4) as usize);
+        for _ in 0..width * height {
+            pixels.extend_from_slice(&rgba);
+        }
+        image::RgbaImage::from_raw(width, height, pixels)
+            .unwrap()
+            .save(path)
+            .unwrap();
+    }
+
+    fn app() -> App {
+        App::new(Args {
+            image: None,
+            grid: 70,
+            maps: Vec::new(),
+            player_view: false,
+            player_window: false,
+            token_image: None,
+            list_displays: false,
+            capture: None,
+            dump: None,
+            list_extensions: None,
+        })
+    }
+
+    /// Adopt a map and read the centre pixel the renderer drew, through the
+    /// same viewer and renderer the window uses, with one renderer kept
+    /// across both maps as the window keeps it.
+    fn centre_pixel(app: &mut App, renderer: &mut pw_render::gpu::Renderer, map: &Path) -> [u8; 4] {
+        let loaded = crate::load_map_for_open(map, 70).expect("the map loads");
+        app.adopt_loaded(map, loaded, false);
+        let (width, height) = (64u32, 64u32);
+        let (map_width, map_height) = app.document.size();
+        app.camera.center = pw_core::Point::new(map_width / 2.0, map_height / 2.0);
+        app.camera.zoom = app.fit_zoom(width as f32, height as f32);
+        let projection = crate::view_projection(&app.camera, width, height, 1.0);
+        let viewer = pw_viewer::Viewer::new(pw_viewer::ViewOptions::default());
+        let list = viewer.build(&app.document, &projection);
+        let mut assets = app.assets();
+        let pixels = renderer
+            .render_to_pixels(&list, width, height, &mut assets)
+            .expect("the frame renders");
+        let index = (((height / 2) * width + width / 2) * 4) as usize;
+        [
+            pixels[index],
+            pixels[index + 1],
+            pixels[index + 2],
+            pixels[index + 3],
+        ]
+    }
+
+    #[test]
+    fn opening_a_second_map_draws_the_second_maps_pixels() {
+        let temp = TempDir::new("two-maps");
+        let a = temp.path().join("a.png");
+        let b = temp.path().join("b.png");
+        // Two maps of different sizes and unmistakable colours.
+        write_map(&a, 300, 200, [20, 40, 220, 255]);
+        write_map(&b, 500, 400, [220, 40, 20, 255]);
+
+        let (device, queue, _) = super::super::gpu().expect("a GPU device");
+        let mut renderer =
+            pw_render::gpu::Renderer::new(device, queue, wgpu::TextureFormat::Rgba8Unorm)
+                .expect("a renderer");
+        let mut app = app();
+
+        let first = centre_pixel(&mut app, &mut renderer, &a);
+        assert!(first[2] > first[0] + 40, "the first map is blue: {first:?}");
+
+        let second = centre_pixel(&mut app, &mut renderer, &b);
+        assert_eq!(app.document.name, "b", "the document is the second map");
+        assert!(
+            second[0] > second[2] + 40,
+            "the second frame must be the second map's red pixels, not the first map's cached blue \
+             ones: {second:?}"
+        );
+    }
 }

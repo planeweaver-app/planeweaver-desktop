@@ -217,6 +217,9 @@ struct PlayerView {
     /// asks for with no new published or transient state reuses it instead
     /// of drawing the map and uploading it to the atlas again.
     rendered: Option<(pw_app::PlayersFrameKey, u32, u32)>,
+    /// The map epoch the renderer's textures belong to, so a new map's pixels
+    /// replace the previous map's instead of reusing its cached texture.
+    map_epoch: u64,
     /// Whether the cached image has a ping ring in it. The frame after the
     /// last ping expires must be drawn once more to erase it.
     rendered_pings: bool,
@@ -301,6 +304,7 @@ impl PlayerView {
             }
         });
         let frame_key = model.read(cx).app.player_frame_key();
+        let map_epoch = model.read(cx).map_epoch;
         let shared = model.read(cx).shared_textures.clone();
         let renderer = Renderer::new(device, queue, wgpu::TextureFormat::Rgba8Unorm)
             .expect("a renderer")
@@ -316,6 +320,7 @@ impl PlayerView {
             recent_images: VecDeque::new(),
             frame_key,
             rendered: None,
+            map_epoch,
             rendered_pings: false,
             trace: PlayerTrace::from_env(),
             _observed: observed,
@@ -329,6 +334,24 @@ impl Render for PlayerView {
         let scale = window.scale_factor();
         let width = (viewport.width.as_f32() * scale).round().max(1.0) as u32;
         let height = (viewport.height.as_f32() * scale).round().max(1.0) as u32;
+        // A new map is a new texture; the renderer's cache still holds the
+        // previous map's until it is rebuilt.
+        let epoch = self.model.read(cx).map_epoch;
+        if epoch != self.map_epoch {
+            self.map_epoch = epoch;
+            let (device, queue) = {
+                let renderer = &self.renderer;
+                (renderer.device().clone(), renderer.queue().clone())
+            };
+            let shared = self.model.read(cx).shared_textures.clone();
+            self.renderer = Renderer::new(device, queue, wgpu::TextureFormat::Rgba8Unorm)
+                .expect("a renderer")
+                .with_shared_textures(shared);
+            self.present = PresentPath::new(&self.renderer);
+            self.image = None;
+            self.recent_images.clear();
+            self.rendered = None;
+        }
         let started = Instant::now();
         let frame_key = self.model.read(cx).app.player_frame_key();
         self.frame_key = frame_key;

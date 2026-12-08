@@ -8,7 +8,31 @@ use pw_core::map::{AssetRef, Layer, LayerKind, MapDocument};
 use pw_render::gpu::AssetImage;
 
 /// The name of the map layer's asset.
+///
+/// The renderer caches an uploaded texture by this name and asks the
+/// application for its pixels only when the name is new. Every document used
+/// to call its map `map`, so opening a second map in the same window kept
+/// drawing the first one's pixels: the name has to name the map, not the role
+/// it plays.
 pub const MAP_ASSET: &str = "map";
+
+/// This document's name for its map pixels.
+///
+/// A fresh document is a fresh map, so it gets a fresh texture. Two windows
+/// that share one document agree on the name, and a map opened twice in one
+/// run is two documents with two names: the cached texture is never the wrong
+/// picture.
+pub fn map_asset_name(id: uuid::Uuid) -> String {
+    format!("{MAP_ASSET}:{id}")
+}
+
+/// Whether an asset name belongs to the open map, whatever document named it.
+pub fn is_map_asset(name: &str) -> bool {
+    name == MAP_ASSET
+        || name
+            .strip_prefix(MAP_ASSET)
+            .is_some_and(|rest| rest.starts_with(':'))
+}
 
 /// The stages a map open goes through, in order.
 ///
@@ -96,7 +120,7 @@ pub fn try_load_map_with_progress(
         uuid::Uuid::new_v4(),
         "map",
         LayerKind::MapImage {
-            asset: AssetRef::new(MAP_ASSET),
+            asset: AssetRef::new(map_asset_name(document.id)),
         },
     ));
 
@@ -166,7 +190,7 @@ pub fn sample_document(grid: u32) -> MapDocument {
         uuid::Uuid::new_v4(),
         "map",
         LayerKind::MapImage {
-            asset: AssetRef::new(MAP_ASSET),
+            asset: AssetRef::new(map_asset_name(document.id)),
         },
     ));
 

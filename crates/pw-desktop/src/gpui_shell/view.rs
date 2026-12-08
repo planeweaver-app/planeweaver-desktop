@@ -66,6 +66,12 @@ pub(crate) struct DmView {
     /// Whether the theme dropdown is open. The button and the list share it;
     /// it starts closed unless the proof hook asks for the open state.
     pub(crate) theme_menu_open: std::rc::Rc<std::cell::Cell<bool>>,
+    /// The map epoch the renderer's caches belong to.
+    ///
+    /// A map change is a new texture. The renderer caches uploads by asset
+    /// name, and the old map's texture would stay for the rest of the run, so
+    /// the renderer is rebuilt when the model's epoch moves.
+    pub(crate) map_epoch: u64,
 
     pub(crate) label_input: Entity<InputState>,
     /// The selected token's free size, in grid cells.
@@ -425,6 +431,7 @@ impl DmView {
         ));
 
         let observed = cx.observe(&model, |_, _, cx| cx.notify());
+        let map_epoch = model.read(cx).map_epoch;
         let renderer = Renderer::new(device, queue, wgpu::TextureFormat::Rgba8Unorm)
             .expect("a renderer")
             .with_shared_textures(shared);
@@ -465,6 +472,7 @@ impl DmView {
             theme_menu_open: std::rc::Rc::new(std::cell::Cell::new(
                 std::env::var("PLANEWEAVER_GPUI_THEME_MENU").is_ok_and(|value| value != "0"),
             )),
+            map_epoch,
             label_input,
             token_cells_input,
             token_rotation_input,

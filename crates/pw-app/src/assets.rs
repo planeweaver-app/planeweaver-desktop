@@ -43,7 +43,7 @@ pub struct Assets {
 
 impl AssetSource for Assets {
     fn pixels(&mut self, asset: &AssetRef) -> Option<AssetImage> {
-        if asset.as_str() == MAP_ASSET {
+        if crate::document::is_map_asset(asset.as_str()) {
             return self.map.as_deref().cloned();
         }
         // A token's image, read from beside the map.

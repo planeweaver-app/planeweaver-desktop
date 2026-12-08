@@ -2,10 +2,42 @@
 
 use super::*;
 
+impl DmView {
+    /// Rebuild the renderer when the document, and so the map's pixels,
+    /// changed.
+    ///
+    /// The renderer caches an uploaded texture by asset name. The map's name
+    /// belongs to the document, so a second map is a second upload; the first
+    /// map's texture would otherwise sit in the cache for the rest of the run,
+    /// tens of megabytes per opened map. A new renderer (and a new shared
+    /// cache, which both windows take their textures from) is what frees it.
+    pub(crate) fn sync_map_textures(&mut self, cx: &mut Context<Self>) {
+        let (epoch, shared) = {
+            let model = self.model.read(cx);
+            (model.map_epoch, model.shared_textures.clone())
+        };
+        if epoch == self.map_epoch {
+            return;
+        }
+        self.map_epoch = epoch;
+        let device = self.renderer.device().clone();
+        let queue = self.renderer.queue().clone();
+        self.renderer = Renderer::new(device, queue, wgpu::TextureFormat::Rgba8Unorm)
+            .expect("a renderer")
+            .with_shared_textures(shared);
+        self.present = PresentPath::new(&self.renderer);
+        self.image = None;
+        self.recent_images.clear();
+    }
+}
+
 impl Render for DmView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let startup_model = self.model.clone();
         startup_model.update(cx, |model, cx| model.service_open_install(cx));
+        // The map may have just been installed: its pixels are new, so the
+        // renderer's textures are the previous map's until this runs.
+        self.sync_map_textures(cx);
         // The start screen is a mode of this window, not a second window: no
         // map frame is built, no chrome is drawn, and the pointer handlers
         // that reach the fog are not registered below. The one thing it owns

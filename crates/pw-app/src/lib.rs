@@ -66,8 +66,8 @@ pub use assets::Assets;
 pub(crate) use camera::ViewportDrag;
 pub use camera::{player_projection, view_projection, ViewportGrab};
 pub use document::{
-    load_map, sample_document, sample_map, try_load_map, try_load_map_with_progress, LoadStage,
-    MAP_ASSET,
+    is_map_asset, load_map, map_asset_name, sample_document, sample_map, try_load_map,
+    try_load_map_with_progress, LoadStage, MAP_ASSET,
 };
 pub use glance::{brush_disc_diameter, GlanceState};
 pub use history::UNDO_DEPTH;
