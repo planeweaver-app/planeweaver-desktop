@@ -69,6 +69,8 @@
 //! * `PLANEWEAVER_GPUI_STEPS` runs driver steps (`tool NAME`, `brush RADIUS
 //!   circle|square`, a one-segment paint, `measure line|circle`, undo, save)
 //!   through the same [`App`] methods the pointer and keys call, then quits.
+//!   `PLANEWEAVER_GPUI_STEPS_KEEP=1` leaves the window open on that state,
+//!   which is how a screenshot of a driven state is taken.
 //! * `PLANEWEAVER_GPUI_PROBE` prints whether the fog covers a few points of
 //!   the map after loading, then quits. The two together are the session
 //!   round trip.
@@ -367,8 +369,12 @@ pub fn run(args: Args) -> Result<(), String> {
                 .and_then(|value| parse_size(&value))
         })
         .unwrap_or((DM_WIDTH, DM_HEIGHT));
-    let quit_soon = std::env::var("PLANEWEAVER_GPUI_STEPS").is_ok()
-        || std::env::var("PLANEWEAVER_GPUI_PROBE").is_ok();
+    // The driver steps normally end the run: their report is the log line,
+    // not a window. A screenshot of the state they produced needs the window
+    // to stay up, so `PLANEWEAVER_GPUI_STEPS_KEEP=1` keeps it.
+    let quit_soon = (std::env::var("PLANEWEAVER_GPUI_STEPS").is_ok()
+        || std::env::var("PLANEWEAVER_GPUI_PROBE").is_ok())
+        && std::env::var_os("PLANEWEAVER_GPUI_STEPS_KEEP").is_none();
     // `--player-window` is a startup intent. Keep it here: the DM window's
     // first render calls `refresh_liveness`, which sets `app.player_window`
     // from the handle that exists so far, and that handle does not exist yet.
