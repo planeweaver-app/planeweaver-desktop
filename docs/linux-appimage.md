@@ -168,7 +168,10 @@ from the system.
 - glibc 2.44 is a hard floor; older distributions are not supported by this
   build, and the same floor applies to the bundled sender.
 - A failing cast now shows the sender's own last stderr lines in the Share
-  panel. The panel was proved with a real connection refusal (`exit status
-  3`); the `exit status 1` the maintainer reported was not reproduced on this
-  machine, because each cast here connected. The next occurrence will name
-  its own cause instead of showing the status alone.
+  panel. Two real failures were captured: a connection refusal (`exit status
+  3`), and `exit status 1` from a map whose directory was read-only. In the
+  second, the app's save failed, the `--session` path it passes did not
+  exist, and the sender refused it; the panel now says exactly that instead
+  of only the status. The maintainer's own map was not available, so whether
+  its session write failed the same way is not proved; a writable map cast
+  to both receivers found on this network.
