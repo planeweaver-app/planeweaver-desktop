@@ -846,6 +846,32 @@ mod tests {
     }
 
     #[test]
+    fn the_editor_returns_to_the_reader_and_the_reader_to_the_list() {
+        let (mut app, temp) = home("modes");
+        write_note(
+            &temp,
+            "Keep.md",
+            "---\nid: 0d9f5c2e-3d6a-5c1e-8b0d-8f5a2c6e9b11\ntitle: Keep\n---\n\nold\n",
+        );
+        refresh(&mut app);
+        let index = app
+            .home()
+            .unwrap()
+            .notes()
+            .iter()
+            .position(|entry| entry.note.title == "Keep")
+            .unwrap();
+        app.home_open_note(index).unwrap();
+        assert_eq!(app.home().unwrap().note().unwrap().mode, NoteMode::Reader);
+        app.home_note_mode(NoteMode::Editor);
+        assert_eq!(app.home().unwrap().note().unwrap().mode, NoteMode::Editor);
+        app.home_note_mode(NoteMode::Reader);
+        assert_eq!(app.home().unwrap().note().unwrap().mode, NoteMode::Reader);
+        assert!(app.home_close_note());
+        assert!(app.home().unwrap().note().is_none());
+    }
+
+    #[test]
     fn leaving_the_editor_flushes_a_pending_save() {
         let (mut app, temp) = home("flush");
         write_note(
