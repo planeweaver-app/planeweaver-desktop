@@ -71,7 +71,8 @@ The session file defaults to `<map>.planeweaver.json` (the path
 does not exist is normal: the players get a fully shrouded map.
 
 `--help` is the authority on the flags. The important ones are `--width`,
-`--height`, `--fps`, `--poll-ms`, `--reconnect`, `--seconds` and `--dump`.
+`--height`, `--fps`, `--poll-ms`, `--keepalive-ms`, `--reconnect`, `--seconds`
+and `--dump`.
 
 `--dump frame.png` writes the first rendered frame as a PNG: that is the same
 pixels the receiver is sent, and the only way to look at the picture without a
@@ -124,18 +125,23 @@ Progress goes to **stderr**, one line at a time:
 planeweaver-cast: map "crypt" 1400x1050 px, grid 70; fog 1400x1050
 planeweaver-cast: receiver 192.168.1.51 at 192.168.1.51 (Cast)
 planeweaver-cast: renderer AMD Radeon RX 6700 XT (RADV NAVI22) (Vulkan, DiscreteGpu)
-planeweaver-cast: connected in 426 ms; pushing 1280x720 at 30 fps, reconnect window 120 s
+planeweaver-cast: connected in 426 ms; pushing 1280x720 at 30 fps, keepalive every 500 ms, reconnect window 120 s
 planeweaver-cast: frame 1: first frame, rendered in 32.0 ms, queued at 0.459 s
+planeweaver-cast: frame 2: keepalive (1 so far), rendered in 1.1 ms, queued at 0.960 s
 planeweaver-cast: teardown: eof in 628 ms
-planeweaver-cast: frames: 1 sent by the pump, 1 written, 1 queued, 0 dropped; ...
-planeweaver-cast: receiver 192.168.1.51:8009: connected (counters not reported)
+planeweaver-cast: frames: 141 sent by the pump (139 keepalives), 141 written, 141 queued, 0 dropped; ...
+planeweaver-cast: receiver 192.168.1.51:8009: connected (140 pushed, 0 dropped)
 ```
+
+A keepalive is not new news, so it is printed once every ten seconds instead
+of twice a second; the first frame and every real change are always printed.
 
 A machine-readable summary is printed to **stdout** when the run ends, one
 JSON document (`"schema": "planeweaver-cast/run/v1"`): connected and
 `connected_after_ms`, `frames_written` / `frames_queued` / `frames_dropped`,
-`renders`, `duration_ms`, `throughput_fps`, `video_bytes`, `idle_ms`,
-`end_reason`, `teardown_ms`, each receiver's final state and any error.
+`renders`, `keepalive_frames`, `keepalive_ms`, `duration_ms`,
+`throughput_fps`, `video_bytes`, `idle_ms`, `end_reason`, `teardown_ms`, each
+receiver's final state and any error.
 
 Exit codes: `0` ok (including `--discover` that found nothing), `1` usage or
 internal error (including a discovery failure), `2` no receiver, `3` the
@@ -152,17 +158,39 @@ receiver or session failed.
 * The fog is drawn **opaque** because the tool only ever asks `pw_viewer` for
   the player view; that rule is not duplicated here.
 * A token the players may not see does not change the picture, so a move of
-  one sends nothing.
+  one does not cause an extra frame; the keepalive cadence still runs.
 * Tokens move for the players only on a publish. The session records the
   revision the fog was published at; a save whose document revision is later
   than that has an unpublished token move (the application saves a dragged
   token without publishing), and the tool keeps the last published tokens
   until the next publish.
 
-## A static map goes quiet
+## A static map still keeps a slow beat
 
-The session file is checked every `--poll-ms` (default 250 ms). The check is
-cheap and layered:
+A Cast Streaming receiver is a live player, not a still-image viewer. When
+the media stream goes silent after one frame, the receiver's media clock stops
+and its mirroring app exits: on the Smart Projector here, black screen first
+and the Chrome Mirroring session gone about 20 seconds later. `tvpipe` and
+this tool still report the receiver `connected` for minutes after that, so
+"connected" is not the same thing as "playing".
+
+The sender therefore never goes silent. The rule is:
+
+1. the first frame is always sent;
+2. a real change in the **published** fog or in the player-visible tokens is
+   sent on the next poll, at once;
+3. otherwise an unchanged frame is re-sent every **500 ms** by default
+   (`--keepalive-ms`), which keeps the receiver's live clock moving at 2 fps.
+   `--keepalive-ms 0` restores the old change-only behaviour, which a Cast
+   receiver treats as the stream dying.
+
+`tvpipe` drops a frame that arrives sooner than the stream's frame rate
+allows, so the cadence is floored at one frame period of `--fps` (at the
+default 30 fps that is 33 ms, below the 500 ms keepalive). A keepalive costs
+one render and one encode: on this machine about 0.7-2 ms for a 1280x720 frame
+once the map texture is in place, not a video rate.
+
+The session file is still checked cheaply every `--poll-ms` (default 250 ms):
 
 1. the file's length and modification time are compared; if they did not move,
    nothing is read;
@@ -172,23 +200,22 @@ cheap and layered:
    `FogGrid::apply_published` rewrites only the cells that differ and returns
    `None` when none do.
 
-Only a real change renders a frame. Rendering a 1280x720 frame from the
-already-uploaded map takes about 0.7-2 ms once the map texture is in place (a
-first frame, which uploads the map, about 30 ms); the renderer reads it back
-and `tvpipe` encodes it.
+Only a real change causes an *extra* frame. A session that only moved the
+working fog (a save in the middle of a stroke) sends no extra frame; the
+keepalive cadence continues.
 
-Measured on this machine, with a 1400x1050 map and an unchanged session:
+Measured on this machine against `192.168.1.51`, 70 s with an unchanged
+picture except one published fog change at 20 s:
 
 | measurement | value |
 |---|---|
-| frames sent over 25 s | **1** |
+| frames written / queued | **136 / 136** |
+| keepalive frames | **134** |
 | frames dropped | **0** |
-| time with no frame (`idle_ms`) | **20 334 ms** |
-| CPU over a 10 s idle window | **0.01 s = 0.1 % of one core** |
-| teardown | `eof` in 689 ms |
-
-A session that only moved the working fog (a save in the middle of a stroke)
-also sends nothing; that is asserted by the tests.
+| throughput | **1.94 fps** (the keepalive cadence, not a video rate) |
+| encoded | **54 033 bytes** |
+| time with no frame (`idle_ms`) | **358 ms** |
+| teardown | `eof` in 622 ms, receiver still `connected` |
 
 ## A real run against the receiver
 
@@ -199,27 +226,40 @@ Streaming endpoint answered at **192.168.1.51:8009**.
 ./target/release/planeweaver-cast \
     --map /tmp/opencode/planeweaver-cast-demo/map.png \
     --cast 192.168.1.51 --width 1280 --height 720 --fps 30 \
-    --seconds 15
+    --seconds 70
 ```
 
-A run while a session script moved one player-visible token every 300 ms:
+A 70 s run with the keepalive on, while the session's published fog changed
+once at 20 s:
 
 | measurement | value |
 |---|---|
-| connect | **626 ms** |
-| frames written / queued | **29 / 29** |
+| connect | **1 904 ms** |
+| frames written / queued | **136 / 136** |
+| keepalive frames | **134** |
 | frames dropped by the writer | **0** |
-| receiver's own counters | **28 pushed, 0 dropped** |
-| encoded | **50 912 bytes** |
-| render per changed frame | **0.7 - 1.6 ms** (first frame 31.2 ms) |
-| throughput | **1.93 fps** over 15 s (one frame per change, not a video rate) |
-| teardown | `eof` in 634 ms, receiver still `connected` |
+| receiver's own counters | **134 pushed, 0 dropped** |
+| encoded | **54 033 bytes** |
+| render per frame | **0.7 ms** (first frame 21.1 ms) |
+| throughput | **1.94 fps** over 70 s |
+| receiver media state | `PLAYING` throughout; the mirroring app stayed until the sender ended |
+| tvpipe final transport stats | 136 frames, 170 packets, 0 retransmissions, 0 NACKs, 0 PLIs, 0 dropped, RTT 22-116 ms |
+| teardown | `eof` in 622 ms, receiver still `connected` |
+
+The changed fog arrived as `frame 92: fog 2000..2039 x 1200..1239 ... queued
+at 47.316 s`, followed by keepalives at 52.8 s and 62.9 s: a change does not
+wait for the cadence and does not stop it.
+
+Before the keepalive, the same one-frame run lost the mirroring app about 20 s
+after the first frame (receiver status showed no `applications` from then on),
+while the sender still reported `connected`. The device's media namespace
+reports `playerState: "PLAYING"` but keeps `currentTime` at 0 even while
+frames flow, so the app's lifetime and the receiver's RTCP feedback, not that
+clock, carry the proof.
 
 Warm connects measured **375 ms**, **426 ms** (with `--dump`), **626 ms** and
 **451 ms** was the harness's earlier figure; the first attempt of a session can
-take seconds longer because the television's Wi-Fi sleeps. An earlier live run
-of 23 frames had the receiver's own queue drop one (`dropped_waiting`), which
-is the receiver applying backpressure, not a writer drop. One attempt **failed
+take seconds longer because the television's Wi-Fi sleeps. One attempt **failed
 after a 5 011 ms connect timeout** with the receiver reporting
 `cast: connect to 192.168.1.51:8009: connection timed out`; the next attempt
 connected. The device also stops answering ping and TCP for a few seconds at a
@@ -239,7 +279,7 @@ cd tools/planeweaver-cast
 cargo test
 ```
 
-22 tests, none needing a television:
+30 tests, none needing a television:
 
 * the frame pipeline without hardware (`MemorySink` + a solid producer, and a
   real headless wgpu render on a machine that has an adapter);
@@ -247,8 +287,9 @@ cargo test
   address);
 * the discovery JSON shape the Share panel reads, including the empty array,
   and the bounded `--discover` flags;
-* "an unchanged map sends nothing", including a save that only moved the
-  working fog, and a publish that sends exactly one frame;
+* an unchanged map sends nothing beyond the keepalive cadence, a save that
+  only moved the working fog sends no extra frame, and a publish sends exactly
+  one frame at once;
 * a half-written save is skipped, not fatal;
 * the published fog is what the players get; a dragged token is not shown
   until it is published; a session with no published snapshot follows the
