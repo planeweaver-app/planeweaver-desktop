@@ -549,6 +549,10 @@
     "tool.token.title": "Token",
     "tool.viewport.name": "players' viewport",
     "tool.viewport.title": "Players' view",
-    "tool.whole_map": "Whole map"
+    "tool.whole_map": "Whole map",
+    "home.close_campaign": "Close campaign",
+    "home.close_campaign.tooltip": "Close this campaign and return to the list (Esc)",
+    "home.close_campaign.label": "Close the open campaign",
+    "home.welcome.no_campaigns.lead": "A campaign is a folder with your maps in it. Make one, or bring a folder of images in as the first one."
   }
 }

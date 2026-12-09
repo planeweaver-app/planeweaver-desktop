@@ -549,6 +549,10 @@
     "tool.token.title": "棋子",
     "tool.viewport.name": "玩家视图",
     "tool.viewport.title": "玩家视图",
-    "tool.whole_map": "整张地图"
+    "tool.whole_map": "整张地图",
+    "home.close_campaign": "关闭战役",
+    "home.close_campaign.tooltip": "关闭此战役并返回列表（Esc）",
+    "home.close_campaign.label": "关闭已打开的战役",
+    "home.welcome.no_campaigns.lead": "战役就是存放地图的文件夹。新建一个，或把一整个图片文件夹作为第一个战役导入。"
   }
 }

@@ -56,6 +56,14 @@ impl App {
         }
     }
 
+    /// Scan again because the refresh control was pressed, and count the
+    /// press so the control can spin.
+    pub fn home_refresh_pressed(&mut self) {
+        if let Some(home) = self.home.as_mut() {
+            home.refresh_pressed();
+        }
+    }
+
     /// Put the highlight on one card.
     pub fn set_home_selection(&mut self, index: usize) {
         if let Some(home) = self.home.as_mut() {
@@ -214,11 +222,25 @@ impl App {
             .is_some_and(|home| home.open_campaign_menu(index))
     }
 
+    /// Open one campaign's overflow menu under the pointer.
+    pub fn home_open_campaign_menu_at(&mut self, index: usize, at: (f32, f32)) -> bool {
+        self.home
+            .as_mut()
+            .is_some_and(|home| home.open_campaign_menu_at(index, at))
+    }
+
     /// Open one map card's overflow menu.
     pub fn home_open_map_menu(&mut self, row: HomeRow) -> bool {
         self.home
             .as_mut()
             .is_some_and(|home| home.open_map_menu(row))
+    }
+
+    /// Open one map card's overflow menu under the pointer.
+    pub fn home_open_map_menu_at(&mut self, row: HomeRow, at: (f32, f32)) -> bool {
+        self.home
+            .as_mut()
+            .is_some_and(|home| home.open_map_menu_at(row, at))
     }
 
     /// Open the overflow menu for whatever the keyboard is on.
@@ -821,13 +843,13 @@ impl App {
                 }
             }
             Key::Enter => match focus {
-                HomeFocus::Actions => {
-                    if action == 0 {
-                        self.home_open_settings();
-                    } else {
-                        self.home_open_campaign_form();
+                HomeFocus::Actions => match action {
+                    0 => self.home_open_campaign_form(),
+                    1 => {
+                        self.home_request_path(PathTarget::OpenMap);
                     }
-                }
+                    _ => self.home_open_settings(),
+                },
                 HomeFocus::Campaigns => {
                     self.home_open_selected_campaign();
                 }
@@ -886,5 +908,141 @@ impl App {
             _ => {}
         }
         false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pw_store::library::CampaignLibrary;
+
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new(name: &str) -> Self {
+            let path = std::env::temp_dir().join(format!(
+                "planeweaver-screen-{}-{name}-{}",
+                std::process::id(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|duration| duration.as_nanos())
+                    .unwrap_or(0)
+            ));
+            let _ = std::fs::remove_dir_all(&path);
+            std::fs::create_dir_all(&path).unwrap();
+            Self(path)
+        }
+
+        fn path(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// A start screen over one campaign with one map, so the menus have a row
+    /// to belong to.
+    fn home() -> (App, TempDir) {
+        let temp = TempDir::new("home");
+        let campaign = temp.path().join("Tomb");
+        std::fs::create_dir_all(campaign.join("maps")).unwrap();
+        std::fs::write(campaign.join("maps").join("crypt.png"), b"not decoded").unwrap();
+        let mut app = App::new(crate::Args {
+            image: None,
+            grid: 70,
+            maps: Vec::new(),
+            player_view: false,
+            player_window: false,
+            token_image: None,
+            list_displays: false,
+            capture: None,
+            dump: None,
+            list_extensions: None,
+        });
+        app.open_home_with(CampaignLibrary::new(
+            vec![temp.path().to_path_buf()],
+            temp.path().join("thumbnails"),
+        ));
+        (app, temp)
+    }
+
+    #[test]
+    fn the_top_bar_has_three_actions_and_they_wrap() {
+        let (mut app, _temp) = home();
+        app.home_set_focus(HomeFocus::Actions);
+        assert_eq!(app.home().unwrap().action(), 0, "New campaign leads");
+        app.home_move_action(1);
+        assert_eq!(app.home().unwrap().action(), 1, "then Open map");
+        app.home_move_action(1);
+        assert_eq!(app.home().unwrap().action(), 2, "then Settings");
+        app.home_move_action(1);
+        assert_eq!(app.home().unwrap().action(), 0, "and wraps");
+        app.home_move_action(-1);
+        assert_eq!(app.home().unwrap().action(), 2);
+    }
+
+    #[test]
+    fn enter_on_the_open_map_action_asks_for_a_map() {
+        let (mut app, _temp) = home();
+        app.home_set_focus(HomeFocus::Actions);
+        app.home_move_action(1);
+        app.handle_home_key(Key::Enter);
+        let request = app.home_pending_path().expect("the picker was asked for");
+        assert_eq!(request.target, PathTarget::OpenMap);
+    }
+
+    #[test]
+    fn a_pointer_menu_keeps_the_pointer_and_a_keyboard_menu_does_not() {
+        let (mut app, _temp) = home();
+        assert!(app.home_open_campaign_menu_at(0, (321.0, 123.0)));
+        let home = app.home().unwrap();
+        assert_eq!(home.menu, Some(HomeMenu::Campaign { index: 0 }));
+        assert_eq!(
+            home.menu_at,
+            Some((321.0, 123.0)),
+            "the menu follows the press that opened it"
+        );
+        app.home_close_menu();
+        assert_eq!(app.home().unwrap().menu_at, None);
+
+        assert!(app.home_open_campaign_menu(0));
+        assert_eq!(
+            app.home().unwrap().menu_at,
+            None,
+            "a keyboard menu has no pointer to follow"
+        );
+    }
+
+    #[test]
+    fn opening_a_campaign_dismisses_the_menu_and_its_anchor() {
+        let (mut app, _temp) = home();
+        assert!(app.home_open_campaign_menu_at(0, (40.0, 50.0)));
+        assert!(app.home_open_campaign(0));
+        let home = app.home().unwrap();
+        assert_eq!(home.menu, None, "the row's own press does not leave a menu");
+        assert_eq!(home.menu_at, None);
+        assert!(home.is_campaign_open());
+    }
+
+    #[test]
+    fn the_refresh_control_counts_its_presses_and_a_plain_scan_does_not() {
+        let (mut app, _temp) = home();
+        assert_eq!(app.home().unwrap().refresh_count, 0);
+        app.home_refresh_pressed();
+        assert_eq!(
+            app.home().unwrap().refresh_count,
+            1,
+            "the control's press starts one spin"
+        );
+        app.refresh_home();
+        assert_eq!(
+            app.home().unwrap().refresh_count,
+            1,
+            "a scan for another reason does not spin the control"
+        );
     }
 }

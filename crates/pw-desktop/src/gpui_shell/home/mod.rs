@@ -123,6 +123,12 @@ impl Model {
         cx.notify();
     }
 
+    /// Close the open campaign and return to the list.
+    pub(crate) fn home_close_campaign(&mut self, cx: &mut Context<Self>) {
+        self.app.home_close_campaign();
+        cx.notify();
+    }
+
     /// Ask the operating system for a path for this start-screen action.
     pub(crate) fn home_choose_path(&mut self, target: PathTarget, cx: &mut Context<Self>) {
         self.app.home_request_path(target);

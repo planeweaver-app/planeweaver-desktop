@@ -45,9 +45,6 @@ struct NoteLine {
 struct OpenedLine {
     name: String,
     kind: &'static str,
-    folder: String,
-    /// The folder itself, for Reveal in file manager.
-    path: PathBuf,
     maps: usize,
     characters: usize,
     notes: usize,
@@ -72,7 +69,6 @@ struct CampaignPreview {
     name: String,
     meta: String,
     maps: usize,
-    folder: String,
     /// The campaign's first map, for the picture; `None` when it has none.
     row: Option<crate::HomeRow>,
 }
@@ -108,6 +104,8 @@ struct HomeSnapshot {
     form: CampaignForm,
     /// Which overflow menu is open, and on what.
     menu: Option<crate::HomeMenu>,
+    /// Where the pointer was when the menu opened, when it had one.
+    menu_at: Option<(f32, f32)>,
     /// The confirmation in front, when one is.
     confirm: Option<crate::HomeConfirm>,
     /// The rename form's draft, when it is in front.
@@ -312,22 +310,6 @@ fn menu_separator() -> AnyElement {
         .into_any_element()
 }
 
-/// One keycap and its word, as the hint row draws it.
-fn hint_item(key: &'static str, label: &'static str, cx: &App) -> AnyElement {
-    div()
-        .flex()
-        .items_center()
-        .gap(px(5.0))
-        .child(Kbd::label(key).outline())
-        .child(
-            div()
-                .text_size(px(11.0))
-                .text_color(cx.theme().muted_foreground)
-                .child(label),
-        )
-        .into_any_element()
-}
-
 /// One of the welcome screen's two ways in: the button and one line about
 /// what it does.
 fn home_action_column(button: AnyElement, description: &'static str, cx: &App) -> AnyElement {
@@ -390,6 +372,26 @@ fn home_status_line(id: &'static str, message: &str, ok: bool, cx: &App) -> AnyE
                 .child(message.to_string()),
         )
         .into_any_element()
+}
+
+/// Where a menu opens: at the pointer when it has one, else at the anchor the
+/// keyboard gives it, kept inside the window.
+///
+/// A context menu belongs where the press happened. The menu is 240 wide and
+/// at most 220 high (the campaign menu is the taller of the two), so the
+/// clamp keeps every row reachable even for a press in the last few pixels of
+/// the window.
+fn menu_origin(
+    at: Option<(f32, f32)>,
+    fallback: (f32, f32),
+    window: (f32, f32),
+    size: (f32, f32),
+) -> (f32, f32) {
+    const MARGIN: f32 = 8.0;
+    let (x, y) = at.unwrap_or(fallback);
+    let left = x.min(window.0 - size.0 - MARGIN).max(MARGIN);
+    let top = y.min(window.1 - size.1 - MARGIN).max(MARGIN);
+    (left, top)
 }
 
 impl DmView {
@@ -526,7 +528,6 @@ impl DmView {
                                 ("count", &count_label(campaign.maps.len(), "home.count.map")),
                             ],
                         ),
-                        folder: folder_label(&campaign.path),
                         row: (!campaign.maps.is_empty()).then_some(crate::HomeRow {
                             campaign: home.campaign_selection,
                             map: 0,
@@ -542,8 +543,6 @@ impl DmView {
                             pw_i18n::t("home.kind.loose_folder")
                         }
                     },
-                    folder: folder_label(&campaign.path),
-                    path: campaign.path.clone(),
                     maps: campaign.maps.len(),
                     characters: home.characters().len(),
                     notes: home.notes().len(),
@@ -576,6 +575,7 @@ impl DmView {
                 path: home.path().cloned(),
                 form: home.form.clone(),
                 menu: home.menu,
+                menu_at: home.menu_at,
                 confirm: home.confirm.clone(),
                 rename: home.rename.clone(),
                 action: home.action(),
@@ -756,13 +756,14 @@ impl DmView {
         .into_any_element()
     }
 
-    /// The brand and the two global actions: Settings and New campaign.
+    /// The brand and the three global actions: New campaign, Open map and
+    /// Settings, which sits at the far right.
     fn home_top_bar(&self, snapshot: &HomeSnapshot, cx: &mut Context<Self>) -> AnyElement {
         let model = self.model.clone();
         let focus = self.focus.clone();
         let settings_model = self.model.clone();
         let settings_focus = self.focus.clone();
-        let settings_selected = snapshot.focus == HomeFocus::Actions && snapshot.action == 0;
+        let settings_selected = snapshot.focus == HomeFocus::Actions && snapshot.action == 2;
         let settings = Button::new("pw-home-settings")
             .ghost()
             .w(px(32.0))
@@ -789,6 +790,7 @@ impl DmView {
                 window.focus(&settings_focus, cx);
             })
             .into_any_element();
+        let new_selected = snapshot.focus == HomeFocus::Actions && snapshot.action == 0;
         let new_campaign = Button::new("pw-home-new-campaign")
             .outline()
             .h(px(32.0))
@@ -807,7 +809,38 @@ impl DmView {
                 window.focus(&focus, cx);
             })
             .into_any_element();
-        let new_selected = snapshot.focus == HomeFocus::Actions && snapshot.action == 1;
+        let open_model = self.model.clone();
+        let open_focus = self.focus.clone();
+        let open_selected = snapshot.focus == HomeFocus::Actions && snapshot.action == 1;
+        let open_map = Button::new("pw-home-topbar-open-map")
+            .outline()
+            .h(px(32.0))
+            .tab_stop(false)
+            .icon(
+                Icon::default()
+                    .path("icons/file-image.svg")
+                    .w(px(15.0))
+                    .h(px(15.0)),
+            )
+            .label(pw_i18n::t("home.open_map"))
+            .tooltip(pw_i18n::t("home.open_map.tooltip"))
+            .accessibility_label(pw_i18n::t("home.open_map.label"))
+            .on_click(move |_, window, cx| {
+                open_model.update(cx, |model, cx| {
+                    model.home_choose_path(PathTarget::OpenMap, cx)
+                });
+                window.focus(&open_focus, cx);
+            })
+            .into_any_element();
+
+        let selected_slot = |selected: bool, theme: &Theme, child: AnyElement| {
+            div()
+                .when(selected, |slot: Div| {
+                    slot.rounded(px(7.0)).border_1().border_color(theme.primary)
+                })
+                .child(child)
+                .into_any_element()
+        };
 
         div()
             .h(px(60.0))
@@ -847,22 +880,9 @@ impl DmView {
                     } else {
                         cx.theme().background
                     })
-                    .child(
-                        div()
-                            .when(settings_selected, |slot: Div| {
-                                slot.rounded(px(7.0)).bg(cx.theme().muted)
-                            })
-                            .child(settings),
-                    )
-                    .child(
-                        div()
-                            .when(new_selected, |slot: Div| {
-                                slot.rounded(px(7.0))
-                                    .border_1()
-                                    .border_color(cx.theme().primary)
-                            })
-                            .child(new_campaign),
-                    ),
+                    .child(selected_slot(new_selected, cx.theme(), new_campaign))
+                    .child(selected_slot(open_selected, cx.theme(), open_map))
+                    .child(selected_slot(settings_selected, cx.theme(), settings)),
             )
             .into_any_element()
     }
@@ -871,26 +891,72 @@ impl DmView {
     fn home_sidebar(&self, snapshot: &HomeSnapshot, cx: &mut Context<Self>) -> AnyElement {
         let refresh_model = self.model.clone();
         let refresh_focus = self.focus.clone();
+        let refresh_count = self
+            .model
+            .read(cx)
+            .app
+            .home()
+            .map(|home| home.refresh_count)
+            .unwrap_or(0);
+        let refresh_icon = Icon::default()
+            .path("icons/refresh-cw.svg")
+            .w(px(14.0))
+            .h(px(14.0))
+            .text_color(cx.theme().muted_foreground);
+        let refresh_icon = if refresh_count == 0 {
+            refresh_icon.into_any_element()
+        } else {
+            refresh_icon
+                .with_animation(
+                    ("pw-home-refresh-spin", refresh_count),
+                    Animation::new(Duration::from_millis(600)).with_easing(gpui_kit::ease_in_out),
+                    |icon, delta| icon.rotate(gpui_kit::radians(delta * std::f32::consts::TAU)),
+                )
+                .into_any_element()
+        };
         let refresh = Button::new("pw-home-refresh")
+            .ghost()
+            .w(px(32.0))
+            .h(px(32.0))
+            .tab_stop(false)
+            .child(
+                div()
+                    .w(px(14.0))
+                    .h(px(14.0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(refresh_icon),
+            )
+            .tooltip(pw_i18n::t("home.scan.tooltip"))
+            .accessibility_label(pw_i18n::t("home.scan.tooltip"))
+            .on_click(move |_, window, cx| {
+                refresh_model.update(cx, |model, cx| {
+                    model.app.home_refresh_pressed();
+                    cx.notify();
+                });
+                window.focus(&refresh_focus, cx);
+            })
+            .into_any_element();
+        let new_model = self.model.clone();
+        let new_focus = self.focus.clone();
+        let new_campaign = Button::new("pw-home-sidebar-new-campaign")
             .ghost()
             .w(px(32.0))
             .h(px(32.0))
             .tab_stop(false)
             .icon(
                 Icon::default()
-                    .path("icons/refresh-cw.svg")
-                    .w(px(14.0))
-                    .h(px(14.0))
+                    .path("icons/plus.svg")
+                    .w(px(15.0))
+                    .h(px(15.0))
                     .text_color(cx.theme().muted_foreground),
             )
-            .tooltip(pw_i18n::t("home.scan.tooltip"))
-            .accessibility_label(pw_i18n::t("home.scan.tooltip"))
+            .tooltip(pw_i18n::t("home.new_campaign.tooltip"))
+            .accessibility_label(pw_i18n::t("home.new_campaign"))
             .on_click(move |_, window, cx| {
-                refresh_model.update(cx, |model, cx| {
-                    model.app.refresh_home();
-                    cx.notify();
-                });
-                window.focus(&refresh_focus, cx);
+                new_model.update(cx, |model, cx| model.home_new_campaign(cx));
+                window.focus(&new_focus, cx);
             })
             .into_any_element();
 
@@ -921,7 +987,14 @@ impl DmView {
                             .child(snapshot.campaigns.len().to_string()),
                     ),
             )
-            .child(refresh);
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(2.0))
+                    .child(new_campaign)
+                    .child(refresh),
+            );
 
         let mut list = div()
             .id("pw-home-campaigns")
@@ -1191,15 +1264,14 @@ impl DmView {
                             .when(open, |line| {
                                 line.child(
                                     div()
-                                        .text_size(px(11.0))
-                                        .text_color(cx.theme().primary)
-                                        .child(pw_i18n::t("home.campaign.open_badge")),
-                                )
-                                .child(
-                                    div()
-                                        .text_size(px(11.0))
-                                        .text_color(cx.theme().muted_foreground)
-                                        .child("·"),
+                                        .debug_selector(|| "pw-home-open-indicator".into())
+                                        .child(
+                                            Icon::default()
+                                                .path("icons/circle-dot.svg")
+                                                .w(px(11.0))
+                                                .h(px(11.0))
+                                                .text_color(cx.theme().primary),
+                                        ),
                                 )
                             })
                             .child(
@@ -1221,6 +1293,7 @@ impl DmView {
             // present for the row the keyboard is on, so its menu is never
             // pointer-only.
             let menu_model = self.model.clone();
+            let right_model = self.model.clone();
             let more = Button::new(("pw-home-campaign-more", index))
                 .ghost()
                 .w(px(32.0))
@@ -1241,9 +1314,16 @@ impl DmView {
                     "home.more_actions",
                     &[("name", &campaign.name)],
                 ))
-                .on_click(move |_, _, cx| {
+                .on_click(move |event, _, cx| {
+                    // The menu belongs to the row, but the press that opens it
+                    // is the button's, not the row's: without this the row
+                    // opens the campaign and closes the menu in the same
+                    // gesture.
+                    cx.stop_propagation();
+                    let at = event.position();
+                    let at = (at.x.as_f32(), at.y.as_f32());
                     menu_model.update(cx, |model, cx| {
-                        model.app.home_open_campaign_menu(index);
+                        model.app.home_open_campaign_menu_at(index, at);
                         cx.notify();
                     });
                 })
@@ -1251,7 +1331,17 @@ impl DmView {
             row = row
                 .child(more)
                 .cursor_pointer()
-                .hover(move |style| style.border_color(hover_border));
+                .hover(move |style| style.border_color(hover_border))
+                // A right-click on the row is the row's own menu, at the
+                // pointer, and never the campaign's press.
+                .on_mouse_down(MouseButton::Right, move |event, _, cx| {
+                    cx.stop_propagation();
+                    let at = (event.position.x.as_f32(), event.position.y.as_f32());
+                    right_model.update(cx, |model, cx| {
+                        model.app.home_open_campaign_menu_at(index, at);
+                        cx.notify();
+                    });
+                });
             // The pointer previews the campaign in the pane beside the list;
             // only a press opens it.
             row = row
@@ -1392,8 +1482,7 @@ impl DmView {
             pw_i18n::t("home.welcome.choose")
         };
         let lead = if no_campaigns {
-            "A campaign is a folder with your maps in it. Make one, or bring a folder of \
-             images in as the first one."
+            pw_i18n::t("home.welcome.no_campaigns.lead")
         } else {
             pw_i18n::t("home.welcome.choose.lead")
         };
@@ -1441,56 +1530,6 @@ impl DmView {
                 window.focus(&folder_focus, cx);
             })
             .into_any_element();
-        let open_model = self.model.clone();
-        let open_focus = self.focus.clone();
-        let open_map = Button::new("pw-home-welcome-open-map")
-            .outline()
-            .h(px(36.0))
-            .w_full()
-            .tab_stop(false)
-            .icon(
-                Icon::default()
-                    .path("icons/file-image.svg")
-                    .w(px(15.0))
-                    .h(px(15.0)),
-            )
-            .label(pw_i18n::t("home.open_image"))
-            .tooltip(pw_i18n::t("home.open_image.tooltip"))
-            .accessibility_label(pw_i18n::t("home.open_image.label"))
-            .on_click(move |_, window, cx| {
-                open_model.update(cx, |model, cx| {
-                    model.home_choose_path(PathTarget::OpenMap, cx)
-                });
-                window.focus(&open_focus, cx);
-            })
-            .into_any_element();
-
-        let import_model = self.model.clone();
-        let import_focus = self.focus.clone();
-        let mut import = Button::new("pw-home-welcome-import")
-            .h(px(36.0))
-            .w_full()
-            .tab_stop(false)
-            .icon(
-                Icon::default()
-                    .path("icons/image-plus.svg")
-                    .w(px(15.0))
-                    .h(px(15.0)),
-            )
-            .label(pw_i18n::t("home.import_image"))
-            .tooltip(pw_i18n::t("home.import_image.tooltip"))
-            .accessibility_label(pw_i18n::t("home.import_image.label"))
-            .on_click(move |_, window, cx| {
-                import_model.update(cx, |model, cx| {
-                    model.home_choose_path(PathTarget::ImportImageNewCampaign, cx)
-                });
-                window.focus(&import_focus, cx);
-            });
-        import = if no_campaigns {
-            import.primary()
-        } else {
-            import.outline()
-        };
 
         let mut pane = div()
             .flex()
@@ -1555,37 +1594,7 @@ impl DmView {
                 )
                 .into_any_element();
         }
-        pane.child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(10.0))
-                .mt(px(18.0))
-                .child(
-                    div()
-                        .text_size(px(12.0))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(cx.theme().foreground)
-                        .child(pw_i18n::t("home.work_from_image")),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .items_start()
-                        .gap(px(16.0))
-                        .child(home_action_column(
-                            open_map,
-                            pw_i18n::t("home.open_image.description"),
-                            cx,
-                        ))
-                        .child(home_action_column(
-                            import.into_any_element(),
-                            pw_i18n::t("home.import_image.description"),
-                            cx,
-                        )),
-                ),
-        )
-        .into_any_element()
+        pane.into_any_element()
     }
 
     /// The campaign the list points at: its first map, its name and one
@@ -1682,13 +1691,6 @@ impl DmView {
                                     .text_color(cx.theme().muted_foreground)
                                     .truncate()
                                     .child(preview.meta.clone()),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(11.0))
-                                    .text_color(cx.theme().muted_foreground)
-                                    .truncate()
-                                    .child(preview.folder.clone()),
                             ),
                     )
                     .child(
@@ -1717,32 +1719,9 @@ impl DmView {
             .into_any_element()
     }
 
-    /// The open campaign's name, size and folder, with its two actions.
+    /// The open campaign's name, size and its two actions: import a map and
+    /// close the campaign. Opening a loose map is the top bar's job.
     fn home_campaign_header(&self, opened: &OpenedLine, cx: &mut Context<Self>) -> AnyElement {
-        let open_model = self.model.clone();
-        let open_focus = self.focus.clone();
-        let open_map = Button::new("pw-home-open-map")
-            .ghost()
-            .h(px(34.0))
-            .tab_stop(false)
-            .icon(
-                Icon::default()
-                    .path("icons/file-image.svg")
-                    .w(px(15.0))
-                    .h(px(15.0))
-                    .text_color(cx.theme().muted_foreground),
-            )
-            .label(pw_i18n::t("home.open_map"))
-            .tooltip(pw_i18n::t("home.open_map.tooltip"))
-            .accessibility_label(pw_i18n::t("home.open_map.label"))
-            .on_click(move |_, window, cx| {
-                open_model.update(cx, |model, cx| {
-                    model.home_choose_path(PathTarget::OpenMap, cx)
-                });
-                window.focus(&open_focus, cx);
-            })
-            .into_any_element();
-
         let import_model = self.model.clone();
         let import_focus = self.focus.clone();
         let import = Button::new("pw-home-import-image")
@@ -1778,25 +1757,25 @@ impl DmView {
                 ("notes", &count_label(opened.notes, "home.count.note")),
             ],
         );
-        let reveal_model = self.model.clone();
-        let reveal_path = opened.path.clone();
-        let reveal = Button::new("pw-home-reveal-campaign")
+        let close_model = self.model.clone();
+        let close_focus = self.focus.clone();
+        let close = Button::new("pw-home-close-campaign")
             .ghost()
-            .h(px(26.0))
+            .w(px(34.0))
+            .h(px(34.0))
+            .tab_stop(false)
             .icon(
                 Icon::default()
-                    .path("icons/folder-open.svg")
-                    .w(px(13.0))
-                    .h(px(13.0))
+                    .path("icons/book-x.svg")
+                    .w(px(15.0))
+                    .h(px(15.0))
                     .text_color(cx.theme().muted_foreground),
             )
-            .label(pw_i18n::t("home.reveal"))
-            .tooltip(pw_i18n::t("home.reveal"))
-            .accessibility_label(pw_i18n::t("home.reveal.campaign.label"))
-            .on_click(move |_, _, cx| {
-                reveal_model.update(cx, |model, cx| {
-                    model.reveal_in_file_manager(reveal_path.clone(), cx);
-                });
+            .tooltip(pw_i18n::t("home.close_campaign.tooltip"))
+            .accessibility_label(pw_i18n::t("home.close_campaign.label"))
+            .on_click(move |_, window, cx| {
+                close_model.update(cx, |model, cx| model.home_close_campaign(cx));
+                window.focus(&close_focus, cx);
             })
             .into_any_element();
         div()
@@ -1829,15 +1808,7 @@ impl DmView {
                             .text_color(cx.theme().muted_foreground)
                             .truncate()
                             .child(meta),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(11.0))
-                            .text_color(cx.theme().muted_foreground)
-                            .truncate()
-                            .child(opened.folder.clone()),
-                    )
-                    .child(div().mt(px(2.0)).child(reveal)),
+                    ),
             )
             .child(
                 div()
@@ -1845,8 +1816,8 @@ impl DmView {
                     .items_center()
                     .gap(px(8.0))
                     .flex_shrink_0()
-                    .child(open_map)
-                    .child(import),
+                    .child(import)
+                    .child(close),
             )
             .into_any_element()
     }
@@ -2122,9 +2093,12 @@ impl DmView {
             )
             .tooltip(pw_i18n::t_args("home.more_actions", &[("name", &map.name)]))
             .accessibility_label(pw_i18n::t_args("home.more_actions", &[("name", &map.name)]))
-            .on_click(move |_, _, cx| {
+            .on_click(move |event, _, cx| {
+                cx.stop_propagation();
+                let at = event.position();
+                let at = (at.x.as_f32(), at.y.as_f32());
                 menu_model.update(cx, |model, cx| {
-                    model.app.home_open_map_menu(row);
+                    model.app.home_open_map_menu_at(row, at);
                     cx.notify();
                 });
             })
@@ -2159,9 +2133,11 @@ impl DmView {
                     model.home_open(cx);
                 });
             })
-            .on_mouse_down(MouseButton::Right, move |_, _, cx| {
+            .on_mouse_down(MouseButton::Right, move |event, _, cx| {
+                cx.stop_propagation();
+                let at = (event.position.x.as_f32(), event.position.y.as_f32());
                 right_model.update(cx, |model, cx| {
-                    model.app.home_open_map_menu(row);
+                    model.app.home_open_map_menu_at(row, at);
                     cx.notify();
                 });
             })
@@ -2488,24 +2464,37 @@ impl DmView {
                     cx.notify();
                 });
             });
-        let (left, top) = match menu {
-            crate::HomeMenu::Campaign { index } => {
-                (HOME_SIDEBAR - 8.0, 60.0 + 56.0 + index as f32 * 54.0 + 4.0)
-            }
-            crate::HomeMenu::Map { row } => {
-                let logical_width = self.model.read(cx).last_logical.0;
-                let content = (logical_width - HOME_SIDEBAR - 2.0 * HOME_PAD).max(MAP_CARD_WIDTH);
-                let columns =
-                    (((content + 14.0) / (MAP_CARD_WIDTH + 14.0)).floor() as usize).max(1);
-                let position = snapshot
-                    .maps
-                    .iter()
-                    .position(|map| map.row == row)
-                    .unwrap_or(0);
-                (
-                    HOME_SIDEBAR + HOME_PAD + (position % columns) as f32 * (MAP_CARD_WIDTH + 14.0),
-                    60.0 + 20.0 + 78.0 + 16.0 + 36.0 + 16.0 + (position / columns) as f32 * 182.0,
-                )
+        let (left, top) = {
+            let window = self.model.read(cx).last_logical;
+            match menu {
+                crate::HomeMenu::Campaign { index } => {
+                    let fallback = (HOME_SIDEBAR + 4.0, 60.0 + 56.0 + index as f32 * 54.0 + 4.0);
+                    menu_origin(snapshot.menu_at, fallback, window, (240.0, 220.0))
+                }
+                crate::HomeMenu::Map { row } => {
+                    let logical_width = window.0;
+                    let content =
+                        (logical_width - HOME_SIDEBAR - 2.0 * HOME_PAD).max(MAP_CARD_WIDTH);
+                    let columns =
+                        (((content + 14.0) / (MAP_CARD_WIDTH + 14.0)).floor() as usize).max(1);
+                    let position = snapshot
+                        .maps
+                        .iter()
+                        .position(|map| map.row == row)
+                        .unwrap_or(0);
+                    let fallback = (
+                        HOME_SIDEBAR
+                            + HOME_PAD
+                            + (position % columns) as f32 * (MAP_CARD_WIDTH + 14.0),
+                        60.0 + 20.0
+                            + 78.0
+                            + 16.0
+                            + 36.0
+                            + 16.0
+                            + (position / columns) as f32 * 182.0,
+                    );
+                    menu_origin(snapshot.menu_at, fallback, window, (240.0, 220.0))
+                }
             }
         };
         let body = match menu {
@@ -2536,6 +2525,7 @@ impl DmView {
         let reveal_model = model.clone();
         let rename_model = model.clone();
         let delete_model = model.clone();
+        let close_model = model.clone();
         let (name, path) = snapshot
             .campaigns
             .get(index)
@@ -2557,6 +2547,22 @@ impl DmView {
                 });
             },
         );
+        let close = (snapshot.opened == Some(index)).then(|| {
+            menu_item(
+                ("pw-home-menu-close-campaign", index),
+                "icons/x.svg",
+                pw_i18n::t("home.close_campaign"),
+                Some(pw_i18n::t("home.close_campaign.tooltip").to_string()),
+                false,
+                cx,
+                move |_, _, cx| {
+                    close_model.update(cx, |model, cx| {
+                        model.home_close_campaign(cx);
+                        cx.notify();
+                    });
+                },
+            )
+        });
         let import = menu_item(
             ("pw-home-menu-import", index),
             "icons/image-plus.svg",
@@ -2617,9 +2623,13 @@ impl DmView {
             },
         );
         let mut body = menu_panel(cx);
-        for item in [open, import, reveal] {
-            body = body.child(item);
+        if snapshot.opened != Some(index) {
+            body = body.child(open);
         }
+        if let Some(close) = close {
+            body = body.child(close);
+        }
+        body = body.child(import).child(reveal);
         body = body.child(menu_separator());
         body.child(rename)
             .child(delete)
@@ -2734,7 +2744,11 @@ impl DmView {
             .into_any_element()
     }
 
-    /// The bottom row: what the arrows mean right now, and the keys.
+    /// The bottom row: what the pointer and keys mean right now.
+    ///
+    /// The shortcuts themselves live in the controls' tooltips and in the
+    /// menu bar; a status bar that repeats every keycap is noise in a dim
+    /// room. It keeps only the sentence that says where the DM is.
     fn home_hint(&self, snapshot: &HomeSnapshot, cx: &App) -> AnyElement {
         let context = match (snapshot.opened_line.is_some(), snapshot.focus) {
             // Nothing to choose yet: the keys on the right are the whole
@@ -2750,27 +2764,12 @@ impl DmView {
             ),
             (true, HomeFocus::Cards) => pw_i18n::t("home.hint.maps").to_string(),
         };
-        let mut keys = div()
-            .flex()
-            .items_center()
-            .gap(px(12.0))
-            .child(hint_item("Tab", pw_i18n::t("home.hint.next"), cx))
-            .child(hint_item("Enter", pw_i18n::t("home.hint.open"), cx))
-            .child(hint_item("N", pw_i18n::t("home.hint.new"), cx))
-            .child(hint_item("O", pw_i18n::t("home.hint.open_map"), cx))
-            .child(hint_item("I", pw_i18n::t("home.hint.import"), cx))
-            .child(hint_item(",", pw_i18n::t("home.hint.settings"), cx));
-        if snapshot.opened_line.is_some() {
-            keys = keys.child(hint_item("Esc", pw_i18n::t("home.hint.close"), cx));
-        }
-        keys = keys.child(hint_item("Q", pw_i18n::t("home.hint.quit"), cx));
 
         div()
             .h(px(32.0))
             .flex_shrink_0()
             .flex()
             .items_center()
-            .justify_between()
             .gap(px(16.0))
             .px(px(20.0))
             .border_t_1()
@@ -2781,7 +2780,6 @@ impl DmView {
                     .text_color(cx.theme().muted_foreground)
                     .child(context),
             )
-            .child(keys)
             .into_any_element()
     }
 
@@ -2822,7 +2820,27 @@ fn decode_preview(path: &Path) -> Option<Arc<RenderImage>> {
 
 #[cfg(test)]
 mod formatting_tests {
-    use super::{count_label, initials, note_excerpt, plain_excerpt};
+    use super::{count_label, initials, menu_origin, note_excerpt, plain_excerpt};
+
+    #[test]
+    fn a_menu_opens_at_the_pointer_and_stays_inside_the_window() {
+        let window = (1280.0, 720.0);
+        let size = (240.0, 220.0);
+        assert_eq!(
+            menu_origin(Some((500.0, 300.0)), (0.0, 0.0), window, size),
+            (500.0, 300.0),
+            "a press with room opens under the pointer"
+        );
+        assert_eq!(
+            menu_origin(None, (12.0, 34.0), window, size),
+            (12.0, 34.0),
+            "a keyboard menu uses the anchor it was given"
+        );
+        let (left, top) = menu_origin(Some((1270.0, 710.0)), (0.0, 0.0), window, size);
+        assert_eq!((left, top), (1280.0 - 240.0 - 8.0, 720.0 - 220.0 - 8.0));
+        let (left, top) = menu_origin(Some((1.0, 1.0)), (0.0, 0.0), window, size);
+        assert_eq!((left, top), (8.0, 8.0), "the menu keeps its margin");
+    }
 
     #[test]
     fn a_note_preview_skips_its_own_title_and_reads_wikilinks_as_words() {
@@ -2856,5 +2874,82 @@ mod formatting_tests {
         assert_eq!(initials("Rowan"), "R");
         assert_eq!(initials("The Hollow King"), "TK");
         assert_eq!(initials("  "), "");
+    }
+}
+
+#[cfg(test)]
+mod interaction_tests {
+    use super::*;
+    use gpui_kit::{point, size, TestAppContext};
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    /// A row with an overflow button inside it, the shape the campaign row
+    /// and the map card use: the row opens the thing, the button opens the
+    /// menu. The button's press must not also be the row's.
+    struct RowProbe {
+        row_opened: Rc<Cell<bool>>,
+        menu_opened: Rc<Cell<bool>>,
+    }
+
+    impl Render for RowProbe {
+        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+            let row_opened = self.row_opened.clone();
+            let menu_opened = self.menu_opened.clone();
+            div()
+                .id("pw-probe-row")
+                .w(px(300.0))
+                .h(px(60.0))
+                .p(px(8.0))
+                .debug_selector(|| "pw-probe-row".into())
+                .on_click(move |_, _, _| row_opened.set(true))
+                .child(
+                    Button::new("pw-probe-row-more")
+                        .w(px(32.0))
+                        .h(px(32.0))
+                        .debug_selector(|| "pw-probe-row-more".into())
+                        .label("...")
+                        .on_click(move |_, _, cx| {
+                            cx.stop_propagation();
+                            menu_opened.set(true);
+                        }),
+                )
+        }
+    }
+
+    #[::core::prelude::v1::test]
+    fn a_row_menu_press_does_not_open_the_row() {
+        let mut app_cx = TestAppContext::single();
+        app_cx.update(gpui_kit::init);
+        let row_opened = Rc::new(Cell::new(false));
+        let menu_opened = Rc::new(Cell::new(false));
+        let (_view, cx) = app_cx.add_window_view({
+            let row_opened = row_opened.clone();
+            let menu_opened = menu_opened.clone();
+            move |_window, _cx| RowProbe {
+                row_opened,
+                menu_opened,
+            }
+        });
+        cx.simulate_resize(size(px(320.0), px(120.0)));
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+        });
+
+        let more = cx
+            .debug_bounds("pw-probe-row-more")
+            .expect("the overflow button");
+        cx.simulate_click(more.center(), Default::default());
+        cx.run_until_parked();
+        assert!(menu_opened.get(), "the overflow button opened its menu");
+        assert!(
+            !row_opened.get(),
+            "the same press must not open the row behind it"
+        );
+
+        cx.simulate_click(point(px(4.0), px(4.0)), Default::default());
+        cx.run_until_parked();
+        assert!(row_opened.get(), "a press on the row still opens it");
     }
 }

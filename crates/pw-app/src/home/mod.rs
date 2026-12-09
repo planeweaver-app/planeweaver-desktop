@@ -263,6 +263,12 @@ pub struct HomeState {
     pub form: CampaignForm,
     /// Which overflow menu is open, when one is.
     pub menu: Option<HomeMenu>,
+    /// Where the pointer was when the menu opened, in window coordinates.
+    ///
+    /// A menu opened from the pointer belongs under the pointer; one opened
+    /// from the keyboard has no pointer to follow and the shell anchors it to
+    /// the row or card it belongs to.
+    pub menu_at: Option<(f32, f32)>,
     /// The confirmation in front, when one is.
     pub confirm: Option<HomeConfirm>,
     /// The rename form's draft, when it is in front.
@@ -278,6 +284,9 @@ pub struct HomeState {
     /// The next dialog request's id, so a late answer from an old dialog is
     /// ignored instead of acting on a newer request.
     next_path_id: u64,
+    /// How many times the refresh control was pressed. The number keys the
+    /// spin animation, so a new press starts a new one.
+    pub refresh_count: u64,
 }
 
 impl HomeState {
@@ -301,11 +310,13 @@ impl HomeState {
             path: None,
             form: CampaignForm::default(),
             menu: None,
+            menu_at: None,
             confirm: None,
             rename: None,
             missing_campaign: None,
             action: 0,
             next_path_id: 0,
+            refresh_count: 0,
         };
         home.refresh();
         home
@@ -325,6 +336,15 @@ impl HomeState {
                 home
             }
         }
+    }
+
+    /// Scan the roots again because the DM pressed the refresh control.
+    ///
+    /// The count is what the shell keys the spin animation on: a scan that
+    /// happens for another reason (an import, a rename) does not spin.
+    pub fn refresh_pressed(&mut self) {
+        self.refresh_count = self.refresh_count.wrapping_add(1);
+        self.refresh();
     }
 
     /// Scan the roots again and rebuild the flat row list.
@@ -469,6 +489,7 @@ impl HomeState {
         self.opened = Some(path);
         self.missing_campaign = None;
         self.menu = None;
+        self.menu_at = None;
         self.confirm = None;
         self.rename = None;
         self.campaign_selection = index;
@@ -498,6 +519,7 @@ impl HomeState {
         }
         self.missing_campaign = None;
         self.menu = None;
+        self.menu_at = None;
         self.confirm = None;
         self.rename = None;
         self.rows.clear();
@@ -607,11 +629,24 @@ impl HomeState {
     }
 
     /// Open one campaign's overflow menu, when it is in the list.
+    ///
+    /// This is the keyboard's way in: it has no pointer, so the shell anchors
+    /// the menu to the row. The pointer calls [`Self::open_campaign_menu_at`].
     pub fn open_campaign_menu(&mut self, index: usize) -> bool {
+        self.open_campaign_menu_inner(index, None)
+    }
+
+    /// Open one campaign's overflow menu under the pointer.
+    pub fn open_campaign_menu_at(&mut self, index: usize, at: (f32, f32)) -> bool {
+        self.open_campaign_menu_inner(index, Some(at))
+    }
+
+    fn open_campaign_menu_inner(&mut self, index: usize, at: Option<(f32, f32)>) -> bool {
         if index >= self.index.campaigns.len() {
             return false;
         }
         self.menu = Some(HomeMenu::Campaign { index });
+        self.menu_at = at;
         self.confirm = None;
         self.rename = None;
         true
@@ -619,10 +654,20 @@ impl HomeState {
 
     /// Open one map card's overflow menu.
     pub fn open_map_menu(&mut self, row: HomeRow) -> bool {
+        self.open_map_menu_inner(row, None)
+    }
+
+    /// Open one map card's overflow menu under the pointer.
+    pub fn open_map_menu_at(&mut self, row: HomeRow, at: (f32, f32)) -> bool {
+        self.open_map_menu_inner(row, Some(at))
+    }
+
+    fn open_map_menu_inner(&mut self, row: HomeRow, at: Option<(f32, f32)>) -> bool {
         if self.map(row).is_none() {
             return false;
         }
         self.menu = Some(HomeMenu::Map { row });
+        self.menu_at = at;
         self.confirm = None;
         self.rename = None;
         true
@@ -631,16 +676,18 @@ impl HomeState {
     /// Dismiss whichever menu is open.
     pub fn close_menu(&mut self) {
         self.menu = None;
+        self.menu_at = None;
     }
 
-    /// Which top-bar action the keyboard is on: 0 Settings, 1 New campaign.
+    /// Which top-bar action the keyboard is on: 0 New campaign, 1 Open map,
+    /// 2 Settings.
     pub fn action(&self) -> usize {
-        self.action.min(1)
+        self.action.min(2)
     }
 
-    /// Move between the top bar's two controls.
+    /// Move between the top bar's three controls.
     pub fn move_action(&mut self, delta: isize) {
-        let next = (self.action() as isize + delta).rem_euclid(2) as usize;
+        let next = (self.action() as isize + delta).rem_euclid(3) as usize;
         self.action = next;
     }
 
@@ -659,6 +706,7 @@ impl HomeState {
             name: map.name.clone(),
         });
         self.menu = None;
+        self.menu_at = None;
         self.rename = None;
         self.error = None;
         true
@@ -675,6 +723,7 @@ impl HomeState {
             typed: String::new(),
         });
         self.menu = None;
+        self.menu_at = None;
         self.rename = None;
         self.error = None;
         true
@@ -705,6 +754,7 @@ impl HomeState {
             error: None,
         });
         self.menu = None;
+        self.menu_at = None;
         self.confirm = None;
         self.error = None;
         true
@@ -959,6 +1009,7 @@ impl HomeState {
         self.missing_campaign = None;
         self.confirm = None;
         self.menu = None;
+        self.menu_at = None;
         self.refresh();
         let message = pw_i18n::t_args("home.notice.trashed_system", &[("name", &report.name)]);
         self.notice = Some(message.clone());
@@ -1309,11 +1360,13 @@ mod tests {
             path: None,
             form: CampaignForm::default(),
             menu: None,
+            menu_at: None,
             confirm: None,
             rename: None,
             missing_campaign: None,
             action: 0,
             next_path_id: 0,
+            refresh_count: 0,
         };
         home.move_selection(-1);
         assert_eq!(home.selection, 1);

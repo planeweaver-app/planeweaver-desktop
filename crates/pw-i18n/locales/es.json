@@ -549,6 +549,10 @@
     "tool.token.title": "Ficha",
     "tool.viewport.name": "vista de jugadores",
     "tool.viewport.title": "Vista de jugadores",
-    "tool.whole_map": "Mapa completo"
+    "tool.whole_map": "Mapa completo",
+    "home.close_campaign": "Cerrar campaña",
+    "home.close_campaign.tooltip": "Cierra esta campaña y vuelve a la lista (Esc)",
+    "home.close_campaign.label": "Cerrar la campaña abierta",
+    "home.welcome.no_campaigns.lead": "Una campaña es una carpeta con tus mapas. Crea una o trae una carpeta de imágenes como la primera."
   }
 }
