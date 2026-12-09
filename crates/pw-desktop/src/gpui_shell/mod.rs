@@ -520,6 +520,27 @@ pub fn run(args: Args) -> Result<(), String> {
                 .detach();
             }
 
+            // Proof hook: close the full-window Settings screen after the
+            // window has settled, so a picture can show what Back returns
+            // to. Off unless asked for.
+            if let Some(value) = std::env::var("PLANEWEAVER_GPUI_SETTINGS_BACK_AT_MS")
+                .ok()
+                .filter(|value| !value.trim().is_empty())
+            {
+                let after = value.parse::<u64>().unwrap_or(1200);
+                let back_model = model.clone();
+                cx.spawn(async move |cx| {
+                    cx.background_executor()
+                        .timer(Duration::from_millis(after))
+                        .await;
+                    back_model.update(cx, |model, cx| {
+                        model.app.close_settings();
+                        cx.notify();
+                    });
+                })
+                .detach();
+            }
+
             // The players' view without the Share proof: switch the DM window
             // to the players' preview after it has settled.
             if let Ok(value) = std::env::var("PLANEWEAVER_GPUI_PREVIEW_AT_MS") {
