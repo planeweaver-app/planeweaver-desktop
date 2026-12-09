@@ -148,6 +148,9 @@ pub fn remove_folder(
     campaign: &Campaign,
     folder: &str,
 ) -> Result<usize, String> {
+    if !campaign.folders.iter().any(|name| name == folder) {
+        return Err(format!("{folder:?} is not a category of this campaign"));
+    }
     let directory = campaign.maps_dir.join(folder);
     if !directory.is_dir() {
         return Err(format!("{} is not a category folder", directory.display()));
@@ -348,6 +351,10 @@ mod tests {
         let (_temp, library) = campaign("missing");
         let tomb = rescan(&library);
         assert!(remove_folder(&library, &tomb, "Nowhere").is_err());
+        assert!(
+            remove_folder(&library, &tomb, "../Tomb").is_err(),
+            "a path is never a category name"
+        );
 
         // A non-map file in the folder means the directory is not empty after
         // the maps move; the folder stays and the error names it.
