@@ -171,6 +171,24 @@ pub(crate) fn prepare_app(args: Args) -> crate::App {
             _ => {}
         }
     }
+    // Proof hooks for the Maps tab's categories: edit mode, the open
+    // new-category form, and a folded category, so the captures do not
+    // depend on a pointer.
+    if start_at_home {
+        if std::env::var("PLANEWEAVER_GPUI_CATEGORIES_EDIT").is_ok_and(|value| value != "0") {
+            app.home_set_categories_editing(true);
+        }
+        if std::env::var("PLANEWEAVER_GPUI_CATEGORIES_NEW").is_ok_and(|value| value != "0") {
+            app.home_set_categories_editing(true);
+            app.home_set_new_category_open(true);
+        }
+        if let Ok(value) = std::env::var("PLANEWEAVER_GPUI_CATEGORIES_COLLAPSED") {
+            for name in value.split(',').filter(|name| !name.is_empty()) {
+                app.home_toggle_category(Some(name));
+            }
+        }
+    }
+
     announce(&app);
 
     // `--maps` with no map image opens the library; there is no map to

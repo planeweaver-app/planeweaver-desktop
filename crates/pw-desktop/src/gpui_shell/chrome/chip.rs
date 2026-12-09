@@ -38,7 +38,13 @@ pub(crate) fn return_to_home(app: &mut crate::App) {
 /// brand tile that used to sit between the two was 42 points plus a gap, so
 /// removing it gives the name those 52 points back; the column still
 /// truncates rather than clipping the card.
-fn identity_row(name: String, meta: String, back: impl IntoElement, cx: &App) -> impl IntoElement {
+fn identity_row(
+    name: String,
+    meta: String,
+    icon: Option<Arc<RenderImage>>,
+    back: impl IntoElement,
+    cx: &App,
+) -> impl IntoElement {
     div()
         .w_full()
         .flex()
@@ -46,6 +52,25 @@ fn identity_row(name: String, meta: String, back: impl IntoElement, cx: &App) ->
         .gap(px(IDENTITY_GAP))
         .px(px(IDENTITY_PAD))
         .child(back)
+        .when_some(icon, |row, icon| {
+            row.child(
+                div()
+                    .w(px(32.0))
+                    .h(px(32.0))
+                    .flex_shrink_0()
+                    .rounded(px(6.0))
+                    .overflow_hidden()
+                    .bg(cx.theme().muted)
+                    .border_1()
+                    .border_color(cx.theme().border)
+                    .debug_selector(|| "pw-identity-icon".into())
+                    .child(
+                        img(ImageSource::Render(icon))
+                            .object_fit(ObjectFit::Cover)
+                            .size_full(),
+                    ),
+            )
+        })
         .child(
             div()
                 .flex()
@@ -75,7 +100,7 @@ fn identity_row(name: String, meta: String, back: impl IntoElement, cx: &App) ->
 }
 
 impl DmView {
-    pub(crate) fn identity_chip(&self, model: &Entity<Model>, cx: &App) -> AnyElement {
+    pub(crate) fn identity_chip(&mut self, model: &Entity<Model>, cx: &App) -> AnyElement {
         let (name, meta) = {
             let model = model.read(cx);
             let (width, height) = model.app.document.size();
@@ -97,6 +122,14 @@ impl DmView {
                 ),
             )
         };
+        let icon_path = model
+            .read(cx)
+            .app
+            .library_campaign
+            .as_ref()
+            .map(pw_app::home::icon_path)
+            .filter(|path| path.is_file());
+        let icon = icon_path.and_then(|path| self.campaign_icon(&path, cx));
         let layout = self.hud_layout(cx);
         let home_model = model.clone();
         let back = Button::new("pw-home")
@@ -136,7 +169,7 @@ impl DmView {
             .flex()
             .flex_col()
             .justify_center()
-            .child(identity_row(name, meta, back, cx))
+            .child(identity_row(name, meta, icon, back, cx))
             .into_any_element()
     }
 }
@@ -160,6 +193,7 @@ mod tests {
                 .child(identity_row(
                     "The Sunken Cathedral of Saint Veyra".to_string(),
                     "2100 × 1400 · fog 2100 × 1400".to_string(),
+                    None,
                     div().debug_selector(|| "pw-identity-back".into()).child(
                         Button::new("pw-probe-back")
                             .ghost()

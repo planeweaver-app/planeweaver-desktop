@@ -146,6 +146,237 @@ impl App {
         }
     }
 
+    /// Turn category editing on or off.
+    pub fn home_set_categories_editing(&mut self, editing: bool) {
+        if let Some(home) = self.home.as_mut() {
+            home.set_categories_editing(editing);
+        }
+    }
+
+    /// Fold or unfold one category, or the top-level group.
+    pub fn home_toggle_category(&mut self, folder: Option<&str>) {
+        if let Some(home) = self.home.as_mut() {
+            home.toggle_category(folder);
+        }
+    }
+
+    /// Show or hide the new-category field.
+    pub fn home_set_new_category_open(&mut self, open: bool) {
+        if let Some(home) = self.home.as_mut() {
+            home.set_new_category_open(open);
+        }
+    }
+
+    /// Create a category folder in the open campaign and put it last.
+    pub fn home_create_category(&mut self, name: &str) -> Result<(), String> {
+        let campaign = self
+            .home
+            .as_ref()
+            .and_then(HomeState::opened_campaign)
+            .cloned()
+            .ok_or_else(|| pw_i18n::t("home.error.open_campaign").to_string())?;
+        let library = self
+            .campaign_library
+            .as_ref()
+            .ok_or_else(|| pw_i18n::t("library.error.not_loaded").to_string())?
+            .clone();
+        let created = match super::categories::create_folder(&library, &campaign, name) {
+            Ok(created) => created,
+            Err(error) => {
+                return Err(self.home_fail(pw_i18n::t_args(
+                    "home.error.category",
+                    &[("reason", &error)],
+                )))
+            }
+        };
+        if let Some(home) = self.home.as_mut() {
+            home.set_categories_editing(true);
+            home.set_new_category_open(false);
+            home.collapsed_categories
+                .retain(|folder| folder != &created);
+            home.notice = Some(pw_i18n::t_args(
+                "home.notice.category_created",
+                &[("category", &created)],
+            ));
+            home.error = None;
+            home.refresh();
+        }
+        Ok(())
+    }
+
+    /// Move a category to another place in the order.
+    pub fn home_reorder_categories(&mut self, from: usize, to: usize) -> Result<(), String> {
+        let campaign = self
+            .home
+            .as_ref()
+            .and_then(HomeState::opened_campaign)
+            .cloned()
+            .ok_or_else(|| pw_i18n::t("home.error.open_campaign").to_string())?;
+        if let Err(error) = super::categories::reorder(&campaign, from, to) {
+            return Err(self.home_fail(pw_i18n::t_args(
+                "home.error.category",
+                &[("reason", &error)],
+            )));
+        }
+        if let Some(home) = self.home.as_mut() {
+            home.error = None;
+            home.refresh();
+        }
+        Ok(())
+    }
+
+    /// Delete a category: its maps move to the top level, never to the trash.
+    pub fn home_delete_category(&mut self, folder: &str) -> Result<usize, String> {
+        let campaign = self
+            .home
+            .as_ref()
+            .and_then(HomeState::opened_campaign)
+            .cloned()
+            .ok_or_else(|| pw_i18n::t("home.error.open_campaign").to_string())?;
+        let library = self
+            .campaign_library
+            .as_ref()
+            .ok_or_else(|| pw_i18n::t("library.error.not_loaded").to_string())?
+            .clone();
+        let moved = match super::categories::remove_folder(&library, &campaign, folder) {
+            Ok(moved) => moved,
+            Err(error) => {
+                return Err(self.home_fail(pw_i18n::t_args(
+                    "home.error.category",
+                    &[("reason", &error)],
+                )))
+            }
+        };
+        if let Some(home) = self.home.as_mut() {
+            home.collapsed_categories.retain(|name| name != folder);
+            home.notice = Some(if moved == 0 {
+                pw_i18n::t_args(
+                    "home.notice.category_deleted_empty",
+                    &[("category", folder)],
+                )
+            } else {
+                pw_i18n::t_args(
+                    "home.notice.category_deleted",
+                    &[("category", folder), ("count", &moved.to_string())],
+                )
+            });
+            home.error = None;
+            home.refresh();
+        }
+        Ok(moved)
+    }
+
+    /// Move one map into a category, or back to the top level.
+    pub fn home_move_map_to_category(
+        &mut self,
+        path: &Path,
+        folder: Option<&str>,
+    ) -> Result<(), String> {
+        let campaign = self
+            .home
+            .as_ref()
+            .and_then(|home| {
+                home.campaigns()
+                    .iter()
+                    .find(|campaign| {
+                        campaign
+                            .maps
+                            .iter()
+                            .any(|map| crate::same_path(&map.path, path))
+                    })
+                    .cloned()
+            })
+            .ok_or_else(|| pw_i18n::t("home.error.campaign_gone").to_string())?;
+        let library = self
+            .campaign_library
+            .as_ref()
+            .ok_or_else(|| pw_i18n::t("library.error.not_loaded").to_string())?
+            .clone();
+        let name = campaign
+            .maps
+            .iter()
+            .find(|map| crate::same_path(&map.path, path))
+            .map(|map| map.name.clone())
+            .unwrap_or_default();
+        let destination = match super::categories::move_map(&library, &campaign, path, folder) {
+            Ok(destination) => destination,
+            Err(error) => {
+                return Err(self.home_fail(pw_i18n::t_args(
+                    "home.error.category",
+                    &[("reason", &error)],
+                )))
+            }
+        };
+        if let Some(home) = self.home.as_mut() {
+            home.notice = Some(match folder {
+                Some(folder) => pw_i18n::t_args(
+                    "home.notice.map_moved",
+                    &[("name", &name), ("category", folder)],
+                ),
+                None => pw_i18n::t_args("home.notice.map_moved_top", &[("name", &name)]),
+            });
+            home.error = None;
+            home.refresh();
+        }
+        self.home_select_path(&destination);
+        Ok(())
+    }
+
+    /// Choose or replace one campaign's icon.
+    pub fn home_set_campaign_icon(
+        &mut self,
+        index: usize,
+        source: &Path,
+    ) -> Result<String, String> {
+        let campaign = self
+            .home
+            .as_ref()
+            .and_then(|home| home.campaigns().get(index))
+            .cloned()
+            .ok_or_else(|| pw_i18n::t("home.error.campaign_gone").to_string())?;
+        if let Err(reason) = super::icon::set_icon(&campaign, source) {
+            return Err(self.home_fail(pw_i18n::t_args("home.error.icon", &[("reason", &reason)])));
+        }
+        if let Some(home) = self.home.as_mut() {
+            home.notice = Some(pw_i18n::t_args(
+                "home.notice.icon_set",
+                &[("name", &campaign.name)],
+            ));
+            home.error = None;
+            home.refresh();
+        }
+        Ok(campaign.name)
+    }
+
+    /// Remove one campaign's icon.
+    pub fn home_clear_campaign_icon(&mut self, index: usize) -> Result<String, String> {
+        let campaign = self
+            .home
+            .as_ref()
+            .and_then(|home| home.campaigns().get(index))
+            .cloned()
+            .ok_or_else(|| pw_i18n::t("home.error.campaign_gone").to_string())?;
+        let removed = match super::icon::clear_icon(&campaign) {
+            Ok(removed) => removed,
+            Err(reason) => {
+                return Err(
+                    self.home_fail(pw_i18n::t_args("home.error.icon", &[("reason", &reason)]))
+                )
+            }
+        };
+        if removed {
+            if let Some(home) = self.home.as_mut() {
+                home.notice = Some(pw_i18n::t_args(
+                    "home.notice.icon_removed",
+                    &[("name", &campaign.name)],
+                ));
+                home.error = None;
+                home.refresh();
+            }
+        }
+        Ok(campaign.name)
+    }
+
     /// Show one of the open campaign's collections.
     pub fn home_set_section(&mut self, section: HomeSection) {
         if let Some(home) = self.home.as_mut() {
@@ -539,6 +770,10 @@ impl App {
                 self.finish_home_action(result)
             }
             PathTarget::OpenMap => self.home_open_path(path),
+            PathTarget::CampaignIcon(index) => {
+                let result = self.home_set_campaign_icon(index, path);
+                self.finish_home_action(result)
+            }
         }
     }
 
@@ -636,6 +871,15 @@ impl App {
             return Err("the system dialog is not asking for a path".to_string());
         };
         self.home_path_chosen(id, &path)
+    }
+
+    /// Put a failed start-screen action in the status line as well as
+    /// returning it, so a button that ignores the Result still shows why.
+    fn home_fail(&mut self, error: String) -> String {
+        if let Some(home) = self.home.as_mut() {
+            home.error = Some(error.clone());
+        }
+        error
     }
 
     fn finish_home_action(&mut self, result: Result<String, String>) -> Result<(), String> {
@@ -1068,6 +1312,86 @@ mod tests {
             selection,
             "and the map the DM was on is still selected"
         );
+    }
+
+    #[test]
+    fn categories_are_folders_and_a_move_moves_the_file() {
+        let (mut app, _temp) = home();
+        assert!(app.home_open_campaign(0));
+        app.home_create_category("Ruins")
+            .expect("create a category");
+        let campaign = app.home().unwrap().opened_campaign().cloned().unwrap();
+        assert!(campaign.maps_dir.join("Ruins").is_dir());
+        assert_eq!(
+            app.home().unwrap().ordered_folders(),
+            vec!["Ruins"],
+            "a new category is in the order"
+        );
+
+        let map = campaign.maps.first().unwrap().clone();
+        app.home_move_map_to_category(&map.path, Some("Ruins"))
+            .expect("move the map");
+        assert!(campaign.maps_dir.join("Ruins/crypt.png").is_file());
+        assert!(!map.path.exists());
+        let campaign = app.home().unwrap().opened_campaign().cloned().unwrap();
+        assert_eq!(
+            campaign
+                .maps
+                .iter()
+                .find(|candidate| candidate.name == "crypt")
+                .unwrap()
+                .folder
+                .as_deref(),
+            Some("Ruins")
+        );
+
+        app.home_reorder_categories(0, 0).expect("a no-op reorder");
+        app.home_create_category("Caves").expect("second category");
+        app.home_reorder_categories(1, 0).expect("move Caves first");
+        assert_eq!(
+            app.home().unwrap().ordered_folders(),
+            vec!["Caves", "Ruins"]
+        );
+
+        let moved = app.home_delete_category("Ruins").expect("delete Ruins");
+        assert_eq!(moved, 1);
+        assert!(!campaign.maps_dir.join("Ruins").exists());
+        assert!(
+            campaign.maps_dir.join("crypt.png").is_file(),
+            "the map is at the top"
+        );
+        assert_eq!(
+            app.home().unwrap().ordered_folders(),
+            vec!["Caves"],
+            "the deleted category leaves the order"
+        );
+    }
+
+    #[test]
+    fn a_campaign_icon_is_written_and_cleared() {
+        let (mut app, _temp) = home();
+        let source_dir = TempDir::new("icon-source");
+        let source = source_dir.path().join("crest.png");
+        image::RgbaImage::from_raw(8, 8, vec![200; 8 * 8 * 4])
+            .unwrap()
+            .save(&source)
+            .unwrap();
+        app.home_set_campaign_icon(0, &source)
+            .expect("set the icon");
+        let campaign = app.home().unwrap().campaigns()[0].clone();
+        assert!(crate::home::has_icon(&campaign));
+        assert!(crate::home::icon_path(&campaign).is_file());
+        assert!(app
+            .home()
+            .unwrap()
+            .notice
+            .as_deref()
+            .is_some_and(|notice| notice.contains("Tomb")));
+
+        app.home_clear_campaign_icon(0).expect("clear the icon");
+        let campaign = app.home().unwrap().campaigns()[0].clone();
+        assert!(!crate::home::has_icon(&campaign));
+        assert!(!crate::home::icon_path(&campaign).exists());
     }
 
     #[test]

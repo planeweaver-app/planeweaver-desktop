@@ -40,6 +40,11 @@ pub(crate) struct DmView {
     /// few kilobytes, and `None` remembers a preview that will not decode so
     /// the frame does not try it again.
     pub(crate) home_thumbs: HashMap<std::path::PathBuf, Option<Arc<RenderImage>>>,
+    /// Campaign icons decoded once, keyed by their file path and the file's
+    /// modification time. A replaced icon is decoded again; a file that will
+    /// not decode is `None`, so the fallback is not retried every frame.
+    pub(crate) campaign_icons:
+        HashMap<std::path::PathBuf, (Option<std::time::SystemTime>, Option<Arc<RenderImage>>)>,
     /// The new-campaign form's name field.
     pub(crate) home_campaign_name_input: Entity<InputState>,
     /// The typed campaign name in the delete-campaign confirmation.
@@ -48,6 +53,11 @@ pub(crate) struct DmView {
     pub(crate) home_rename_input: Entity<InputState>,
     /// The system dialog's typed fallback, shown only when it cannot open.
     pub(crate) home_path_input: Entity<InputState>,
+    /// The new-category name on the start screen.
+    pub(crate) home_category_input: Entity<InputState>,
+    /// Whether the new-category field was showing on the last frame, so it is
+    /// focused and cleared once per opening.
+    pub(crate) home_category_shown: bool,
     /// The library panel's new-folder name.
     pub(crate) library_folder_input: Entity<InputState>,
     /// Which start-screen modal was up on the last frame, so focus follows
@@ -123,6 +133,21 @@ pub(crate) fn brand_image() -> Option<Arc<RenderImage>> {
     Some(Arc::new(RenderImage::new(vec![Frame::new(buffer)])))
 }
 
+/// Decode an image file into the BGRA image GPUI's atlas expects.
+///
+/// The icon and preview caches both go through this; a file that will not
+/// decode is `None`, never an error that stops the frame.
+pub(crate) fn decode_image_file(path: &std::path::Path) -> Option<Arc<RenderImage>> {
+    let image = image::open(path).ok()?.to_rgba8();
+    let (width, height) = image.dimensions();
+    let mut bgra = image.into_raw();
+    for pixel in bgra.as_chunks_mut::<4>().0 {
+        pixel.swap(0, 2);
+    }
+    let buffer = ImageBuffer::<ImageRgba<u8>, Vec<u8>>::from_raw(width, height, bgra)?;
+    Some(Arc::new(RenderImage::new(vec![Frame::new(buffer)])))
+}
+
 impl DmView {
     /// The mark at a given logical size, or an empty box if the PNG ever
     /// fails to decode (the tab still lays out).
@@ -182,6 +207,9 @@ impl DmView {
         });
         let home_path_input = cx
             .new(|cx| InputState::new(window, cx).placeholder(pw_i18n::t("home.path.placeholder")));
+        let home_category_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(pw_i18n::t("home.categories.new.placeholder"))
+        });
         let library_folder_input = cx.new(|cx| {
             InputState::new(window, cx).placeholder(pw_i18n::t("library.new_folder.aria"))
         });
@@ -262,6 +290,19 @@ impl DmView {
                     path_model.update(cx, |model, cx| model.accept_typed_path(cx));
                 }
                 _ => {}
+            },
+        ));
+        let category_model = model.clone();
+        subs.push(cx.subscribe(
+            &home_category_input,
+            move |_this, state, event: &InputEvent, cx| {
+                if let InputEvent::PressEnter { .. } = event {
+                    let name = state.read(cx).value().to_string();
+                    category_model.update(cx, |model, cx| {
+                        let _ = model.app.home_create_category(&name);
+                        cx.notify();
+                    });
+                }
             },
         ));
         let input_model = model.clone();
@@ -451,10 +492,13 @@ impl DmView {
             thumbs: HashMap::new(),
             thumbs_panel: None,
             home_thumbs: HashMap::new(),
+            campaign_icons: HashMap::new(),
             home_campaign_name_input,
             home_confirm_input,
             home_rename_input,
             home_path_input,
+            home_category_input,
+            home_category_shown: false,
             library_folder_input,
             home_modal_shown: None,
             home_scroll: ScrollHandle::new(),
@@ -498,6 +542,7 @@ impl DmView {
             self.home_confirm_input.clone(),
             self.home_rename_input.clone(),
             self.home_path_input.clone(),
+            self.home_category_input.clone(),
             self.library_folder_input.clone(),
         ];
         // The colour pickers own a hex field of their own. Without it here,
@@ -673,6 +718,7 @@ impl DmView {
             (&self.home_campaign_name_input, "home.form.name.placeholder"),
             (&self.home_confirm_input, "home.confirm.name.placeholder"),
             (&self.home_path_input, "home.path.placeholder"),
+            (&self.home_category_input, "home.categories.new.placeholder"),
             (&self.library_folder_input, "library.new_folder.aria"),
         ] {
             input.update(cx, |state, cx| {
@@ -692,6 +738,26 @@ impl DmView {
             return;
         }
         input.update(cx, |state, cx| state.set_value(value, window, cx));
+    }
+
+    /// One campaign's icon, decoded once per file version.
+    pub(crate) fn campaign_icon(
+        &mut self,
+        path: &std::path::Path,
+        _cx: &App,
+    ) -> Option<Arc<RenderImage>> {
+        let modified = std::fs::metadata(path)
+            .and_then(|metadata| metadata.modified())
+            .ok();
+        if let Some((cached_modified, cached)) = self.campaign_icons.get(path) {
+            if *cached_modified == modified {
+                return cached.clone();
+            }
+        }
+        let image = decode_image_file(path);
+        self.campaign_icons
+            .insert(path.to_path_buf(), (modified, image.clone()));
+        image
     }
 
     pub(crate) fn thumb(&mut self, name: &str, cx: &App) -> Option<Arc<RenderImage>> {

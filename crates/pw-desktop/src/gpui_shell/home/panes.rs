@@ -19,13 +19,19 @@ struct CampaignLine {
     /// The scan could not find this campaign's folder. The row is a memory
     /// of what was open, drawn greyed with a warning icon.
     missing: bool,
+    /// The campaign's icon, when it has one on disk.
+    icon: Option<PathBuf>,
 }
 
 /// One map card of the open campaign.
 struct MapLine {
+    /// The map's place in the flat, ordered list the keyboard moves through.
+    index: usize,
     row: crate::HomeRow,
     name: String,
     meta: String,
+    /// The category folder the map is filed in, if any.
+    folder: Option<String>,
 }
 
 /// One character row.
@@ -114,6 +120,16 @@ struct HomeSnapshot {
     action: usize,
     /// The map cards' preview height, shorter at the minimum window.
     preview_height: f32,
+    /// The open campaign's category folders, in display order.
+    folders: Vec<String>,
+    /// Whether the Maps tab is in category-edit mode.
+    categories_editing: bool,
+    /// Whether the top-level group is folded away.
+    all_maps_collapsed: bool,
+    /// The category folders folded away.
+    collapsed: Vec<String>,
+    /// Whether the new-category field is showing.
+    new_category_open: bool,
 }
 
 /// The sidebar's width, the page's padding and the corner gap.
@@ -247,12 +263,13 @@ fn character_detail(character: &pw_core::character::Character) -> String {
 fn menu_item(
     id: impl Into<gpui_kit::ElementId>,
     icon: &'static str,
-    label: &'static str,
+    label: impl Into<SharedString>,
     tooltip: Option<String>,
     danger: bool,
     cx: &App,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> AnyElement {
+    let label = label.into();
     let mut button = Button::new(id)
         .ghost()
         .justify_start()
@@ -273,7 +290,7 @@ fn menu_item(
             div()
                 .text_size(px(12.0))
                 .text_color(cx.theme().foreground)
-                .child(label),
+                .child(label.clone()),
         )
         .accessibility_label(label)
         .on_click(on_click);
@@ -374,6 +391,34 @@ fn home_status_line(id: &'static str, message: &str, ok: bool, cx: &App) -> AnyE
         .into_any_element()
 }
 
+/// The payload a category header drags: its name and its place in the order.
+#[derive(Clone)]
+struct CategoryDrag {
+    name: String,
+    from: usize,
+}
+
+/// The small card that follows the pointer while a category is dragged.
+struct CategoryDragPreview {
+    name: String,
+}
+
+impl Render for CategoryDragPreview {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .px(px(10.0))
+            .py(px(6.0))
+            .rounded(px(8.0))
+            .bg(cx.theme().popover)
+            .border_1()
+            .border_color(cx.theme().primary)
+            .shadow_lg()
+            .text_size(px(12.0))
+            .text_color(cx.theme().foreground)
+            .child(self.name.clone())
+    }
+}
+
 /// Where a menu opens: at the pointer when it has one, else at the anchor the
 /// keyboard gives it, kept inside the window.
 ///
@@ -450,6 +495,8 @@ impl DmView {
                                 meta,
                                 kind: campaign.kind,
                                 missing: false,
+                                icon: pw_app::home::has_icon(campaign)
+                                    .then(|| pw_app::home::icon_path(campaign)),
                             }
                         })
                         .collect();
@@ -465,6 +512,7 @@ impl DmView {
                             meta: pw_i18n::t("home.campaign.folder_gone").to_string(),
                             kind: pw_store::library::CampaignKind::Campaign,
                             missing: true,
+                            icon: None,
                         });
                     }
                     lines
@@ -476,11 +524,14 @@ impl DmView {
                 maps: home
                     .rows
                     .iter()
-                    .filter_map(|row| {
+                    .enumerate()
+                    .filter_map(|(index, row)| {
                         home.map(*row).map(|map| MapLine {
+                            index,
                             row: *row,
                             name: map.name.clone(),
                             meta: map_meta(map),
+                            folder: map.folder.clone(),
                         })
                     })
                     .collect(),
@@ -584,6 +635,11 @@ impl DmView {
                 } else {
                     MAP_PREVIEW_HEIGHT
                 },
+                folders: home.ordered_folders(),
+                categories_editing: home.categories_editing,
+                all_maps_collapsed: home.all_maps_collapsed,
+                collapsed: home.collapsed_categories.clone(),
+                new_category_open: home.new_category_open,
             }
         };
         let fallback = snapshot
@@ -691,6 +747,36 @@ impl DmView {
                 None => window.focus(&self.focus, cx),
             }
             self.home_modal_shown = shown;
+        }
+
+        // The new-category field is not a modal: it is focused and cleared
+        // once when it opens, and a press elsewhere may take the keyboard
+        // back without the field being stolen again.
+        let modal = snapshot.form_open
+            || fallback
+            || snapshot.confirm.is_some()
+            || snapshot.rename.is_some();
+        if !modal {
+            if snapshot.new_category_open {
+                if !self.home_category_shown {
+                    self.home_category_shown = true;
+                    self.home_category_input.update(cx, |state, cx| {
+                        state.set_value("", window, cx);
+                    });
+                    let handle = self
+                        .home_category_input
+                        .read(cx)
+                        .presentation()
+                        .focus_handle()
+                        .clone();
+                    window.focus(&handle, cx);
+                }
+            } else {
+                if self.home_category_shown {
+                    window.focus(&self.focus, cx);
+                }
+                self.home_category_shown = false;
+            }
         }
 
         if snapshot.form_open || fallback || snapshot.confirm.is_some() || snapshot.rename.is_some()
@@ -885,7 +971,7 @@ impl DmView {
     }
 
     /// The campaigns, the open one marked, and the folder they live in.
-    fn home_sidebar(&self, snapshot: &HomeSnapshot, cx: &mut Context<Self>) -> AnyElement {
+    fn home_sidebar(&mut self, snapshot: &HomeSnapshot, cx: &mut Context<Self>) -> AnyElement {
         let refresh_model = self.model.clone();
         let refresh_focus = self.focus.clone();
         let refresh_count = self
@@ -1142,7 +1228,7 @@ impl DmView {
     /// One campaign in the list: its name, its size, whether it is open, and
     /// its overflow menu.
     fn home_campaign_row(
-        &self,
+        &mut self,
         index: usize,
         campaign: &CampaignLine,
         snapshot: &HomeSnapshot,
@@ -1187,6 +1273,39 @@ impl DmView {
                 ),
             }
         };
+        let icon_image = campaign
+            .icon
+            .as_ref()
+            .and_then(|path| self.campaign_icon(path, cx));
+        let has_icon_image = icon_image.is_some();
+        let tile = div()
+            .w(px(32.0))
+            .h(px(32.0))
+            .flex_shrink_0()
+            .rounded(px(6.0))
+            .overflow_hidden()
+            .bg(cx.theme().muted)
+            .border_1()
+            .border_color(cx.theme().border)
+            .flex()
+            .items_center()
+            .justify_center()
+            .when_some(icon_image, |tile, image| {
+                tile.child(
+                    img(ImageSource::Render(image))
+                        .object_fit(ObjectFit::Cover)
+                        .size_full(),
+                )
+            })
+            .when(!has_icon_image, |tile| {
+                tile.child(
+                    Icon::default()
+                        .path(icon)
+                        .w(px(16.0))
+                        .h(px(16.0))
+                        .text_color(icon_color),
+                )
+            });
         let label = if campaign.missing {
             pw_i18n::t_args("home.campaign.row.gone_label", &[("name", &campaign.name)])
         } else {
@@ -1226,14 +1345,7 @@ impl DmView {
             .aria_label(label)
             .aria_description(description)
             .when(focused, |row| row.aria_active_descendant())
-            .child(
-                Icon::default()
-                    .path(icon)
-                    .w(px(16.0))
-                    .h(px(16.0))
-                    .flex_shrink_0()
-                    .text_color(icon_color),
-            )
+            .child(tile)
             .child(
                 div()
                     .flex_1()
@@ -1952,36 +2064,393 @@ impl DmView {
 
     /// The open campaign's maps as preview cards, and the campaign's trash.
     fn home_maps(&mut self, snapshot: &HomeSnapshot, cx: &mut Context<Self>) -> AnyElement {
+        if snapshot.maps.is_empty() {
+            let mut column = div()
+                .id("pw-home-maps-column")
+                .flex()
+                .flex_col()
+                .gap(px(12.0))
+                .flex_1()
+                .min_h_0()
+                .child(self.home_empty_section(HomeSection::Maps, cx));
+            if !snapshot.trash.is_empty() {
+                column = column.child(self.home_recently_deleted(snapshot, cx));
+            }
+            return column.into_any_element();
+        }
+
         let mut column = div()
             .id("pw-home-maps-column")
             .flex()
             .flex_col()
-            .gap(px(12.0))
+            .gap(px(10.0))
             .flex_1()
-            .min_h_0();
-        if snapshot.maps.is_empty() {
-            column = column.child(self.home_empty_section(HomeSection::Maps, cx));
-        } else {
-            let mut grid = div()
-                .id("pw-home-maps")
-                .flex()
-                .flex_wrap()
-                .items_start()
-                .gap(px(14.0))
-                .flex_1()
-                .min_h_0()
-                .overflow_y_scroll()
-                .track_scroll(&self.home_scroll)
-                .pb(px(8.0));
-            for (index, map) in snapshot.maps.iter().enumerate() {
-                grid = grid.child(self.home_map_card(index, map, snapshot, cx));
-            }
-            column = column.child(grid);
+            .min_h_0()
+            .child(self.home_categories_header(snapshot, cx));
+        if snapshot.new_category_open {
+            column = column.child(self.home_new_category_form(snapshot, cx));
         }
+        let mut groups = div()
+            .id("pw-home-maps")
+            .flex()
+            .flex_col()
+            .gap(px(18.0))
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .track_scroll(&self.home_scroll)
+            .pb(px(8.0));
+        groups = groups.child(self.home_category_group(None, snapshot, cx));
+        for (index, folder) in snapshot.folders.iter().enumerate() {
+            groups = groups.child(self.home_category_group(
+                Some((index, folder.as_str())),
+                snapshot,
+                cx,
+            ));
+        }
+        column = column.child(groups);
         if !snapshot.trash.is_empty() {
             column = column.child(self.home_recently_deleted(snapshot, cx));
         }
         column.into_any_element()
+    }
+
+    /// The Maps tab's one row of management: the label, and the Edit button
+    /// that locks or unlocks the category controls.
+    fn home_categories_header(
+        &self,
+        snapshot: &HomeSnapshot,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let edit_model = self.model.clone();
+        let edit = if snapshot.categories_editing {
+            Button::new("pw-home-categories-done")
+                .outline()
+                .h(px(30.0))
+                .icon(
+                    Icon::default()
+                        .path("icons/check.svg")
+                        .w(px(13.0))
+                        .h(px(13.0)),
+                )
+                .label(pw_i18n::t("home.categories.done"))
+                .tooltip(pw_i18n::t("home.categories.done"))
+                .accessibility_label(pw_i18n::t("home.categories.done"))
+                .on_click(move |_, _, cx| {
+                    edit_model.update(cx, |model, cx| {
+                        model.app.home_set_categories_editing(false);
+                        cx.notify();
+                    });
+                })
+                .into_any_element()
+        } else {
+            Button::new("pw-home-categories-edit")
+                .ghost()
+                .h(px(30.0))
+                .icon(
+                    Icon::default()
+                        .path("icons/pencil.svg")
+                        .w(px(13.0))
+                        .h(px(13.0))
+                        .text_color(cx.theme().muted_foreground),
+                )
+                .label(pw_i18n::t("home.categories.edit"))
+                .tooltip(pw_i18n::t("home.categories.edit"))
+                .accessibility_label(pw_i18n::t("home.categories.edit"))
+                .on_click(move |_, _, cx| {
+                    edit_model.update(cx, |model, cx| {
+                        model.app.home_set_categories_editing(true);
+                        cx.notify();
+                    });
+                })
+                .into_any_element()
+        };
+        let new_model = self.model.clone();
+        let new = Button::new("pw-home-categories-new")
+            .ghost()
+            .h(px(30.0))
+            .icon(
+                Icon::default()
+                    .path("icons/plus.svg")
+                    .w(px(13.0))
+                    .h(px(13.0))
+                    .text_color(cx.theme().muted_foreground),
+            )
+            .label(pw_i18n::t("home.categories.new"))
+            .tooltip(pw_i18n::t("home.categories.new"))
+            .accessibility_label(pw_i18n::t("home.categories.new"))
+            .on_click(move |_, _, cx| {
+                new_model.update(cx, |model, cx| {
+                    model.app.home_set_new_category_open(true);
+                    cx.notify();
+                });
+            })
+            .into_any_element();
+        let mut actions = div().flex().items_center().gap(px(6.0)).child(edit);
+        if snapshot.categories_editing {
+            actions = actions.child(new);
+        }
+        div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(8.0))
+            .child(
+                div()
+                    .text_size(px(12.0))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(cx.theme().foreground)
+                    .child(pw_i18n::t("home.categories.title")),
+            )
+            .child(actions)
+            .into_any_element()
+    }
+
+    /// The inline new-category field, shown only in edit mode.
+    fn home_new_category_form(
+        &self,
+        _snapshot: &HomeSnapshot,
+        _cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let create_model = self.model.clone();
+        let input = self.home_category_input.clone();
+        let create = Button::new("pw-home-category-create")
+            .primary()
+            .h(px(30.0))
+            .label(pw_i18n::t("home.categories.create"))
+            .accessibility_label(pw_i18n::t("home.categories.create"))
+            .on_click(move |_, _, cx| {
+                let name = input.read(cx).value().to_string();
+                create_model.update(cx, |model, cx| {
+                    let _ = model.app.home_create_category(&name);
+                    cx.notify();
+                });
+            })
+            .into_any_element();
+        let cancel_model = self.model.clone();
+        let cancel = Button::new("pw-home-category-cancel")
+            .ghost()
+            .h(px(30.0))
+            .label(pw_i18n::t("modal.cancel"))
+            .accessibility_label(pw_i18n::t("modal.cancel"))
+            .on_click(move |_, _, cx| {
+                cancel_model.update(cx, |model, cx| {
+                    model.app.home_set_new_category_open(false);
+                    cx.notify();
+                });
+            })
+            .into_any_element();
+        div()
+            .flex()
+            .items_center()
+            .gap(px(8.0))
+            .child(
+                div()
+                    .w(px(240.0))
+                    .child(Input::new(&self.home_category_input).into_any_element()),
+            )
+            .child(create)
+            .child(cancel)
+            .into_any_element()
+    }
+
+    /// One category group: its collapsible header and, unless folded, its
+    /// cards. `None` is the top-level "All maps" group.
+    fn home_category_group(
+        &mut self,
+        category: Option<(usize, &str)>,
+        snapshot: &HomeSnapshot,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let folder = category.map(|(_, name)| name);
+        let label = match folder {
+            Some(folder) => folder.to_string(),
+            None => pw_i18n::t("home.categories.all").to_string(),
+        };
+        let collapsed = match folder {
+            Some(folder) => snapshot.collapsed.iter().any(|name| name == folder),
+            None => snapshot.all_maps_collapsed,
+        };
+        let maps: Vec<&MapLine> = snapshot
+            .maps
+            .iter()
+            .filter(|map| match folder {
+                Some(folder) => map.folder.as_deref() == Some(folder),
+                None => map.folder.is_none(),
+            })
+            .collect();
+
+        let toggle_model = self.model.clone();
+        let toggle_folder = folder.map(str::to_string);
+        let chevron = if collapsed {
+            "icons/chevron-right.svg"
+        } else {
+            "icons/chevron-down.svg"
+        };
+        let header = div()
+            .id(match folder {
+                Some(folder) => format!("pw-home-category-{folder}"),
+                None => "pw-home-category-all".to_string(),
+            })
+            .h(px(34.0))
+            .flex()
+            .items_center()
+            .gap(px(8.0))
+            .px(px(4.0))
+            .rounded(px(6.0))
+            .border_1()
+            .border_color(cx.theme().background)
+            .cursor_pointer()
+            .debug_selector(|| "pw-home-category-header".into())
+            .role(gpui_kit::Role::Button)
+            .aria_label(pw_i18n::t_args(
+                "home.categories.toggle",
+                &[("category", &label)],
+            ))
+            .aria_expanded(!collapsed)
+            .on_click(move |_, _, cx| {
+                let folder = toggle_folder.clone();
+                toggle_model.update(cx, |model, cx| {
+                    model.app.home_toggle_category(folder.as_deref());
+                    cx.notify();
+                });
+            })
+            .child(
+                Icon::default()
+                    .path(chevron)
+                    .w(px(14.0))
+                    .h(px(14.0))
+                    .text_color(cx.theme().muted_foreground),
+            )
+            .child(
+                Icon::default()
+                    .path(if folder.is_some() {
+                        "icons/folder.svg"
+                    } else {
+                        "icons/layers.svg"
+                    })
+                    .w(px(15.0))
+                    .h(px(15.0))
+                    .text_color(cx.theme().muted_foreground),
+            )
+            .child(
+                div()
+                    .text_size(px(13.0))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(cx.theme().foreground)
+                    .child(label.clone()),
+            )
+            .child(
+                div()
+                    .text_size(px(11.0))
+                    .text_color(cx.theme().muted_foreground)
+                    .child(maps.len().to_string()),
+            );
+
+        let mut header = header;
+        if let Some((index, _)) = category {
+            if snapshot.categories_editing {
+                let drag = CategoryDrag {
+                    name: label.clone(),
+                    from: index,
+                };
+                let grip = div()
+                    .id(("pw-home-category-grip", index))
+                    .w(px(22.0))
+                    .h(px(22.0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .cursor_grab()
+                    .on_click(|_, _, cx| cx.stop_propagation())
+                    .child(
+                        Icon::default()
+                            .path("icons/grip-vertical.svg")
+                            .w(px(13.0))
+                            .h(px(13.0))
+                            .text_color(cx.theme().muted_foreground),
+                    )
+                    .on_drag(drag, |drag, _, _, cx| {
+                        cx.new(|_| CategoryDragPreview {
+                            name: drag.name.clone(),
+                        })
+                    });
+                header = header.child(grip);
+                let drop_model = self.model.clone();
+                let drop_to = index;
+                let drop_border = cx.theme().primary;
+                header = header
+                    .drag_over::<CategoryDrag>(move |style, _, _, _| {
+                        style.border_color(drop_border)
+                    })
+                    .on_drop::<CategoryDrag>(move |drag, _, cx| {
+                        if drag.from != drop_to {
+                            drop_model.update(cx, |model, cx| {
+                                let _ = model.app.home_reorder_categories(drag.from, drop_to);
+                                cx.notify();
+                            });
+                        }
+                    });
+                let delete_model = self.model.clone();
+                let delete_folder = label.clone();
+                let delete = Button::new(("pw-home-category-delete", index))
+                    .ghost()
+                    .w(px(24.0))
+                    .h(px(24.0))
+                    .tab_stop(false)
+                    .icon(
+                        Icon::default()
+                            .path("icons/trash.svg")
+                            .w(px(13.0))
+                            .h(px(13.0))
+                            .text_color(cx.theme().danger),
+                    )
+                    .tooltip(pw_i18n::t("home.categories.delete.tooltip"))
+                    .accessibility_label(pw_i18n::t_args(
+                        "home.categories.delete.label",
+                        &[("category", &delete_folder)],
+                    ))
+                    .on_click(move |_, _, cx| {
+                        cx.stop_propagation();
+                        let folder = delete_folder.clone();
+                        delete_model.update(cx, |model, cx| {
+                            let _ = model.app.home_delete_category(&folder);
+                            cx.notify();
+                        });
+                    })
+                    .into_any_element();
+                header = header.child(div().flex_1()).child(delete);
+            }
+        }
+
+        let mut group = div()
+            .flex()
+            .flex_col()
+            .gap(px(0.0))
+            .debug_selector(|| "pw-home-category-group".into())
+            .child(header);
+        if !collapsed {
+            let mut grid = div()
+                .flex()
+                .flex_wrap()
+                .items_start()
+                .gap(px(14.0))
+                .pt(px(10.0));
+            for map in &maps {
+                grid = grid.child(self.home_map_card(map.index, map, snapshot, cx));
+            }
+            if maps.is_empty() {
+                grid = grid.child(
+                    div()
+                        .py(px(8.0))
+                        .text_size(px(11.0))
+                        .text_color(cx.theme().muted_foreground)
+                        .child(pw_i18n::t("home.categories.empty")),
+                );
+            }
+            group = group.child(grid);
+        }
+        group.into_any_element()
     }
 
     /// The open campaign's trash: what a delete from this screen can undo.
@@ -2466,7 +2935,7 @@ impl DmView {
             match menu {
                 crate::HomeMenu::Campaign { index } => {
                     let fallback = (HOME_SIDEBAR + 4.0, 60.0 + 56.0 + index as f32 * 54.0 + 4.0);
-                    menu_origin(snapshot.menu_at, fallback, window, (240.0, 220.0))
+                    menu_origin(snapshot.menu_at, fallback, window, (240.0, 360.0))
                 }
                 crate::HomeMenu::Map { row } => {
                     let logical_width = window.0;
@@ -2490,7 +2959,7 @@ impl DmView {
                             + 16.0
                             + (position / columns) as f32 * 182.0,
                     );
-                    menu_origin(snapshot.menu_at, fallback, window, (240.0, 220.0))
+                    menu_origin(snapshot.menu_at, fallback, window, (240.0, 420.0))
                 }
             }
         };
@@ -2560,6 +3029,51 @@ impl DmView {
                 },
             )
         });
+        let icon = snapshot
+            .campaigns
+            .get(index)
+            .and_then(|campaign| campaign.icon.clone());
+        let choose_model = model.clone();
+        let choose_icon = menu_item(
+            ("pw-home-menu-choose-icon", index),
+            "icons/image-plus.svg",
+            if icon.is_some() {
+                pw_i18n::t("home.campaign.icon.replace")
+            } else {
+                pw_i18n::t("home.campaign.icon.choose")
+            },
+            Some(if icon.is_some() {
+                pw_i18n::t("home.campaign.icon.replace.tooltip").to_string()
+            } else {
+                pw_i18n::t("home.campaign.icon.choose.tooltip").to_string()
+            }),
+            false,
+            cx,
+            move |_, _, cx| {
+                choose_model.update(cx, |model, cx| {
+                    model.home_choose_path(PathTarget::CampaignIcon(index), cx);
+                    model.app.home_close_menu();
+                });
+            },
+        );
+        let remove_icon = icon.is_some().then(|| {
+            let remove_model = model.clone();
+            menu_item(
+                ("pw-home-menu-remove-icon", index),
+                "icons/image-off.svg",
+                pw_i18n::t("home.campaign.icon.remove"),
+                Some(pw_i18n::t("home.campaign.icon.remove.tooltip").to_string()),
+                false,
+                cx,
+                move |_, _, cx| {
+                    remove_model.update(cx, |model, cx| {
+                        let _ = model.app.home_clear_campaign_icon(index);
+                        model.app.home_close_menu();
+                        cx.notify();
+                    });
+                },
+            )
+        });
         let import = menu_item(
             ("pw-home-menu-import", index),
             "icons/image-plus.svg",
@@ -2619,19 +3133,23 @@ impl DmView {
                 });
             },
         );
-        let mut body = menu_panel(cx);
+        let mut body = menu_panel(cx)
+            .aria_label(pw_i18n::t_args("home.more_actions", &[("name", &name)]))
+            .max_h(px(360.0))
+            .overflow_y_scrollbar();
         if snapshot.opened != Some(index) {
             body = body.child(open);
         }
         if let Some(close) = close {
             body = body.child(close);
         }
+        body = body.child(choose_icon);
+        if let Some(remove_icon) = remove_icon {
+            body = body.child(remove_icon);
+        }
         body = body.child(import).child(reveal);
         body = body.child(menu_separator());
-        body.child(rename)
-            .child(delete)
-            .aria_label(pw_i18n::t_args("home.more_actions", &[("name", &name)]))
-            .into_any_element()
+        body.child(rename).child(delete).into_any_element()
     }
 
     /// The map card's menu: open, reveal, delete.
@@ -2652,6 +3170,62 @@ impl DmView {
             .map(|map| map.name.clone())
             .unwrap_or_else(|| pw_i18n::t("home.menu.this_map").to_string());
         let path = self.model.read(cx).app.home_map_file(row);
+        let current_folder = snapshot
+            .maps
+            .iter()
+            .find(|map| map.row == row)
+            .and_then(|map| map.folder.clone());
+        let mut moves = Vec::new();
+        if current_folder.is_some() {
+            let move_model = self.model.clone();
+            let move_path = path.clone();
+            moves.push(menu_item(
+                ("pw-home-menu-move-top", row.map),
+                "icons/layers.svg",
+                pw_i18n::t("home.categories.move.all"),
+                None,
+                false,
+                cx,
+                move |_, _, cx| {
+                    let Some(path) = move_path.clone() else {
+                        return;
+                    };
+                    move_model.update(cx, |model, cx| {
+                        let _ = model.app.home_move_map_to_category(&path, None);
+                        model.app.home_close_menu();
+                        cx.notify();
+                    });
+                },
+            ));
+        }
+        for (index, folder) in snapshot.folders.iter().enumerate() {
+            if current_folder.as_deref() == Some(folder.as_str()) {
+                continue;
+            }
+            let move_model = self.model.clone();
+            let move_path = path.clone();
+            let folder_for_action = folder.clone();
+            let label = pw_i18n::t_args("home.categories.move.to", &[("category", folder)]);
+            moves.push(menu_item(
+                ("pw-home-menu-move", index),
+                "icons/folder-input.svg",
+                label.clone(),
+                None,
+                false,
+                cx,
+                move |_, _, cx| {
+                    let Some(path) = move_path.clone() else {
+                        return;
+                    };
+                    let folder = folder_for_action.clone();
+                    move_model.update(cx, |model, cx| {
+                        let _ = model.app.home_move_map_to_category(&path, Some(&folder));
+                        model.app.home_close_menu();
+                        cx.notify();
+                    });
+                },
+            ));
+        }
         let open = menu_item(
             ("pw-home-menu-open-map", row.map),
             "icons/folder-open.svg",
@@ -2698,12 +3272,20 @@ impl DmView {
                 });
             },
         );
-        menu_panel(cx)
-            .child(open)
-            .child(reveal)
-            .child(menu_separator())
-            .child(delete)
+        let mut menu = menu_panel(cx)
             .aria_label(pw_i18n::t_args("home.more_actions", &[("name", &name)]))
+            .max_h(px(420.0))
+            .overflow_y_scrollbar()
+            .child(open)
+            .child(reveal);
+        if !moves.is_empty() {
+            menu = menu.child(menu_separator());
+            for item in moves {
+                menu = menu.child(item);
+            }
+        }
+        menu.child(menu_separator())
+            .child(delete)
             .into_any_element()
     }
 

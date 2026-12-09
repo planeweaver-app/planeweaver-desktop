@@ -47,9 +47,13 @@ use pw_store::library::{
 };
 use pw_store::notes::{NoteEntry, NoteStore};
 
+mod categories;
 mod form;
+mod icon;
 mod path;
 mod screen;
+
+pub use icon::{clear_icon, has_icon, icon_path, set_icon};
 
 pub use form::{validate_campaign_name, CampaignForm};
 pub use path::{PathKind, PathRequest, PathState, PathTarget};
@@ -287,6 +291,18 @@ pub struct HomeState {
     /// How many times the refresh control was pressed. The number keys the
     /// spin animation, so a new press starts a new one.
     pub refresh_count: u64,
+    /// Whether the Maps tab is in category-edit mode: drag handles, delete
+    /// controls and the new-category form are visible.
+    pub categories_editing: bool,
+    /// Whether the top-level "All maps" group is folded away.
+    pub all_maps_collapsed: bool,
+    /// The category folders folded away, by name.
+    pub collapsed_categories: Vec<String>,
+    /// Whether the new-category field is showing.
+    pub new_category_open: bool,
+    /// The open campaign's category folders, in display order. Read once per
+    /// scan, not once per frame.
+    pub ordered_folders: Vec<String>,
 }
 
 impl HomeState {
@@ -317,6 +333,11 @@ impl HomeState {
             action: 0,
             next_path_id: 0,
             refresh_count: 0,
+            categories_editing: false,
+            all_maps_collapsed: false,
+            collapsed_categories: Vec::new(),
+            new_category_open: false,
+            ordered_folders: Vec::new(),
         };
         home.refresh();
         home
@@ -409,6 +430,7 @@ impl HomeState {
         self.rows.clear();
         self.characters.clear();
         self.notes.clear();
+        self.ordered_folders.clear();
         let Some(index) = self.opened_index() else {
             self.selection = 0;
             return;
@@ -437,6 +459,7 @@ impl HomeState {
         let campaign = self.index.campaigns[index].clone();
         self.characters = CharacterStore::from_campaign(&campaign).scan().characters;
         self.notes = NoteStore::from_campaign(&campaign).index().notes;
+        self.ordered_folders = categories::ordered_folders(&campaign);
     }
 
     /// The campaigns, in the library's display order.
@@ -493,6 +516,7 @@ impl HomeState {
         self.confirm = None;
         self.rename = None;
         self.campaign_selection = index;
+        self.reset_category_view();
         if changed {
             self.section = HomeSection::Maps;
             self.selection = 0;
@@ -529,6 +553,15 @@ impl HomeState {
         self.section = HomeSection::Maps;
         self.focus = HomeFocus::Campaigns;
         self.error = None;
+        self.reset_category_view();
+    }
+
+    /// Fold the Maps tab's category view back to its resting state.
+    fn reset_category_view(&mut self) {
+        self.categories_editing = false;
+        self.all_maps_collapsed = false;
+        self.collapsed_categories.clear();
+        self.new_category_open = false;
     }
 
     /// Which collection the open campaign is showing.
@@ -552,9 +585,55 @@ impl HomeState {
         self.set_section(self.section.step(delta));
     }
 
+    /// The open campaign's category folders, in the order the screen shows
+    /// them: the stored preference first, then any new folder alphabetically.
+    pub fn ordered_folders(&self) -> Vec<String> {
+        self.ordered_folders.clone()
+    }
+
     /// Which group has the arrows.
     pub fn focus(&self) -> HomeFocus {
         self.focus
+    }
+
+    /// Turn category editing on or off. Turning it off also closes the
+    /// new-category form.
+    pub fn set_categories_editing(&mut self, editing: bool) {
+        self.categories_editing = editing;
+        if !editing {
+            self.new_category_open = false;
+        }
+    }
+
+    /// Fold or unfold one category, or the top-level group.
+    pub fn toggle_category(&mut self, folder: Option<&str>) {
+        match folder {
+            None => self.all_maps_collapsed = !self.all_maps_collapsed,
+            Some(folder) => {
+                if let Some(index) = self
+                    .collapsed_categories
+                    .iter()
+                    .position(|name| name == folder)
+                {
+                    self.collapsed_categories.remove(index);
+                } else {
+                    self.collapsed_categories.push(folder.to_string());
+                }
+            }
+        }
+    }
+
+    /// Whether a category is folded away.
+    pub fn is_collapsed(&self, folder: Option<&str>) -> bool {
+        match folder {
+            None => self.all_maps_collapsed,
+            Some(folder) => self.collapsed_categories.iter().any(|name| name == folder),
+        }
+    }
+
+    /// Show or hide the new-category field.
+    pub fn set_new_category_open(&mut self, open: bool) {
+        self.new_category_open = open;
     }
 
     /// The open campaign's characters.
@@ -629,9 +708,6 @@ impl HomeState {
     }
 
     /// Open one campaign's overflow menu, when it is in the list.
-    ///
-    /// This is the keyboard's way in: it has no pointer, so the shell anchors
-    /// the menu to the row. The pointer calls [`Self::open_campaign_menu_at`].
     pub fn open_campaign_menu(&mut self, index: usize) -> bool {
         self.open_campaign_menu_inner(index, None)
     }
@@ -860,6 +936,11 @@ impl HomeState {
                 .filter(|path| path.is_dir())
                 .map(Path::to_path_buf),
             PathTarget::ImportIntoCampaign(index) => self
+                .index
+                .campaigns
+                .get(index)
+                .map(|campaign| campaign.path.clone()),
+            PathTarget::CampaignIcon(index) => self
                 .index
                 .campaigns
                 .get(index)
@@ -1367,6 +1448,11 @@ mod tests {
             action: 0,
             next_path_id: 0,
             refresh_count: 0,
+            categories_editing: false,
+            all_maps_collapsed: false,
+            collapsed_categories: Vec::new(),
+            new_category_open: false,
+            ordered_folders: Vec::new(),
         };
         home.move_selection(-1);
         assert_eq!(home.selection, 1);

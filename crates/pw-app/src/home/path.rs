@@ -46,15 +46,18 @@ pub enum PathTarget {
     LibraryRoot,
     /// Open the chosen image as the map.
     OpenMap,
+    /// Store the chosen image as one campaign's icon.
+    CampaignIcon(usize),
 }
 
 impl PathTarget {
     /// The kind of path this target needs.
     pub fn kind(self) -> PathKind {
         match self {
-            Self::OpenMap | Self::ImportImageNewCampaign | Self::ImportImageIntoOpened => {
-                PathKind::MapFile
-            }
+            Self::OpenMap
+            | Self::ImportImageNewCampaign
+            | Self::ImportImageIntoOpened
+            | Self::CampaignIcon(_) => PathKind::MapFile,
             _ => PathKind::Folder,
         }
     }
@@ -69,6 +72,7 @@ impl PathTarget {
             Self::CampaignFormMaps => pw_i18n::t("path.title.campaign_maps"),
             Self::LibraryRoot => pw_i18n::t("path.title.library_root"),
             Self::OpenMap => pw_i18n::t("path.title.map_image"),
+            Self::CampaignIcon(_) => pw_i18n::t("path.title.campaign_icon"),
         }
     }
 }
