@@ -1217,6 +1217,127 @@ impl App {
             .collect()
     }
 
+    // -----------------------------------------------------------------
+    // The note reader and editor
+
+    /// Open a note from the open campaign's list.
+    pub fn home_open_note(&mut self, index: usize) -> Result<(), String> {
+        self.home
+            .as_mut()
+            .ok_or_else(|| pw_i18n::t("home.error.open_campaign").to_string())?
+            .open_note(index)
+    }
+
+    /// Open a note by its id, for a `pw:note` link.
+    pub fn home_open_note_id(&mut self, id: uuid::Uuid) -> Result<(), String> {
+        let Some(home) = self.home.as_mut() else {
+            return Err(pw_i18n::t("home.error.open_campaign").to_string());
+        };
+        let index = home
+            .notes()
+            .iter()
+            .position(|entry| entry.note.id == id)
+            .ok_or_else(|| pw_i18n::t("home.note.error.missing").to_string())?;
+        home.open_note(index)
+    }
+
+    /// Create a note and open it in the editor.
+    pub fn home_new_note(&mut self) -> Result<(), String> {
+        self.home
+            .as_mut()
+            .ok_or_else(|| pw_i18n::t("home.error.open_campaign").to_string())?
+            .new_note()
+    }
+
+    /// Create a note with a chosen title and open it.
+    pub fn home_new_note_titled(&mut self, title: &str) -> Result<(), String> {
+        self.home
+            .as_mut()
+            .ok_or_else(|| pw_i18n::t("home.error.open_campaign").to_string())?
+            .new_note_titled(title)
+    }
+
+    /// Leave the note, flushing a pending save.
+    pub fn home_close_note(&mut self) -> bool {
+        self.home.as_mut().is_some_and(HomeState::close_note)
+    }
+
+    /// Switch the note between the reader and the editor.
+    pub fn home_note_mode(&mut self, mode: super::NoteMode) {
+        if let Some(home) = self.home.as_mut() {
+            home.set_note_mode(mode);
+        }
+    }
+
+    /// Save the open note.
+    pub fn home_save_note(&mut self) -> bool {
+        self.home.as_mut().is_some_and(HomeState::save_note)
+    }
+
+    /// Overwrite a note that changed on disk.
+    pub fn home_overwrite_note(&mut self) -> bool {
+        self.home.as_mut().is_some_and(HomeState::overwrite_note)
+    }
+
+    /// Reload the open note from disk.
+    pub fn home_reload_note(&mut self) -> bool {
+        self.home.as_mut().is_some_and(HomeState::reload_note)
+    }
+
+    /// Try a failed save again.
+    pub fn home_retry_note(&mut self) -> bool {
+        self.home.as_mut().is_some_and(HomeState::retry_note)
+    }
+
+    /// Update the note body from the editor.
+    pub fn home_note_set_body(&mut self, body: &str) {
+        if let Some(home) = self.home.as_mut() {
+            home.note_set_body(body);
+        }
+    }
+
+    /// Update the note title from the editor.
+    pub fn home_note_set_title(&mut self, title: &str) {
+        if let Some(home) = self.home.as_mut() {
+            home.note_set_title(title);
+        }
+    }
+
+    /// Update the note tags from the Details field.
+    pub fn home_note_set_tags(&mut self, tags: &str) {
+        if let Some(home) = self.home.as_mut() {
+            home.note_set_tags(tags);
+        }
+    }
+
+    /// Attach a map or a character to the note.
+    pub fn home_note_add_map(&mut self, map: &str) {
+        if let Some(home) = self.home.as_mut() {
+            home.note_add_map(map);
+        }
+    }
+
+    /// Attach a character to the note.
+    pub fn home_note_add_character(&mut self, character: &str) {
+        if let Some(home) = self.home.as_mut() {
+            home.note_add_character(character);
+        }
+    }
+
+    /// Remove a map attachment.
+    pub fn home_note_remove_map(&mut self, map: &str) {
+        if let Some(home) = self.home.as_mut() {
+            home.note_remove_map(map);
+        }
+    }
+
+    /// Remove a character attachment.
+    pub fn home_note_remove_character(&mut self, character: &str) {
+        if let Some(home) = self.home.as_mut() {
+            home.note_remove_character(character);
+        }
+    }
+
     /// Put the open character on the current map.
     ///
     /// The token carries the id, the name and the avatar, and is visible to

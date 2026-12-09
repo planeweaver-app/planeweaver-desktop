@@ -1039,6 +1039,57 @@ impl Model {
             alt: event.keystroke.modifiers.alt,
         };
         let key = event.keystroke.key.as_str();
+        // The note surface owns Escape and Ctrl/Cmd+S before the start
+        // screen's campaign keys: Escape leaves the editor for the reader,
+        // then the reader for the list. The platform modifier is checked
+        // here because `Modifiers` has no Cmd flag.
+        if self.app.is_home() {
+            if let Some(note) = self.app.home().and_then(HomeState::note).cloned() {
+                let save = event.keystroke.modifiers.control || event.keystroke.modifiers.platform;
+                if key == "escape" {
+                    if let Some(home) = self.app.home_mut() {
+                        if note.mode == crate::NoteMode::Editor {
+                            let _ = home.save_note();
+                            if home.note().is_some_and(|open| {
+                                !matches!(
+                                    open.save,
+                                    crate::NoteSave::ReadOnly
+                                        | crate::NoteSave::ChangedOnDisk
+                                        | crate::NoteSave::FolderGone
+                                )
+                            }) {
+                                home.set_note_mode(crate::NoteMode::Reader);
+                            }
+                        } else if home.close_note() {
+                            self.app.home_close_campaign();
+                        }
+                    }
+                    cx.notify();
+                    return;
+                }
+                if key == "backspace" && !typing && note.mode == crate::NoteMode::Reader {
+                    if let Some(home) = self.app.home_mut() {
+                        home.close_note();
+                    }
+                    cx.notify();
+                    return;
+                }
+                if save && key == "s" {
+                    if let Some(home) = self.app.home_mut() {
+                        home.save_note();
+                    }
+                    cx.notify();
+                    return;
+                }
+                if key == "e" && !typing && note.mode == crate::NoteMode::Reader {
+                    if let Some(home) = self.app.home_mut() {
+                        home.set_note_mode(crate::NoteMode::Editor);
+                    }
+                    cx.notify();
+                    return;
+                }
+            }
+        }
         // The start screen's keyboard is the application's own, and it owns
         // the modal in front; the tool, view and panel keys below never run.
         if self.app.is_home() {

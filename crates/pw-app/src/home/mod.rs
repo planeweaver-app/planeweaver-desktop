@@ -45,12 +45,13 @@ use pw_store::library::{
     default_roots, default_thumbnail_dir, import_into_campaign, is_image_path, Campaign,
     CampaignLibrary, ImportReport, LibraryConfig, LibraryIndex, MapEntry, Thumbnail,
 };
-use pw_store::notes::{NoteEntry, NoteStore};
+use pw_store::notes::{NoteEntry, NoteIndex, NoteStore};
 
 mod categories;
 mod character;
 mod form;
 mod icon;
+mod note;
 mod path;
 mod screen;
 
@@ -60,6 +61,7 @@ pub use character::{
     CharacterRow, CharacterSave, CharacterTarget, Coin, OpenCharacter, ProfileField, SpeedKind,
 };
 pub use form::{validate_campaign_name, CampaignForm};
+pub use note::{NoteMode, NoteSave, OpenNote};
 pub use path::{PathKind, PathRequest, PathState, PathTarget};
 
 /// Which screen the application is showing.
@@ -370,6 +372,12 @@ pub struct HomeState {
     pub ordered_folders: Vec<String>,
     /// The character open in the document screen, if any.
     pub open_character: Option<OpenCharacter>,
+    /// The note open in the Notes tab, if any.
+    pub open_note: Option<OpenNote>,
+    /// The campaign's notes and their resolved references.
+    pub note_index: Option<NoteIndex>,
+    /// The note the Notes list is pointing at.
+    pub note_selection: usize,
 }
 
 impl HomeState {
@@ -406,6 +414,9 @@ impl HomeState {
             new_category_open: false,
             ordered_folders: Vec::new(),
             open_character: None,
+            open_note: None,
+            note_index: None,
+            note_selection: 0,
         };
         home.refresh();
         home
@@ -526,7 +537,12 @@ impl HomeState {
         // written; a campaign is a handful of paths, not the files.
         let campaign = self.index.campaigns[index].clone();
         self.characters = CharacterStore::from_campaign(&campaign).scan().characters;
-        self.notes = NoteStore::from_campaign(&campaign).index().notes;
+        let note_index = NoteStore::from_campaign(&campaign).index();
+        self.notes = note_index.notes.clone();
+        self.note_index = Some(note_index);
+        if self.note_selection >= self.notes.len() {
+            self.note_selection = self.notes.len().saturating_sub(1);
+        }
         self.ordered_folders = categories::ordered_folders(&campaign);
     }
 
@@ -617,6 +633,9 @@ impl HomeState {
         self.rows.clear();
         self.characters.clear();
         self.notes.clear();
+        self.open_note = None;
+        self.note_index = None;
+        self.note_selection = 0;
         self.selection = 0;
         self.section = HomeSection::Maps;
         self.focus = HomeFocus::Campaigns;
@@ -1522,6 +1541,9 @@ mod tests {
             new_category_open: false,
             ordered_folders: Vec::new(),
             open_character: None,
+            open_note: None,
+            note_index: None,
+            note_selection: 0,
         };
         home.move_selection(-1);
         assert_eq!(home.selection, 1);

@@ -111,6 +111,30 @@ pub(crate) fn prepare_app(args: Args) -> crate::App {
                     }
                 }
             }
+            // The Notes tab: `note:2:0` opens the third campaign's first
+            // note in the reader; `:edit` opens the editor and `:details`
+            // opens the Details panel.
+            Ok(value) if value.starts_with("note") => {
+                let mut parts = value.split(':').skip(1);
+                let campaign = parts
+                    .next()
+                    .and_then(|part| part.parse::<usize>().ok())
+                    .unwrap_or(0);
+                let note = parts
+                    .next()
+                    .and_then(|part| part.parse::<usize>().ok())
+                    .unwrap_or(0);
+                let mode = parts.next();
+                if app.home_open_campaign(campaign) && app.home_open_note(note).is_ok() {
+                    if mode == Some("edit") {
+                        app.home_note_mode(crate::NoteMode::Editor);
+                    }
+                    if mode == Some("details") {
+                        app.home_note_mode(crate::NoteMode::Editor);
+                        std::env::set_var("PLANEWEAVER_GPUI_NOTE_DETAILS", "1");
+                    }
+                }
+            }
             Ok(value) if value.starts_with("select:") => {
                 if let Some(index) = value
                     .strip_prefix("select:")

@@ -27,6 +27,7 @@ use crate::PathTarget;
 use std::path::PathBuf;
 
 mod modal;
+mod note;
 mod panes;
 
 /// A folder path with the home directory written as `~`.
@@ -60,6 +61,38 @@ impl Model {
                 cx.notify();
             }
             return;
+        }
+        // The Notes list is a keyboard group of its own: the arrows move its
+        // highlight and Enter opens the highlighted note.
+        if self
+            .app
+            .home()
+            .is_some_and(|home| home.section() == HomeSection::Notes && !home.is_note_open())
+        {
+            match key {
+                "up" => {
+                    if let Some(home) = self.app.home_mut() {
+                        home.move_note_selection(-1);
+                    }
+                    cx.notify();
+                    return;
+                }
+                "down" => {
+                    if let Some(home) = self.app.home_mut() {
+                        home.move_note_selection(1);
+                    }
+                    cx.notify();
+                    return;
+                }
+                "enter" => {
+                    if let Some(home) = self.app.home_mut() {
+                        let _ = home.open_selected_note();
+                    }
+                    cx.notify();
+                    return;
+                }
+                _ => {}
+            }
         }
         // Enter opens the highlighted card. The shell routes it through the
         // background loader; the application's own key model would open it

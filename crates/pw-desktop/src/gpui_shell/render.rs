@@ -321,6 +321,7 @@ impl Render for DmView {
         // focused text field is checked at event time; every other panel
         // lets the shell's key model see the key.
         let inputs = self.text_inputs(cx);
+        let note_body = self.note_body_input.clone();
         let model = self.model.clone();
         root.on_key_down(move |event, window, cx| {
             let typing = inputs.iter().any(|input| {
@@ -329,7 +330,7 @@ impl Render for DmView {
                     .presentation()
                     .focus_handle()
                     .is_focused(window)
-            });
+            }) || note_body.read(cx).focus_handle(cx).is_focused(window);
             let event = event.clone();
             model.update(cx, |model, cx| model.key(&event, typing, cx));
         })

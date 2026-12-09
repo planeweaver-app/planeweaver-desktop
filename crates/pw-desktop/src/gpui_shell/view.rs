@@ -100,6 +100,18 @@ pub(crate) struct DmView {
     pub(crate) character_amount_input: Entity<InputState>,
     /// The character's free-form notes, which are multi-line.
     pub(crate) character_notes_input: Entity<TextareaState>,
+    /// The note editor's title, tags and Markdown body.
+    pub(crate) note_title_input: Entity<InputState>,
+    pub(crate) note_tags_input: Entity<InputState>,
+    pub(crate) note_body_input: Entity<TextareaState>,
+    /// The note whose draft the inputs currently hold.
+    pub(crate) note_loaded: Option<uuid::Uuid>,
+    /// The autosave generation: a newer edit cancels the older timer.
+    pub(crate) note_generation: u64,
+    /// A failed write stops the automatic retry until an explicit action.
+    pub(crate) note_autosave_stopped: bool,
+    /// Whether the Details panel is open.
+    pub(crate) note_details_open: bool,
     /// The typed amount the Combat section's damage, heal and rest controls
     /// use. It is editor state, not saved in the character file.
     pub(crate) character_amount: String,
@@ -236,6 +248,16 @@ impl DmView {
         let character_field_input = cx.new(|cx| InputState::new(window, cx));
         let character_amount_input = cx.new(|cx| InputState::new(window, cx).placeholder("0"));
         let character_notes_input = cx.new(|cx| TextareaState::new(window, cx).default_value(""));
+        let note_title_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(pw_i18n::t("home.note.title.placeholder"))
+        });
+        let note_tags_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(pw_i18n::t("home.note.details.tags.placeholder"))
+        });
+        let note_body_input = cx.new(|cx| {
+            TextareaState::new(window, cx).placeholder(pw_i18n::t("home.note.body.placeholder"))
+        });
 
         let mut subs = Vec::new();
         let form_name_model = model.clone();
@@ -562,6 +584,63 @@ impl DmView {
                 cx.notify();
             },
         ));
+        let note_title_model = model.clone();
+        subs.push(cx.subscribe(
+            &note_title_input,
+            move |this, state, event: &InputEvent, cx| match event {
+                InputEvent::Change => {
+                    let text = state.read(cx).value().to_string();
+                    note_title_model.update(cx, |model, cx| {
+                        model.app.home_note_set_title(&text);
+                        cx.notify();
+                    });
+                    this.schedule_note_save(cx);
+                }
+                InputEvent::PressEnter { .. } | InputEvent::Blur => {
+                    note_title_model.update(cx, |model, cx| {
+                        model.app.home_save_note();
+                        cx.notify();
+                    });
+                }
+                _ => {}
+            },
+        ));
+        let note_tags_model = model.clone();
+        subs.push(cx.subscribe(
+            &note_tags_input,
+            move |this, state, event: &InputEvent, cx| match event {
+                InputEvent::Change => {
+                    let text = state.read(cx).value().to_string();
+                    note_tags_model.update(cx, |model, cx| {
+                        model.app.home_note_set_tags(&text);
+                        cx.notify();
+                    });
+                    this.schedule_note_save(cx);
+                }
+                InputEvent::PressEnter { .. } | InputEvent::Blur => {
+                    note_tags_model.update(cx, |model, cx| {
+                        model.app.home_save_note();
+                        cx.notify();
+                    });
+                }
+                _ => {}
+            },
+        ));
+        let note_body_model = model.clone();
+        subs.push(cx.subscribe(
+            &note_body_input,
+            move |this, state, event: &InputEvent, cx| {
+                if !matches!(event, InputEvent::Change) {
+                    return;
+                }
+                let text = state.read(cx).value().to_string();
+                note_body_model.update(cx, |model, cx| {
+                    model.app.home_note_set_body(&text);
+                    cx.notify();
+                });
+                this.schedule_note_save(cx);
+            },
+        ));
         let observed = cx.observe(&model, |_, _, cx| cx.notify());
         let map_epoch = model.read(cx).map_epoch;
         let renderer = Renderer::new(device, queue, wgpu::TextureFormat::Rgba8Unorm)
@@ -619,6 +698,13 @@ impl DmView {
             character_field_target: None,
             character_amount_input,
             character_notes_input,
+            note_title_input,
+            note_tags_input,
+            note_body_input,
+            note_loaded: None,
+            note_generation: 0,
+            note_autosave_stopped: false,
+            note_details_open: false,
             character_amount: String::new(),
             map_epoch,
             label_input,
@@ -638,6 +724,48 @@ impl DmView {
         }
     }
 
+    /// Schedule the note's 400 ms autosave.
+    ///
+    /// Each edit increments the generation; a timer only saves when its
+    /// generation is still the newest. A failed write sets
+    /// `note_autosave_stopped`, so the loop does not spin against a read-only
+    /// folder or a file changed on disk.
+    pub(crate) fn schedule_note_save(&mut self, cx: &mut Context<Self>) {
+        if self.note_autosave_stopped {
+            return;
+        }
+        self.note_generation = self.note_generation.wrapping_add(1);
+        let generation = self.note_generation;
+        let model = self.model.clone();
+        cx.spawn(async move |view, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(400))
+                .await;
+            let saved = model.update(cx, |model, cx| {
+                if view.read_with(cx, |view, _| view.note_generation).ok() != Some(generation) {
+                    return false;
+                }
+                let ok = model.app.home_save_note();
+                cx.notify();
+                ok
+            });
+            let _ = view.update(cx, |view, cx| {
+                if !saved {
+                    if let Some(open) = model.read(cx).app.home().and_then(HomeState::note) {
+                        if matches!(
+                            open.save,
+                            NoteSave::ReadOnly | NoteSave::ChangedOnDisk | NoteSave::FolderGone
+                        ) {
+                            view.note_autosave_stopped = true;
+                        }
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     pub(crate) fn text_inputs(&self, cx: &App) -> Vec<Entity<InputState>> {
         let mut inputs = vec![
             self.label_input.clone(),
@@ -654,6 +782,8 @@ impl DmView {
             self.library_folder_input.clone(),
             self.character_field_input.clone(),
             self.character_amount_input.clone(),
+            self.note_title_input.clone(),
+            self.note_tags_input.clone(),
         ];
         // The colour pickers own a hex field of their own. Without it here,
         // typing a colour would switch tools on every hex digit: `3` is a

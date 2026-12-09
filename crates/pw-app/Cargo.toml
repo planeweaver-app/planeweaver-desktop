@@ -19,6 +19,7 @@ pw-i18n = { workspace = true }
 uuid = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+serde_yaml = "0.9"
 # A token's art and the map itself are decoded from image files; the
 # application hands their pixels to the renderer.
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "bmp", "gif", "tiff"] }

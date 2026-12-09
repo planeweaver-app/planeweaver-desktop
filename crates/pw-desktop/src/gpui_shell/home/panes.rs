@@ -152,6 +152,12 @@ struct HomeSnapshot {
     recent_campaigns: Vec<RecentCampaignLine>,
     /// Maps with the newest changes across the library, newest first.
     recent_maps: Vec<RecentMapLine>,
+    /// Whether the Notes tab has a note open.
+    note_open: bool,
+    /// The note the list is pointing at.
+    note_selection: usize,
+    /// Notes the index could not read.
+    note_errors: usize,
 }
 
 /// The sidebar's width, the page's padding and the corner gap.
@@ -734,6 +740,13 @@ impl DmView {
                 all_maps_collapsed: home.all_maps_collapsed,
                 collapsed: home.collapsed_categories.clone(),
                 new_category_open: home.new_category_open,
+                note_open: home.is_note_open(),
+                note_selection: home.note_selection(),
+                note_errors: home
+                    .note_index
+                    .as_ref()
+                    .map(|index| index.errors.len())
+                    .unwrap_or(0),
                 recent_campaigns: {
                     let now = std::time::SystemTime::now();
                     recent_campaigns(home.campaigns(), 4)
@@ -790,7 +803,7 @@ impl DmView {
             .flex_1()
             .min_h_0()
             .child(self.home_sidebar(&snapshot, cx))
-            .child(self.home_main(&snapshot, cx));
+            .child(self.home_main(&snapshot, window, cx));
 
         let mut root = div()
             .size_full()
@@ -1612,7 +1625,12 @@ impl DmView {
     }
 
     /// The open campaign, or the way into one.
-    fn home_main(&mut self, snapshot: &HomeSnapshot, cx: &mut Context<Self>) -> AnyElement {
+    fn home_main(
+        &mut self,
+        snapshot: &HomeSnapshot,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let mut main = div()
             .flex_1()
             .min_w_0()
@@ -1641,19 +1659,27 @@ impl DmView {
                 );
             }
             Some(opened) => {
-                main = main.child(self.home_campaign_header(opened, cx));
-                if let Some(notice) = &snapshot.notice {
-                    main = main.child(home_status_line("pw-home-notice", notice, true, cx));
-                }
-                if let Some(error) = &snapshot.error {
-                    main = main.child(home_status_line("pw-home-error", error, false, cx));
+                if snapshot.note_open {
+                    main = main.child(self.home_note_breadcrumb(cx));
+                } else {
+                    main = main.child(self.home_campaign_header(opened, cx));
+                    if let Some(notice) = &snapshot.notice {
+                        main = main.child(home_status_line("pw-home-notice", notice, true, cx));
+                    }
+                    if let Some(error) = &snapshot.error {
+                        main = main.child(home_status_line("pw-home-error", error, false, cx));
+                    }
                 }
                 main = main.child(self.home_tabs(snapshot, cx));
-                main = match snapshot.section {
-                    HomeSection::Maps => main.child(self.home_maps(snapshot, cx)),
-                    HomeSection::Characters => main.child(self.home_characters(snapshot, cx)),
-                    HomeSection::Notes => main.child(self.home_notes(snapshot, cx)),
-                };
+                if snapshot.note_open {
+                    main = main.child(self.home_note_surface(window, cx));
+                } else {
+                    main = match snapshot.section {
+                        HomeSection::Maps => main.child(self.home_maps(snapshot, cx)),
+                        HomeSection::Characters => main.child(self.home_characters(snapshot, cx)),
+                        HomeSection::Notes => main.child(self.home_notes(snapshot, cx)),
+                    };
+                }
             }
         }
         main.into_any_element()
@@ -3224,6 +3250,26 @@ impl DmView {
         if snapshot.notes.is_empty() {
             return self.home_empty_section(HomeSection::Notes, cx);
         }
+        let new_model = self.model.clone();
+        let new_note = Button::new("pw-home-new-note")
+            .outline()
+            .h(px(30.0))
+            .icon(
+                Icon::default()
+                    .path("icons/notebook-pen.svg")
+                    .w(px(14.0))
+                    .h(px(14.0)),
+            )
+            .label(pw_i18n::t("home.note.new"))
+            .tooltip(pw_i18n::t("home.note.new.tooltip"))
+            .accessibility_label(pw_i18n::t("home.note.new"))
+            .on_click(move |_, _, cx| {
+                new_model.update(cx, |model, cx| {
+                    let _ = model.app.home_new_note();
+                    cx.notify();
+                });
+            })
+            .into_any_element();
         let mut card = div()
             .id("pw-home-note-list")
             .w_full()
@@ -3237,6 +3283,8 @@ impl DmView {
             .role(gpui_kit::Role::List)
             .aria_label(pw_i18n::t("home.section.notes"));
         for (index, note) in snapshot.notes.iter().enumerate() {
+            let open_model = self.model.clone();
+            let selected = index == snapshot.note_selection;
             card = card.child(
                 div()
                     .id(("pw-home-note", index))
@@ -3248,7 +3296,16 @@ impl DmView {
                     .when(index > 0, |row| {
                         row.border_t_1().border_color(cx.theme().border)
                     })
+                    .when(selected, |row| row.bg(cx.theme().muted))
+                    .when(selected, |row| row.aria_active_descendant())
+                    .cursor_pointer()
                     .role(gpui_kit::Role::ListItem)
+                    .on_click(move |_, _, cx| {
+                        open_model.update(cx, |model, cx| {
+                            let _ = model.app.home_open_note(index);
+                            cx.notify();
+                        });
+                    })
                     .child(
                         Icon::default()
                             .path("icons/notebook-text.svg")
@@ -3263,7 +3320,7 @@ impl DmView {
                             .min_w_0()
                             .flex()
                             .flex_col()
-                            .gap(px(2.0))
+                            .gap(px(1.0))
                             .child(
                                 div()
                                     .text_size(px(13.0))
@@ -3282,14 +3339,24 @@ impl DmView {
                     ),
             );
         }
-        div()
+        let mut list = div()
             .id("pw-home-notes-scroll")
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
             .track_scroll(&self.home_scroll)
-            .child(card)
-            .into_any_element()
+            .flex()
+            .flex_col()
+            .gap(px(10.0))
+            .child(div().flex().items_center().gap(px(8.0)).child(new_note));
+        if snapshot.note_errors > 0 {
+            list = list.child(panel_status(
+                StatusTone::Warning,
+                pw_i18n::tn("home.note.errors", snapshot.note_errors as u64, &[]),
+                cx,
+            ));
+        }
+        list.child(card).into_any_element()
     }
 
     /// A collection with nothing in it, and what to do about it.
@@ -3343,6 +3410,30 @@ impl DmView {
                     .text_color(cx.theme().muted_foreground)
                     .child(description),
             );
+        if section == HomeSection::Notes {
+            let new_model = self.model.clone();
+            let new = Button::new("pw-home-empty-new-note")
+                .primary()
+                .h(px(34.0))
+                .tab_stop(false)
+                .icon(
+                    Icon::default()
+                        .path("icons/notebook-pen.svg")
+                        .w(px(15.0))
+                        .h(px(15.0)),
+                )
+                .label(pw_i18n::t("home.note.new"))
+                .tooltip(pw_i18n::t("home.note.new.tooltip"))
+                .accessibility_label(pw_i18n::t("home.note.new"))
+                .on_click(move |_, _, cx| {
+                    new_model.update(cx, |model, cx| {
+                        let _ = model.app.home_new_note();
+                        cx.notify();
+                    });
+                })
+                .into_any_element();
+            panel = panel.child(div().mt(px(4.0)).child(new));
+        }
         if section == HomeSection::Characters {
             let new_model = self.model.clone();
             let new = Button::new("pw-home-empty-new-character")
@@ -3801,6 +3892,47 @@ impl DmView {
     /// menu bar; a status bar that repeats every keycap is noise in a dim
     /// room. It keeps only the sentence that says where the DM is.
     fn home_hint(&self, snapshot: &HomeSnapshot, cx: &App) -> AnyElement {
+        if let Some(note) = self.model.read(cx).app.home().and_then(HomeState::note) {
+            let key = match note.mode {
+                crate::NoteMode::Reader => "home.note.hint.read",
+                crate::NoteMode::Editor => "home.note.hint.edit",
+            };
+            let save = super::note::save_key_label();
+            return div()
+                .h(px(32.0))
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .gap(px(16.0))
+                .px(px(20.0))
+                .border_t_1()
+                .border_color(cx.theme().border)
+                .child(
+                    div()
+                        .text_size(px(11.0))
+                        .text_color(cx.theme().muted_foreground)
+                        .child(pw_i18n::t_args(key, &[("save", save)])),
+                )
+                .into_any_element();
+        }
+        if snapshot.section == HomeSection::Notes {
+            return div()
+                .h(px(32.0))
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .gap(px(16.0))
+                .px(px(20.0))
+                .border_t_1()
+                .border_color(cx.theme().border)
+                .child(
+                    div()
+                        .text_size(px(11.0))
+                        .text_color(cx.theme().muted_foreground)
+                        .child(pw_i18n::t("home.note.hint.list")),
+                )
+                .into_any_element();
+        }
         let context = match (snapshot.opened_line.is_some(), snapshot.focus) {
             // Nothing to choose yet: the keys on the right are the whole
             // instruction, and the sentence is already in the pane.
