@@ -566,6 +566,16 @@
     "home.notice.map_moved": "{name} movido a {category}.",
     "home.notice.map_moved_top": "{name} movido a Todos los mapas.",
     "home.error.category": "El cambio de categoría falló: {reason}",
-    "path.title.campaign_icon": "Elegir un icono de campaña"
+    "path.title.campaign_icon": "Elegir un icono de campaña",
+    "home.recent.title": "Campañas recientes",
+    "home.recent.maps": "Mapas cambiados recientemente",
+    "home.recent.hint": "Según el cambio más reciente en un mapa.",
+    "home.recent.none": "Todavía no ha cambiado nada.",
+    "home.recent.just_now": "ahora mismo",
+    "home.recent.minutes": "hace {count} min",
+    "home.recent.hours": "hace {count} h",
+    "home.recent.days": "hace {count} d",
+    "home.recent.open": "Abrir {name}, cambiado {changed}",
+    "home.recent.map": "Abrir {name} en {campaign}, cambiado {changed}"
   }
 }

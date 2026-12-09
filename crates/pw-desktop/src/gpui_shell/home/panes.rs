@@ -79,6 +79,24 @@ struct CampaignPreview {
     row: Option<crate::HomeRow>,
 }
 
+/// One campaign in the no-campaign pane's recent list.
+struct RecentCampaignLine {
+    index: usize,
+    name: String,
+    kind: pw_store::library::CampaignKind,
+    maps: usize,
+    changed: String,
+    icon: Option<PathBuf>,
+}
+
+/// One map in the no-campaign pane's recently changed list.
+struct RecentMapLine {
+    row: crate::HomeRow,
+    name: String,
+    campaign: String,
+    changed: String,
+}
+
 /// Everything the start screen draws, read from the model once per frame.
 ///
 /// The note and character lists are flattened to the few strings a row
@@ -130,6 +148,10 @@ struct HomeSnapshot {
     collapsed: Vec<String>,
     /// Whether the new-category field is showing.
     new_category_open: bool,
+    /// Campaigns with the newest map changes, newest first.
+    recent_campaigns: Vec<RecentCampaignLine>,
+    /// Maps with the newest changes across the library, newest first.
+    recent_maps: Vec<RecentMapLine>,
 }
 
 /// The sidebar's width, the page's padding and the corner gap.
@@ -419,6 +441,78 @@ impl Render for CategoryDragPreview {
     }
 }
 
+/// The maps whose files changed most recently, across every campaign.
+///
+/// This is the only "recent" the app can honestly claim on a cold start: the
+/// scan already reads each map's modification time, and no usage log is kept.
+fn recent_maps(
+    campaigns: &[pw_store::library::Campaign],
+    limit: usize,
+) -> Vec<(crate::HomeRow, std::time::SystemTime)> {
+    let mut rows: Vec<(crate::HomeRow, std::time::SystemTime)> = campaigns
+        .iter()
+        .enumerate()
+        .flat_map(|(campaign, entry)| {
+            entry
+                .maps
+                .iter()
+                .enumerate()
+                .filter_map(move |(map, item)| {
+                    item.modified
+                        .map(|when| (crate::HomeRow { campaign, map }, when))
+                })
+        })
+        .collect();
+    rows.sort_by_key(|row| std::cmp::Reverse(row.1));
+    rows.truncate(limit);
+    rows
+}
+
+/// The campaigns holding the most recently changed maps.
+fn recent_campaigns(
+    campaigns: &[pw_store::library::Campaign],
+    limit: usize,
+) -> Vec<(usize, std::time::SystemTime)> {
+    let mut rows: Vec<(usize, std::time::SystemTime)> = campaigns
+        .iter()
+        .enumerate()
+        .filter_map(|(index, campaign)| {
+            campaign
+                .maps
+                .iter()
+                .filter_map(|map| map.modified)
+                .max()
+                .map(|when| (index, when))
+        })
+        .collect();
+    rows.sort_by_key(|row| std::cmp::Reverse(row.1));
+    rows.truncate(limit);
+    rows
+}
+
+/// How long ago a file changed, in the words a person uses.
+fn relative_time(when: std::time::SystemTime, now: std::time::SystemTime) -> String {
+    let seconds = now.duration_since(when).unwrap_or_default().as_secs();
+    if seconds < 60 {
+        pw_i18n::t("home.recent.just_now").to_string()
+    } else if seconds < 3_600 {
+        pw_i18n::t_args(
+            "home.recent.minutes",
+            &[("count", &(seconds / 60).to_string())],
+        )
+    } else if seconds < 86_400 {
+        pw_i18n::t_args(
+            "home.recent.hours",
+            &[("count", &(seconds / 3_600).to_string())],
+        )
+    } else {
+        pw_i18n::t_args(
+            "home.recent.days",
+            &[("count", &(seconds / 86_400).to_string())],
+        )
+    }
+}
+
 /// Where a menu opens: at the pointer when it has one, else at the anchor the
 /// keyboard gives it, kept inside the window.
 ///
@@ -640,12 +734,56 @@ impl DmView {
                 all_maps_collapsed: home.all_maps_collapsed,
                 collapsed: home.collapsed_categories.clone(),
                 new_category_open: home.new_category_open,
+                recent_campaigns: {
+                    let now = std::time::SystemTime::now();
+                    recent_campaigns(home.campaigns(), 4)
+                        .into_iter()
+                        .map(|(index, when)| {
+                            let campaign = &home.campaigns()[index];
+                            RecentCampaignLine {
+                                index,
+                                name: campaign.name.clone(),
+                                kind: campaign.kind,
+                                maps: campaign.maps.len(),
+                                changed: relative_time(when, now),
+                                icon: pw_app::home::has_icon(campaign)
+                                    .then(|| pw_app::home::icon_path(campaign)),
+                            }
+                        })
+                        .collect()
+                },
+                recent_maps: {
+                    let now = std::time::SystemTime::now();
+                    recent_maps(home.campaigns(), 6)
+                        .into_iter()
+                        .map(|(row, when)| {
+                            let campaign = &home.campaigns()[row.campaign];
+                            let map = &campaign.maps[row.map];
+                            RecentMapLine {
+                                row,
+                                name: map.name.clone(),
+                                campaign: campaign.name.clone(),
+                                changed: relative_time(when, now),
+                            }
+                        })
+                        .collect()
+                },
             }
         };
         let fallback = snapshot
             .path
             .as_ref()
             .is_some_and(crate::PathRequest::is_unavailable);
+
+        // Proof hook: a capture of the no-campaign pane's lower part. Off
+        // unless asked for; the pane keeps the offset while the run lasts.
+        if let Some(offset) = std::env::var("PLANEWEAVER_GPUI_HOME_SCROLL")
+            .ok()
+            .and_then(|value| value.parse::<f32>().ok())
+        {
+            self.home_welcome_scroll
+                .set_offset(gpui_kit::point(px(0.0), px(-offset)));
+        }
 
         let body = div()
             .flex()
@@ -1491,7 +1629,17 @@ impl DmView {
                 .into_any_element();
         }
         match &snapshot.opened_line {
-            None => main = main.child(self.home_welcome(snapshot, cx)),
+            None => {
+                main = main.child(
+                    div()
+                        .id("pw-home-welcome-scroll")
+                        .flex_1()
+                        .min_h_0()
+                        .overflow_y_scroll()
+                        .track_scroll(&self.home_welcome_scroll)
+                        .child(self.home_welcome(snapshot, cx)),
+                );
+            }
             Some(opened) => {
                 main = main.child(self.home_campaign_header(opened, cx));
                 if let Some(notice) = &snapshot.notice {
@@ -1663,6 +1811,22 @@ impl DmView {
         if let Some(preview) = &snapshot.preview {
             pane = pane.child(self.home_preview(preview, cx));
         }
+        if !no_campaigns {
+            if !snapshot.recent_campaigns.is_empty() {
+                pane = pane.child(self.home_recent_campaigns(snapshot, cx));
+            }
+            if !snapshot.recent_maps.is_empty() {
+                pane = pane.child(self.home_recent_maps(snapshot, cx));
+            }
+            if snapshot.recent_campaigns.is_empty() && snapshot.recent_maps.is_empty() {
+                pane = pane.child(
+                    div()
+                        .text_size(px(11.0))
+                        .text_color(cx.theme().muted_foreground)
+                        .child(pw_i18n::t("home.recent.none")),
+                );
+            }
+        }
         if no_campaigns {
             let roots = if snapshot.roots.is_empty() {
                 pw_i18n::t("home.roots.none").to_string()
@@ -1704,6 +1868,255 @@ impl DmView {
                 .into_any_element();
         }
         pane.into_any_element()
+    }
+
+    /// A section in the no-campaign pane: a label, one honest line about the
+    /// data, and the content.
+    fn home_recent_section(
+        &self,
+        title: &str,
+        content: AnyElement,
+        show_hint: bool,
+        cx: &App,
+    ) -> AnyElement {
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(8.0))
+            .mt(px(18.0))
+            .child(
+                div()
+                    .text_size(px(12.0))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(cx.theme().foreground)
+                    .child(title.to_string()),
+            )
+            .when(show_hint, |section| {
+                section.child(
+                    div()
+                        .text_size(px(11.0))
+                        .text_color(cx.theme().muted_foreground)
+                        .child(pw_i18n::t("home.recent.hint")),
+                )
+            })
+            .child(content)
+            .into_any_element()
+    }
+
+    /// Campaigns with the newest map changes, so a DM can pick up where the
+    /// files say the work is.
+    fn home_recent_campaigns(
+        &mut self,
+        snapshot: &HomeSnapshot,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let mut grid = div().flex().flex_wrap().gap(px(10.0));
+        for line in &snapshot.recent_campaigns {
+            let icon = line
+                .icon
+                .as_ref()
+                .and_then(|path| self.campaign_icon(path, cx));
+            let has_icon = icon.is_some();
+            let fallback = match line.kind {
+                pw_store::library::CampaignKind::Campaign => "icons/book-open.svg",
+                pw_store::library::CampaignKind::LooseFolder => "icons/folder.svg",
+            };
+            let tile = div()
+                .w(px(32.0))
+                .h(px(32.0))
+                .flex_shrink_0()
+                .rounded(px(6.0))
+                .overflow_hidden()
+                .bg(cx.theme().muted)
+                .border_1()
+                .border_color(cx.theme().border)
+                .flex()
+                .items_center()
+                .justify_center()
+                .when_some(icon, |tile, image| {
+                    tile.child(
+                        img(ImageSource::Render(image))
+                            .object_fit(ObjectFit::Cover)
+                            .size_full(),
+                    )
+                })
+                .when(!has_icon, |tile| {
+                    tile.child(
+                        Icon::default()
+                            .path(fallback)
+                            .w(px(16.0))
+                            .h(px(16.0))
+                            .text_color(cx.theme().muted_foreground),
+                    )
+                });
+            let model = self.model.clone();
+            let focus = self.focus.clone();
+            let index = line.index;
+            let label = pw_i18n::t_args(
+                "home.recent.open",
+                &[("name", &line.name), ("changed", &line.changed)],
+            );
+            grid = grid.child(
+                div()
+                    .id(("pw-home-recent-campaign", index))
+                    .w(px(300.0))
+                    .h(px(52.0))
+                    .flex_shrink_0()
+                    .flex()
+                    .items_center()
+                    .gap(px(10.0))
+                    .px(px(10.0))
+                    .rounded(px(8.0))
+                    .bg(cx.theme().popover)
+                    .border_1()
+                    .border_color(cx.theme().border)
+                    .cursor_pointer()
+                    .hover(|style| style.border_color(cx.theme().muted_foreground))
+                    .role(gpui_kit::Role::Button)
+                    .aria_label(label)
+                    .debug_selector(|| "pw-home-recent-campaign".into())
+                    .on_click(move |_, window, cx| {
+                        model.update(cx, |model, cx| {
+                            model.app.home_open_campaign(index);
+                            cx.notify();
+                        });
+                        window.focus(&focus, cx);
+                    })
+                    .child(tile)
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap(px(1.0))
+                            .child(
+                                div()
+                                    .text_size(px(13.0))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(cx.theme().foreground)
+                                    .truncate()
+                                    .child(line.name.clone()),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(11.0))
+                                    .text_color(cx.theme().muted_foreground)
+                                    .truncate()
+                                    .child(format!(
+                                        "{} · {}",
+                                        count_label(line.maps, "home.count.map"),
+                                        line.changed
+                                    )),
+                            ),
+                    ),
+            );
+        }
+        self.home_recent_section(
+            pw_i18n::t("home.recent.title"),
+            grid.into_any_element(),
+            true,
+            cx,
+        )
+    }
+
+    /// Maps whose files changed most recently, across the whole library.
+    fn home_recent_maps(&mut self, snapshot: &HomeSnapshot, cx: &mut Context<Self>) -> AnyElement {
+        let mut grid = div().flex().flex_wrap().gap(px(14.0));
+        for line in &snapshot.recent_maps {
+            let image = self.home_thumb(line.row, cx);
+            let has_image = image.is_some();
+            let model = self.model.clone();
+            let row = line.row;
+            let label = pw_i18n::t_args(
+                "home.recent.map",
+                &[
+                    ("name", &line.name),
+                    ("campaign", &line.campaign),
+                    ("changed", &line.changed),
+                ],
+            );
+            grid = grid.child(
+                div()
+                    .id(("pw-home-recent-map", row.campaign * 1000 + row.map))
+                    .w(px(MAP_CARD_WIDTH))
+                    .flex_shrink_0()
+                    .flex()
+                    .flex_col()
+                    .rounded(px(12.0))
+                    .bg(cx.theme().popover)
+                    .border_1()
+                    .border_color(cx.theme().border)
+                    .shadow_sm()
+                    .cursor_pointer()
+                    .hover(|style| style.border_color(cx.theme().muted_foreground))
+                    .role(gpui_kit::Role::Button)
+                    .aria_label(label)
+                    .debug_selector(|| "pw-home-recent-map".into())
+                    .on_click(move |_, _, cx| {
+                        model.update(cx, |model, cx| {
+                            model.app.home_open_campaign(row.campaign);
+                            model.app.home_select_row(row);
+                            model.home_open(cx);
+                        });
+                    })
+                    .child(
+                        div().p(px(8.0)).pb(px(0.0)).child(
+                            div()
+                                .w_full()
+                                .h(px(MAP_PREVIEW_HEIGHT_SHORT))
+                                .rounded(px(6.0))
+                                .overflow_hidden()
+                                .bg(cx.theme().muted)
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .when_some(image, |preview, image| {
+                                    preview.child(
+                                        img(ImageSource::Render(image))
+                                            .object_fit(ObjectFit::Cover)
+                                            .size_full(),
+                                    )
+                                })
+                                .when(!has_image, |preview| {
+                                    preview.child(
+                                        Icon::default()
+                                            .path("icons/file-image.svg")
+                                            .w(px(22.0))
+                                            .h(px(22.0))
+                                            .text_color(cx.theme().muted_foreground),
+                                    )
+                                }),
+                        ),
+                    )
+                    .child(
+                        div()
+                            .px(px(10.0))
+                            .pt(px(8.0))
+                            .text_size(px(13.0))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(cx.theme().foreground)
+                            .truncate()
+                            .child(line.name.clone()),
+                    )
+                    .child(
+                        div()
+                            .px(px(10.0))
+                            .pt(px(2.0))
+                            .pb(px(8.0))
+                            .text_size(px(11.0))
+                            .text_color(cx.theme().muted_foreground)
+                            .truncate()
+                            .child(format!("{} · {}", line.campaign, line.changed)),
+                    ),
+            );
+        }
+        self.home_recent_section(
+            pw_i18n::t("home.recent.maps"),
+            grid.into_any_element(),
+            false,
+            cx,
+        )
     }
 
     /// The campaign the list points at: its first map, its name and one
@@ -3365,7 +3778,83 @@ fn decode_preview(path: &Path) -> Option<Arc<RenderImage>> {
 
 #[cfg(test)]
 mod formatting_tests {
-    use super::{count_label, initials, menu_origin, note_excerpt, plain_excerpt};
+    use super::{
+        count_label, initials, menu_origin, note_excerpt, plain_excerpt, recent_campaigns,
+        recent_maps, relative_time,
+    };
+    use pw_store::library::{Campaign, CampaignKind, MapEntry};
+    use std::path::PathBuf;
+    use std::time::{Duration, SystemTime};
+
+    fn map(name: &str, modified: Option<SystemTime>) -> MapEntry {
+        MapEntry {
+            name: name.to_string(),
+            path: PathBuf::from(format!("{name}.png")),
+            size: 0,
+            modified,
+            has_session: false,
+            has_fog: false,
+            folder: None,
+            relative: PathBuf::from(format!("{name}.png")),
+        }
+    }
+
+    fn campaign(name: &str, maps: Vec<MapEntry>) -> Campaign {
+        Campaign {
+            name: name.to_string(),
+            path: PathBuf::from(name),
+            maps_dir: PathBuf::from(name).join("maps"),
+            kind: CampaignKind::Campaign,
+            root: PathBuf::from("."),
+            folders: Vec::new(),
+            maps,
+        }
+    }
+
+    #[test]
+    fn recent_means_the_newest_map_change_and_nothing_is_invented() {
+        let now = SystemTime::UNIX_EPOCH + Duration::from_secs(10_000);
+        let old = Some(now - Duration::from_secs(7_200));
+        let newer = Some(now - Duration::from_secs(120));
+        let newest = Some(now - Duration::from_secs(5));
+        let campaigns = vec![
+            campaign("Old", vec![map("a", old), map("b", None)]),
+            campaign("New", vec![map("c", newer), map("d", newest)]),
+        ];
+
+        let maps = recent_maps(&campaigns, 3);
+        assert_eq!(maps.len(), 3, "only maps with a modification time");
+        assert_eq!(maps[0].0.campaign, 1);
+        assert_eq!(maps[0].0.map, 1, "the newest change leads");
+        assert_eq!(maps[1].0.map, 0);
+        assert_eq!(maps[2].0.campaign, 0, "then the older campaign");
+
+        let campaigns_recent = recent_campaigns(&campaigns, 4);
+        assert_eq!(campaigns_recent[0].0, 1, "New holds the newest map");
+        assert_eq!(campaigns_recent[1].0, 0);
+
+        assert_eq!(
+            relative_time(now - Duration::from_secs(10), now),
+            "just now"
+        );
+        assert_eq!(
+            relative_time(now - Duration::from_secs(120), now),
+            "2 min ago"
+        );
+        assert_eq!(
+            relative_time(now - Duration::from_secs(7_200), now),
+            "2 h ago"
+        );
+        assert_eq!(
+            relative_time(now - Duration::from_secs(3 * 86_400), now),
+            "3 d ago"
+        );
+        assert_eq!(
+            recent_maps(&[], 6).len(),
+            0,
+            "an empty library has no recent activity to invent"
+        );
+    }
 
     #[test]
     fn a_menu_opens_at_the_pointer_and_stays_inside_the_window() {

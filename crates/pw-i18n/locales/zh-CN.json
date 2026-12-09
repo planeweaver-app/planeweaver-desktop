@@ -566,6 +566,16 @@
     "home.notice.map_moved": "已将 {name} 移到 {category}。",
     "home.notice.map_moved_top": "已将 {name} 移到全部地图。",
     "home.error.category": "分类更改失败：{reason}",
-    "path.title.campaign_icon": "选择战役图标"
+    "path.title.campaign_icon": "选择战役图标",
+    "home.recent.title": "最近的战役",
+    "home.recent.maps": "最近更改的地图",
+    "home.recent.hint": "按地图最近一次更改排序。",
+    "home.recent.none": "还没有任何更改。",
+    "home.recent.just_now": "刚刚",
+    "home.recent.minutes": "{count} 分钟前",
+    "home.recent.hours": "{count} 小时前",
+    "home.recent.days": "{count} 天前",
+    "home.recent.open": "打开 {name}，更改于 {changed}",
+    "home.recent.map": "在 {campaign} 中打开 {name}，更改于 {changed}"
   }
 }

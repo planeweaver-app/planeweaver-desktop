@@ -70,6 +70,9 @@ pub(crate) struct DmView {
     pub(crate) home_scroll: ScrollHandle,
     /// The start screen's campaign list scroll, for the same reason.
     pub(crate) home_campaign_scroll: ScrollHandle,
+    /// The no-campaign pane's scroll, when the recent sections make it taller
+    /// than the window.
+    pub(crate) home_welcome_scroll: ScrollHandle,
     /// The right-hand sheet's scroll position, so the proof can show the
     /// part of a long panel that is below the first screen.
     pub(crate) panel_scroll: ScrollHandle,
@@ -503,6 +506,7 @@ impl DmView {
             home_modal_shown: None,
             home_scroll: ScrollHandle::new(),
             home_campaign_scroll: ScrollHandle::new(),
+            home_welcome_scroll: ScrollHandle::new(),
             panel_scroll: ScrollHandle::new(),
             theme_menu_open: std::rc::Rc::new(std::cell::Cell::new(
                 std::env::var("PLANEWEAVER_GPUI_THEME_MENU").is_ok_and(|value| value != "0"),
