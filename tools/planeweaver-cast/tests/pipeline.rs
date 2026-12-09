@@ -3,7 +3,8 @@
 //! These tests cover the three rules the tool cannot get wrong:
 //!
 //! * the players get the **published** snapshot, not the DM's working fog;
-//! * a static map sends **one** frame and then nothing;
+//! * a static map sends **one** frame and then only the keepalive cadence,
+//!   because a Cast receiver kills a stream whose clock stops;
 //! * a save that only moved the working fog sends nothing, and a publish
 //!   sends exactly one frame.
 //!
@@ -80,6 +81,12 @@ fn write_session(path: &Path, document: &MapDocument) {
     std::fs::write(path, pw_store::serialize_map(document).unwrap()).expect("a session file");
 }
 
+/// A pump that sends only a change or a forced frame, for the tests whose
+/// subject is *which* picture is sent rather than the cadence.
+fn changes_only() -> Pump {
+    Pump::with_keepalive(Duration::MAX)
+}
+
 fn visible(source: &Source, cell: Cell) -> bool {
     source
         .document
@@ -105,7 +112,7 @@ fn a_static_map_sends_one_frame_and_a_publish_sends_one_more() {
     );
     assert_eq!(source.revealed_cells(), 1);
 
-    let mut pump = Pump::new();
+    let mut pump = changes_only();
     let mut producer = SolidProducer::new(64, 36, [1, 2, 3, 255]);
     let mut sink = MemorySink::new();
 
@@ -183,6 +190,109 @@ fn a_static_map_sends_one_frame_and_a_publish_sends_one_more() {
 }
 
 #[test]
+fn a_static_map_is_kept_alive_at_the_keepalive_cadence() {
+    // This is the bug the receiver showed: one frame and then silence made
+    // its `MEDIA_STATUS.currentTime` stay at 0 until the mirroring app
+    // disappeared. The default pump must keep sending.
+    let fixture = Fixture::new(image::Rgba([5, 5, 5, 255]));
+    let mut document = document();
+    document.fog.reveal(Cell::new(1, 1), at());
+    document.publish_fog();
+    document.touch(at());
+    write_session(&fixture.session(), &document);
+
+    let (mut source, _) =
+        Source::load(&fixture.map(), Some(&fixture.session()), 70).expect("the fixture loads");
+    let mut pump = Pump::with_keepalive(Duration::from_millis(500));
+    let mut producer = SolidProducer::new(64, 36, [1, 2, 3, 255]);
+    let mut sink = MemorySink::new();
+
+    let first = pump
+        .tick(Duration::ZERO, &mut source, &mut producer, &mut sink)
+        .expect("the first frame");
+    assert!(matches!(
+        first,
+        Tick::Sent {
+            keepalive: false,
+            ..
+        }
+    ));
+    assert_eq!(sink.frames(), 1);
+
+    // Too soon: nothing.
+    assert!(matches!(
+        pump.tick(
+            Duration::from_millis(250),
+            &mut source,
+            &mut producer,
+            &mut sink
+        ),
+        Ok(Tick::Idle)
+    ));
+    assert_eq!(sink.frames(), 1);
+
+    // The cadence is due, and it says so.
+    assert!(matches!(
+        pump.tick(
+            Duration::from_millis(500),
+            &mut source,
+            &mut producer,
+            &mut sink
+        ),
+        Ok(Tick::Sent {
+            keepalive: true,
+            ..
+        })
+    ));
+    assert_eq!(sink.frames(), 2);
+    assert_eq!(pump.keepalive_frames(), 1);
+
+    // A publish does not wait for the cadence; the next frame is a change,
+    // not a keepalive, and the cadence restarts from it.
+    document.fog.reveal(Cell::new(2, 1), at());
+    document.publish_fog();
+    document.touch(at());
+    write_session(&fixture.session(), &document);
+    assert!(matches!(
+        pump.tick(
+            Duration::from_millis(600),
+            &mut source,
+            &mut producer,
+            &mut sink
+        ),
+        Ok(Tick::Sent {
+            keepalive: false,
+            ..
+        })
+    ));
+    assert_eq!(sink.frames(), 3);
+    assert_eq!(pump.keepalive_frames(), 1);
+
+    assert!(matches!(
+        pump.tick(
+            Duration::from_millis(1000),
+            &mut source,
+            &mut producer,
+            &mut sink
+        ),
+        Ok(Tick::Idle)
+    ));
+    assert!(matches!(
+        pump.tick(
+            Duration::from_millis(1100),
+            &mut source,
+            &mut producer,
+            &mut sink
+        ),
+        Ok(Tick::Sent {
+            keepalive: true,
+            ..
+        })
+    ));
+    assert_eq!(pump.keepalive_frames(), 2);
+}
+
+#[test]
 fn a_half_written_save_is_skipped_and_the_next_good_save_is_read() {
     let fixture = Fixture::new(image::Rgba([0, 0, 200, 255]));
     let mut document = document();
@@ -192,7 +302,7 @@ fn a_half_written_save_is_skipped_and_the_next_good_save_is_read() {
     let good = std::fs::read(fixture.session()).unwrap();
 
     let (mut source, _) = Source::load(&fixture.map(), Some(&fixture.session()), 70).unwrap();
-    let mut pump = Pump::new();
+    let mut pump = changes_only();
     let mut producer = SolidProducer::new(32, 18, [0, 0, 0, 255]);
     let mut sink = MemorySink::new();
     assert!(matches!(
@@ -346,7 +456,7 @@ fn a_corrupt_session_starts_shrouded_instead_of_refusing_to_cast() {
     assert_eq!(source.revealed_cells(), 0);
 
     // And the pipeline still works: the players get a fully shrouded frame.
-    let mut pump = Pump::new();
+    let mut pump = changes_only();
     let mut producer = SolidProducer::new(16, 9, [0, 0, 0, 255]);
     let mut sink = MemorySink::new();
     assert!(matches!(
@@ -396,7 +506,7 @@ fn a_dragged_token_is_not_shown_until_it_is_published() {
     write_session(&fixture.session(), &document);
 
     let (mut source, _) = Source::load(&fixture.map(), Some(&fixture.session()), 70).unwrap();
-    let mut pump = Pump::new();
+    let mut pump = changes_only();
     let mut producer = SolidProducer::new(64, 36, [0, 0, 0, 255]);
     let mut sink = MemorySink::new();
     assert!(matches!(

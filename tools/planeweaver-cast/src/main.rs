@@ -4,7 +4,8 @@
 //! beside it, renders the **player** view (published fog, opaque; only tokens
 //! the players may see) on a headless GPU, and pushes frames into a Cast
 //! Streaming session with `tvpipe`. It re-renders when the published picture
-//! changes and sends nothing while it does not.
+//! changes, and otherwise keeps the receiver's live media clock moving with a
+//! slow keepalive (2 fps by default) so the session is never silent.
 //!
 //! The honest limits are in `--help`: no audio, no pairing, no FairPlay, and
 //! the picture itself needs a person in front of the television. Everything
@@ -65,6 +66,27 @@ fn say(message: &str) {
     eprintln!("planeweaver-cast: {message}");
 }
 
+/// `PLANEWEAVER_CAST_LOG=debug`: let `tvpipe` explain the transport.
+///
+/// Off by default, because the panel reads this stderr. When a session ends
+/// unexpectedly the sender's own counters (frames, NACKs, PLIs, dropped)
+/// are the difference between "the tool stopped sending" and "the receiver
+/// stopped decoding"; this is how to see them.
+fn install_tvpipe_log() {
+    let Ok(value) = std::env::var("PLANEWEAVER_CAST_LOG") else {
+        return;
+    };
+    let level = tvpipe::log::Level::from_wire(&value).unwrap_or(tvpipe::log::Level::Info);
+    let _ = tvpipe::log::set_logger(level, |record| {
+        eprintln!(
+            "tvpipe {} {}: {}",
+            record.level.label(),
+            record.module,
+            record.message
+        );
+    });
+}
+
 /// `--discover`: the same browse the no-`--cast` path does, but successful
 /// even when nothing is found. With `--json`, stdout holds the array and
 /// nothing else; a failure before the array is complete writes only stderr.
@@ -106,6 +128,7 @@ fn run(args: cli::Args) -> i32 {
         return 1;
     }
     install_signals();
+    install_tvpipe_log();
     let (width, height, fps) = args.video();
 
     // The map and its session first: a bad path is the user's mistake, not a
@@ -213,9 +236,15 @@ fn run(args: cli::Args) -> i32 {
     };
 
     let connected_after_ms = started.elapsed().as_millis() as u64;
+    let keepalive = args.keepalive_interval();
     say(&format!(
         "connected in {connected_after_ms} ms; pushing {width}x{height} at {fps} fps, \
-         reconnect window {} s",
+         keepalive {}, reconnect window {} s",
+        if keepalive == Duration::MAX {
+            "off (the receiver will treat a still map as a dead stream)".to_string()
+        } else {
+            format!("every {} ms", keepalive.as_millis())
+        },
         args.reconnect.as_secs()
     ));
     if let Some(url) = cast.player_url() {
@@ -225,10 +254,11 @@ fn run(args: cli::Args) -> i32 {
         say("running until interrupted (Ctrl+C) or the receiver leaves");
     }
 
-    let mut pump = Pump::new();
+    let mut pump = Pump::with_keepalive(keepalive);
     let mut dump_pending = args.dump.clone();
     let mut last_receivers: Vec<ReceiverLine> = cast.receivers();
     let mut last_send: Option<Instant> = None;
+    let mut last_keepalive_note: Option<Instant> = None;
     let mut render_error: Option<String> = None;
 
     let stop: String = loop {
@@ -248,6 +278,7 @@ fn run(args: cli::Args) -> i32 {
                 push,
                 render_ms,
                 change,
+                keepalive,
                 notes,
                 frame,
             }) => {
@@ -255,16 +286,32 @@ fn run(args: cli::Args) -> i32 {
                     say(&note);
                 }
                 last_send = Some(Instant::now());
-                say(&format!(
-                    "frame {}: {}, rendered in {render_ms:.1} ms, {} at {:.3} s",
-                    pump.frames_sent(),
-                    describe_change(&change),
-                    match push {
-                        Push::Queued => "queued",
-                        Push::Dropped => "dropped",
-                    },
-                    started.elapsed().as_secs_f64()
-                ));
+                // A keepalive is not news: at 2 fps it would flood the log the
+                // panel reads. Say it once every ten seconds instead; changes
+                // and the first frame are always said.
+                let now = Instant::now();
+                let tell_keepalive = keepalive
+                    && last_keepalive_note
+                        .is_none_or(|last| now.duration_since(last) >= Duration::from_secs(10));
+                if !keepalive || tell_keepalive {
+                    if tell_keepalive {
+                        last_keepalive_note = Some(now);
+                    }
+                    say(&format!(
+                        "frame {}: {}, rendered in {render_ms:.1} ms, {} at {:.3} s",
+                        pump.frames_sent(),
+                        if keepalive {
+                            format!("keepalive ({} so far)", pump.keepalive_frames())
+                        } else {
+                            describe_change(&change)
+                        },
+                        match push {
+                            Push::Queued => "queued",
+                            Push::Dropped => "dropped",
+                        },
+                        started.elapsed().as_secs_f64()
+                    ));
+                }
                 if let Some(path) = dump_pending.take() {
                     match frame::write_png(&path, width, height, &frame) {
                         Ok(()) => say(&format!("wrote the frame to {}", path.display())),
@@ -323,7 +370,13 @@ fn run(args: cli::Args) -> i32 {
         .unwrap_or_else(|| started.elapsed().as_millis() as u64);
     let duration_ms = started.elapsed().as_millis() as u64;
     let end = cast.end();
-    report_end(&end, duration_ms, pump.frames_sent(), idle_ms);
+    report_end(
+        &end,
+        duration_ms,
+        pump.frames_sent(),
+        pump.keepalive_frames(),
+        idle_ms,
+    );
 
     let render_failed = render_error.is_some();
     let mut status = "ok";
@@ -371,6 +424,12 @@ fn run(args: cli::Args) -> i32 {
         "frames_queued": end.frames_queued,
         "frames_dropped": end.frames_dropped,
         "renders": pump.renders(),
+        "keepalive_frames": pump.keepalive_frames(),
+        "keepalive_ms": if keepalive == Duration::MAX {
+            Value::Null
+        } else {
+            json!(keepalive.as_millis() as u64)
+        },
         "duration_ms": duration_ms,
         "throughput_fps": throughput,
         "video_bytes": end.video_bytes(),
@@ -422,16 +481,21 @@ fn report_connect_failure(failure: &ConnectError) {
     }
 }
 
-fn report_end(end: &EndReport, duration_ms: u64, frames_sent: u64, idle_ms: u64) {
+fn report_end(
+    end: &EndReport,
+    duration_ms: u64,
+    frames_sent: u64,
+    keepalive_frames: u64,
+    idle_ms: u64,
+) {
     let seconds = duration_ms as f64 / 1000.0;
     say(&format!(
         "teardown: {} in {} ms",
         end.reason, end.teardown_ms
     ));
     say(&format!(
-        "frames: {} sent by the pump, {} written, {} queued, {} dropped; {} \
-         in {seconds:.2} s ({:.2} fps)",
-        frames_sent,
+        "frames: {frames_sent} sent by the pump ({keepalive_frames} keepalives), \
+         {} written, {} queued, {} dropped; {} in {seconds:.2} s ({:.2} fps)",
         end.frames_written,
         end.frames_queued,
         end.frames_dropped,

@@ -31,6 +31,9 @@ pub struct Args {
     pub connect_timeout: Duration,
     /// How often the session file is checked.
     pub poll: Duration,
+    /// How often an unchanged picture is re-sent, so the receiver's live
+    /// media clock keeps moving. Zero means "only a change".
+    pub keepalive: Duration,
     /// How long to run. `None` means until SIGINT/SIGTERM.
     pub seconds: Option<Duration>,
     /// Write the first rendered frame here, as a PNG.
@@ -57,6 +60,7 @@ impl Default for Args {
             reconnect: Duration::from_secs(120),
             connect_timeout: Duration::from_secs(20),
             poll: Duration::from_millis(250),
+            keepalive: Duration::from_millis(500),
             seconds: None,
             dump: None,
             grid: 70,
@@ -96,6 +100,10 @@ OPTIONS:
   --height N            frame height in pixels, even (default 720)
   --fps N               frame rate the receiver is told (default 30, 1-60)
   --poll-ms N           how often the session file is checked (default 250)
+  --keepalive-ms N      how often an unchanged picture is re-sent so the
+                        receiver's live clock keeps moving (default 500;
+                        0 sends only a change, which a Cast receiver treats
+                        as the stream dying)
   --reconnect SECS      how long a receiver that dropped out is reconnected
                         (default 120; 0 turns reconnecting off)
   --connect-timeout S   how long to wait for the first connection (default 20)
@@ -108,7 +116,8 @@ OPTIONS:
 WHAT IT SENDS:
   The players' view: the published fog, opaque, with only the tokens the
   players may see and only once they are published. It re-renders when that
-  picture changes and sends nothing while it does not.
+  picture changes, and sends an unchanged frame on a slow cadence (see
+  --keepalive-ms) because a Cast receiver kills a stream that goes silent.
 
 WHAT IT DOES NOT DO:
   No audio. No window capture: it renders the map itself, headless.
@@ -141,6 +150,7 @@ pub fn parse(args: &[String]) -> Result<Args, String> {
                 | "--height"
                 | "--fps"
                 | "--poll-ms"
+                | "--keepalive-ms"
                 | "--reconnect"
                 | "--connect-timeout"
                 | "--discover-timeout"
@@ -180,6 +190,14 @@ pub fn parse(args: &[String]) -> Result<Args, String> {
             "--fps" => parsed.fps = number(arg, value)?,
             "--poll-ms" => {
                 parsed.poll = Duration::from_millis(u64::from(number::<u32>(arg, value)?))
+            }
+            "--keepalive-ms" => {
+                let ms = number::<u32>(arg, value)?;
+                parsed.keepalive = if ms == 0 {
+                    Duration::MAX
+                } else {
+                    Duration::from_millis(u64::from(ms))
+                };
             }
             "--reconnect" => parsed.reconnect = Duration::from_secs(number(arg, value)?),
             "--connect-timeout" => {
@@ -230,6 +248,20 @@ impl Args {
         self.poll.max(Duration::from_millis(50))
     }
 
+    /// The baseline cadence actually used.
+    ///
+    /// `tvpipe` drops a frame that arrives sooner than the stream's frame
+    /// rate allows, so a keepalive is never faster than one frame period of
+    /// the rate the receiver was told. `0` (`Duration::MAX`) still means
+    /// "only a change".
+    pub fn keepalive_interval(&self) -> Duration {
+        if self.keepalive == Duration::MAX {
+            return Duration::MAX;
+        }
+        let one_frame = Duration::from_micros(1_000_000 / u64::from(self.video().2));
+        self.keepalive.max(one_frame)
+    }
+
     /// The time `--discover` is allowed to browse.
     ///
     /// The desktop Share panel asks for a short browse, so a value is never
@@ -254,8 +286,48 @@ mod tests {
         let args = parse_strs(&["--map", "map.png", "--cast", "192.168.1.51"]).unwrap();
         assert_eq!(args.video(), (1280, 720, 30));
         assert_eq!(args.poll_interval(), Duration::from_millis(250));
+        assert_eq!(args.keepalive_interval(), Duration::from_millis(500));
         assert_eq!(args.reconnect, Duration::from_secs(120));
         assert!(args.seconds.is_none());
+    }
+
+    #[test]
+    fn the_keepalive_is_configurable_and_never_faster_than_a_frame() {
+        let args = parse_strs(&[
+            "--map",
+            "m.png",
+            "--cast",
+            "192.168.1.51",
+            "--keepalive-ms",
+            "0",
+        ])
+        .unwrap();
+        assert_eq!(args.keepalive_interval(), Duration::MAX);
+
+        let args = parse_strs(&[
+            "--map",
+            "m.png",
+            "--cast",
+            "192.168.1.51",
+            "--keepalive-ms",
+            "1000",
+        ])
+        .unwrap();
+        assert_eq!(args.keepalive_interval(), Duration::from_secs(1));
+
+        // At 1 fps a 200 ms cadence would be dropped by the stream.
+        let args = parse_strs(&[
+            "--map",
+            "m.png",
+            "--cast",
+            "192.168.1.51",
+            "--fps",
+            "1",
+            "--keepalive-ms",
+            "200",
+        ])
+        .unwrap();
+        assert_eq!(args.keepalive_interval(), Duration::from_secs(1));
     }
 
     #[test]

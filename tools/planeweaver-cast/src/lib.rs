@@ -17,7 +17,7 @@
 //! | [`source`] | the map and its session; **the published fog**, never the working one |
 //! | [`frame`] | the headless renderer and the player view |
 //! | [`sink`] | `tvpipe`: connect, write a frame, report stats, tear down |
-//! | [`pump`] | the rule: a static map sends nothing |
+//! | [`pump`] | the rule: changes at once, and a slow keepalive so a live receiver never goes silent |
 //!
 //! # The two rules that are not this crate's to change
 //!

@@ -88,8 +88,8 @@ impl CastSink {
     /// Open a Cast Streaming session and wait (bounded) for it to connect.
     ///
     /// Waiting matters: a frame written before the receiver is connected is
-    /// dropped by `tvpipe`, and dropping the first - and, on a static map,
-    /// only - frame would look exactly like a broken picture.
+    /// dropped by `tvpipe`. The pump's keepalive then covers a first frame
+    /// lost to the startup race, instead of leaving a black screen.
     pub fn connect(
         receiver: &Receiver,
         format: FrameFormat,
@@ -343,9 +343,9 @@ impl EndReport {
 
     /// The encoded bytes `tvpipe` reported, if it ever reported any.
     ///
-    /// Its counters are sent once a second **while frames flow**. A map that
-    /// sends one frame and then goes quiet therefore has no byte count at
-    /// all; that is reported as absent rather than as zero.
+    /// Its counters are sent once a second **while frames flow**. A run that
+    /// ends before the first one-second report has no byte count at all;
+    /// that is reported as absent rather than as zero.
     pub fn video_bytes(&self) -> Option<u64> {
         self.stats.as_ref().map(|stats| stats.video_bytes)
     }
@@ -364,8 +364,9 @@ fn receiver_line(info: &tvpipe::ReceiverInfo) -> ReceiverLine {
 /// A sink that records frames instead of sending them.
 ///
 /// The pipeline's rules - the first frame is sent, an unchanged map sends
-/// nothing, a changed publish sends one - are tested against this, so a CI
-/// machine without a television (or a GPU) still checks them.
+/// only the keepalive cadence, a changed publish sends one at once - are
+/// tested against this, so a CI machine without a television (or a GPU)
+/// still checks them.
 pub struct MemorySink {
     receiver: Receiver,
     pub frames: Vec<(Duration, Vec<u8>)>,
