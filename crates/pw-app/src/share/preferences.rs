@@ -1,7 +1,7 @@
-//! The Share panel's small, per-user preferences file.
+//! The Share picker's small, per-user preferences file.
 //!
 //! It lives in the platform's config directory so it survives a restart and
-//! belongs to the person, not to a map: the tab a DM last used is not
+//! belongs to the person, not to a map: the destination a DM used last is not
 //! document state and must never be written into a map or its session.
 //!
 //! * Linux and other Unix: `$XDG_CONFIG_HOME/planeweaver/preferences.json`,
@@ -16,13 +16,13 @@ use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
-use super::ShareTab;
+use super::{CastKind, CastTarget, ScreenTarget, ShareDestination};
 
 /// What is remembered between runs.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct SharePreferences {
-    /// The tab last used.
-    pub tab: ShareTab,
+    /// The destination last used: a screen or a receiver.
+    pub last_destination: Option<ShareDestination>,
     /// Addresses that have connected before, most recent first.
     pub recent_addresses: Vec<String>,
 }
@@ -30,9 +30,29 @@ pub struct SharePreferences {
 #[derive(Debug, Default, Deserialize)]
 struct Wire {
     #[serde(default)]
-    tab: Option<String>,
+    last_destination: Option<WireDestination>,
     #[serde(default)]
     recent_addresses: Option<Vec<String>>,
+    /// The tab an older build wrote. It is read and ignored, so a file from
+    /// before the picker keeps its remembered addresses instead of being
+    /// thrown away.
+    #[serde(default)]
+    #[allow(dead_code)]
+    tab: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(tag = "type", rename_all = "lowercase")]
+enum WireDestination {
+    Screen {
+        id: String,
+        label: String,
+    },
+    Cast {
+        name: String,
+        address: String,
+        protocol: String,
+    },
 }
 
 impl SharePreferences {
@@ -44,10 +64,44 @@ impl SharePreferences {
         let Ok(wire) = serde_json::from_str::<Wire>(body) else {
             return Self::default();
         };
-        let tab = match wire.tab.as_deref() {
-            Some("chromecast") => ShareTab::Chromecast,
-            _ => ShareTab::Screen,
-        };
+        let last_destination = wire
+            .last_destination
+            .and_then(|destination| match destination {
+                WireDestination::Screen { id, label } => {
+                    let id = id.trim().to_string();
+                    if id.is_empty() {
+                        return None;
+                    }
+                    let label = label.trim();
+                    let label = if label.is_empty() {
+                        id.clone()
+                    } else {
+                        label.to_string()
+                    };
+                    Some(ShareDestination::Screen(ScreenTarget::new(id, label)))
+                }
+                WireDestination::Cast {
+                    name,
+                    address,
+                    protocol,
+                } => {
+                    let address = address.trim().to_string();
+                    if address.is_empty() {
+                        return None;
+                    }
+                    let name = name.trim();
+                    let name = if name.is_empty() {
+                        address.clone()
+                    } else {
+                        name.to_string()
+                    };
+                    let kind = match protocol.trim().to_ascii_lowercase().as_str() {
+                        "airplay" => CastKind::AirPlay,
+                        _ => CastKind::Cast,
+                    };
+                    Some(ShareDestination::Cast(CastTarget::new(name, address, kind)))
+                }
+            });
         let recent_addresses = wire
             .recent_addresses
             .unwrap_or_default()
@@ -56,19 +110,34 @@ impl SharePreferences {
             .filter(|address| !address.is_empty())
             .collect();
         Self {
-            tab,
+            last_destination,
             recent_addresses,
         }
     }
 
     /// The exact bytes written to disk.
     pub fn to_json(&self) -> String {
-        let tab = match self.tab {
-            ShareTab::Screen => "screen",
-            ShareTab::Chromecast => "chromecast",
-        };
+        let last_destination =
+            self.last_destination
+                .as_ref()
+                .map(|destination| match destination {
+                    ShareDestination::Screen(screen) => serde_json::json!({
+                        "type": "screen",
+                        "id": screen.id,
+                        "label": screen.label,
+                    }),
+                    ShareDestination::Cast(target) => serde_json::json!({
+                        "type": "cast",
+                        "name": target.name,
+                        "address": target.address,
+                        "protocol": match target.kind {
+                            CastKind::Cast => "cast",
+                            CastKind::AirPlay => "airplay",
+                        },
+                    }),
+                });
         let body = serde_json::json!({
-            "tab": tab,
+            "last_destination": last_destination,
             "recent_addresses": self.recent_addresses,
         });
         format!(
@@ -157,17 +226,32 @@ mod tests {
     }
 
     #[test]
-    fn the_tab_survives_a_restart() {
+    fn the_last_destination_survives_a_restart() {
         // A restart is: write the file, drop the value, read it back.
         let path = temporary("restart");
         let preferences = SharePreferences {
-            tab: ShareTab::Chromecast,
+            last_destination: Some(ShareDestination::Cast(CastTarget::new(
+                "Smart Projector",
+                "192.168.1.51",
+                CastKind::Cast,
+            ))),
             recent_addresses: vec!["192.168.1.51".to_string()],
         };
         save_preferences(&path, &preferences).unwrap();
         let restored = load_preferences(&path);
-        assert_eq!(restored.tab, ShareTab::Chromecast);
-        assert_eq!(restored.recent_addresses, preferences.recent_addresses);
+        assert_eq!(restored, preferences);
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn a_remembered_screen_keeps_its_id_and_label() {
+        let path = temporary("screen");
+        let preferences = SharePreferences {
+            last_destination: Some(ShareDestination::Screen(ScreenTarget::new("DP-3", "DP-3"))),
+            recent_addresses: Vec::new(),
+        };
+        save_preferences(&path, &preferences).unwrap();
+        assert_eq!(load_preferences(&path), preferences);
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 
@@ -179,24 +263,50 @@ mod tests {
         assert_eq!(load_preferences(&path), SharePreferences::default());
         std::fs::write(
             &path,
-            r#"{"tab":"nonsense","recent_addresses":[" 1.2.3.4 ",""]}"#,
+            r#"{"last_destination":{"type":"screen","id":"  ","label":"x"},"recent_addresses":[" 1.2.3.4 ",""]}"#,
         )
         .unwrap();
         let parsed = load_preferences(&path);
-        assert_eq!(parsed.tab, ShareTab::Screen);
+        assert_eq!(parsed.last_destination, None);
         assert_eq!(parsed.recent_addresses, vec!["1.2.3.4".to_string()]);
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 
     #[test]
-    fn the_file_is_readable_json_with_the_tab_as_a_word() {
+    fn an_older_file_keeps_its_addresses_and_ignores_its_tab() {
+        let path = temporary("older");
+        std::fs::write(
+            &path,
+            r#"{"tab":"chromecast","recent_addresses":["192.168.1.51"]}"#,
+        )
+        .unwrap();
+        let parsed = load_preferences(&path);
+        assert_eq!(parsed.last_destination, None);
+        assert_eq!(parsed.recent_addresses, vec!["192.168.1.51".to_string()]);
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn the_file_is_readable_json_with_a_named_destination() {
         let text = SharePreferences {
-            tab: ShareTab::Chromecast,
+            last_destination: Some(ShareDestination::Cast(CastTarget::new(
+                "Salón",
+                "192.168.1.12",
+                CastKind::Cast,
+            ))),
             recent_addresses: vec![],
         }
         .to_json();
-        assert!(text.contains("\"chromecast\""));
+        assert!(text.contains("\"last_destination\""));
+        assert!(text.contains("\"type\": \"cast\""));
         assert!(text.ends_with('\n'));
-        assert_eq!(SharePreferences::from_json(&text).tab, ShareTab::Chromecast);
+        assert_eq!(
+            SharePreferences::from_json(&text).last_destination,
+            Some(ShareDestination::Cast(CastTarget::new(
+                "Salón",
+                "192.168.1.12",
+                CastKind::Cast
+            )))
+        );
     }
 }

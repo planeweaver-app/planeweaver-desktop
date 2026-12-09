@@ -379,16 +379,12 @@ impl DmView {
             .selected(sharing || open)
             .icon(
                 Icon::default()
-                    .path(if sharing {
-                        "icons/square.svg"
-                    } else {
-                        "icons/cast.svg"
-                    })
+                    .path("icons/cast.svg")
                     .text_color(icon_color),
             )
             .child(chrome_text(label))
             .tooltip(if sharing {
-                pw_i18n::t("chrome.share.stop_tooltip")
+                pw_i18n::t("chrome.share.live_tooltip")
             } else if open {
                 pw_i18n::t("chrome.share.close_tooltip")
             } else {

@@ -97,7 +97,6 @@ pub(crate) struct DmView {
     /// The Chromecast tab's address field.
     pub(crate) cast_address_input: Entity<InputState>,
     /// The output name typed for a rule when the compositor could not list.
-    pub(crate) rule_output_input: Entity<InputState>,
     /// Which token the property fields were last filled from, so typing is
     /// not overwritten by a sync on the next frame.
     pub(crate) property_token: Option<uuid::Uuid>,
@@ -172,9 +171,6 @@ impl DmView {
         let token_size_input = cx.new(|cx| InputState::new(window, cx));
         let cast_address_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("192.168.1.51"));
-        let rule_output_input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(pw_i18n::t("share.rule.output_placeholder"))
-        });
         let home_campaign_name_input = cx.new(|cx| {
             InputState::new(window, cx).placeholder(pw_i18n::t("home.form.name.placeholder"))
         });
@@ -425,18 +421,6 @@ impl DmView {
                 cast_address_model.update(cx, |model, _| model.app.share.cast_address = text);
             },
         ));
-        let rule_output_model = model.clone();
-        subs.push(cx.subscribe(
-            &rule_output_input,
-            move |_this, state, event: &InputEvent, cx| {
-                if !matches!(event, InputEvent::Change) {
-                    return;
-                }
-                let text = state.read(cx).value().to_string();
-                rule_output_model.update(cx, |model, _| model.share.rule_output = text);
-            },
-        ));
-
         let observed = cx.observe(&model, |_, _, cx| cx.notify());
         let map_epoch = model.read(cx).map_epoch;
         let renderer = Renderer::new(device, queue, wgpu::TextureFormat::Rgba8Unorm)
@@ -495,7 +479,6 @@ impl DmView {
             grid_input,
             token_size_input,
             cast_address_input,
-            rule_output_input,
             property_token: None,
             synced_panel: None,
             _input_subs: subs,
@@ -511,7 +494,6 @@ impl DmView {
             self.grid_input.clone(),
             self.token_size_input.clone(),
             self.cast_address_input.clone(),
-            self.rule_output_input.clone(),
             self.home_campaign_name_input.clone(),
             self.home_confirm_input.clone(),
             self.home_rename_input.clone(),
@@ -616,16 +598,9 @@ impl DmView {
                 .detach();
             }
         }
-        if panel == Some(Panel::Share) && refresh {
-            let (address, rule_output) = {
-                let model = self.model.read(cx);
-                (
-                    model.app.share.cast_address.clone(),
-                    model.share.rule_output.clone(),
-                )
-            };
+        if refresh && self.model.read(cx).app.share.open {
+            let address = self.model.read(cx).app.share.cast_address.clone();
             self.set_input_value(&self.cast_address_input.clone(), &address, window, cx);
-            self.set_input_value(&self.rule_output_input.clone(), &rule_output, window, cx);
         }
         if panel == Some(Panel::Tokens) {
             let selected = self

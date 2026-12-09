@@ -278,7 +278,7 @@ mod tests {
         // The players' window redraws on `players_revision`. Opening and
         // closing Share, or moving the DM's camera while it is open, must not
         // increment it: automatic publishing is for document edits, not for
-        // the Share panel or a camera path.
+        // the Share picker or a camera path.
         let mut app = app();
         let before = app.players_revision();
         app.open_share();

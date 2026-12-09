@@ -1,7 +1,7 @@
 // No `use super::*` here: the shell module glob-imports GPUI, whose
 // `test` macro would shadow the built-in attribute in this module.
 use super::chrome::pills::{live_indicator, GlanceTone};
-use super::chrome::ChromeInput;
+use super::chrome::{ChromeInput, SHARE_MENU_WIDTH};
 use super::{
     cells_text, choose_player_output, chrome_layout, hsla_from_token_color, key_code, over_chrome,
     panel_of, parse_size, parse_steps, press_reaches_map, token_color_from_hsla, Panel, Step,
@@ -321,6 +321,50 @@ fn the_share_dropdown_is_chrome_and_stops_above_the_bottom_row() {
 }
 
 #[test]
+fn the_share_picker_sits_between_the_dock_and_an_open_sheet() {
+    for (width, height) in [(1280.0, 720.0), (1000.0, 620.0)] {
+        let with_sheet = ChromeInput {
+            panel_open: true,
+            ..sharing(Tool::Select)
+        };
+        let layout = chrome_layout(width, height, with_sheet);
+        let menu = layout.share_menu.expect("the picker beside the sheet");
+        let panel = layout.panel.expect("a sheet");
+        assert!(
+            menu.x + menu.width <= panel.x + 1e-4,
+            "the picker does not cover the sheet at {width}x{height}"
+        );
+        assert!(
+            menu.x >= layout.rail.x + layout.rail.width - 1e-4 || menu.width < SHARE_MENU_WIDTH,
+            "the picker is clamped to the stage, not laid over the dock"
+        );
+        assert!(menu.width <= SHARE_MENU_WIDTH + 1e-4);
+        assert!(menu.y + menu.height <= layout.nav.y + 1e-4);
+    }
+}
+
+#[test]
+fn the_map_under_an_open_share_picker_still_takes_a_press() {
+    let state = sharing(Tool::Select);
+    let layout = chrome_layout(1280.0, 720.0, state);
+    assert!(layout.share_menu.is_some(), "the picker is open");
+    assert!(
+        press_reaches_map(640.0, 360.0, 1280.0, 720.0, state),
+        "the picker does not make the map modal"
+    );
+}
+
+#[test]
+fn a_live_share_keeps_the_picker_and_a_dead_one_dismisses_it() {
+    use super::model::dismisses_share_on_outside_press;
+    assert!(dismisses_share_on_outside_press(false));
+    assert!(
+        !dismisses_share_on_outside_press(true),
+        "a live share keeps its progress in view"
+    );
+}
+
+#[test]
 fn a_press_on_the_chrome_never_paints() {
     let mut app = App::new(Args {
         image: None,
@@ -480,16 +524,71 @@ fn the_shell_names_the_panel_the_app_has_open() {
     assert_eq!(panel_of(&app), Some(Panel::Tokens));
     app.close_panels();
     assert_eq!(panel_of(&app), None);
-    // Share is a dropdown, not a sheet: it owns the keys and the inputs,
+    // Share is a popover, not a sheet: it owns Escape and its own inputs,
     // but it does not take the right-hand column.
     app.open_share();
-    assert_eq!(panel_of(&app), Some(Panel::Share));
+    assert_eq!(panel_of(&app), None, "share is not a right-hand sheet");
     assert!(!app.panel_open(), "share does not open a sheet");
     assert!(
         !app.handle_key(Key::Escape),
-        "Escape closes the dropdown instead of quitting"
+        "Escape closes the popover instead of quitting"
     );
-    assert!(!app.share.open, "Escape closes the Share dropdown");
+    assert!(!app.share.open, "Escape closes the Share picker");
+}
+
+#[test]
+fn the_share_picker_and_a_sheet_stay_open_and_usable_together() {
+    let mut app = App::new(Args {
+        image: None,
+        grid: 70,
+        maps: Vec::new(),
+        player_view: false,
+        player_window: false,
+        token_image: None,
+        list_displays: false,
+        capture: None,
+        dump: None,
+        list_extensions: None,
+    });
+
+    // Opening the picker leaves the sheet where it was.
+    app.open_tokens();
+    app.open_share();
+    assert!(app.tokens_open, "Share does not close Tokens");
+    assert!(app.share.open);
+    assert_eq!(panel_of(&app), Some(Panel::Tokens));
+
+    // Closing the sheet leaves the picker where it was.
+    app.close_tokens();
+    assert!(app.share.open, "closing Tokens does not close Share");
+    assert_eq!(panel_of(&app), None);
+
+    // A sheet can open while the picker is up, and Escape closes the
+    // picker first so the sheet is not taken down by the same press.
+    app.open_tokens();
+    assert!(app.share.open, "opening Tokens does not close Share");
+    assert!(!app.handle_key(Key::Escape));
+    assert!(!app.share.open);
+    assert!(app.tokens_open, "the first Escape belongs to Share only");
+    assert!(!app.handle_key(Key::Escape));
+    assert!(!app.tokens_open, "the next Escape closes the sheet");
+
+    // Settings is a full-window mode, not a sheet: opening it closes the
+    // popover rather than hiding it behind the screen and leaving it to own
+    // Escape.
+    app.open_share();
+    app.open_settings();
+    assert!(!app.share.open, "Settings closes the popover");
+    assert!(app.settings_open);
+    assert!(!app.handle_key(Key::Escape));
+    assert!(!app.settings_open, "Escape closes Settings");
+
+    // Closing every sheet is not the same command as closing the picker.
+    app.open_library();
+    app.open_share();
+    app.close_panels();
+    assert!(app.share.open, "close_panels leaves the popover alone");
+    assert!(!app.library_open);
 }
 
 #[test]

@@ -23,7 +23,9 @@ pub enum Compositor {
     /// niri: outputs and live placement both exist through `niri msg`.
     Niri,
     /// Hyprland: `hyprctl monitors -j` lists outputs when it answers.
-    /// `outputs` is the honest result of that probe.
+    /// `outputs` is the honest result of that probe. Hyprland has no live
+    /// placement path in this build, so the compositor decides where the
+    /// window opens.
     Hyprland { outputs: bool },
     /// GNOME, KDE, Sway or anything else.
     Other(String),
@@ -46,33 +48,34 @@ pub enum Placement {
     DisplayId,
     /// A compositor IPC moves the window live and reads the result back.
     LiveIpc,
-    /// A compositor window rule is how a screen is chosen; there is no live
-    /// move.
-    RuleOnly,
     /// No placement at all: the compositor decides where the window opens.
     CompositorDecides,
 }
 
-/// The one policy value the Share panel reads.
+/// The one policy value the Share picker reads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SharePolicy {
     pub placement: Placement,
-    /// Whether the Screen tab may list outputs.
+    /// Whether the picker may list outputs.
     pub lists_screens: bool,
-    /// Whether the Screen tab may offer a compositor window rule.
-    pub window_rule: bool,
 }
 
 impl SharePolicy {
-    /// Whether the Screen tab must explain that the compositor decides,
+    /// Whether the picker must explain that the compositor decides,
     /// instead of showing a list.
     pub fn explains_compositor(self) -> bool {
         !self.lists_screens && self.placement == Placement::CompositorDecides
     }
 
-    /// Whether choosing a screen here can do anything beyond writing a rule.
+    /// Whether choosing a screen here can do anything beyond opening the
+    /// window where the compositor decides.
     pub fn can_choose_live(self) -> bool {
         matches!(self.placement, Placement::DisplayId | Placement::LiveIpc)
+    }
+
+    /// Whether a listed screen cannot be honoured, so the picker must say so.
+    pub fn lists_but_cannot_place(self) -> bool {
+        self.lists_screens && self.placement == Placement::CompositorDecides
     }
 }
 
@@ -84,32 +87,28 @@ pub fn share_policy(platform: &Platform) -> SharePolicy {
         Platform::Windows | Platform::X11 | Platform::MacOs => SharePolicy {
             placement: Placement::DisplayId,
             lists_screens: true,
-            window_rule: false,
         },
         Platform::Wayland(Compositor::Niri) => SharePolicy {
             placement: Placement::LiveIpc,
             lists_screens: true,
-            window_rule: true,
         },
-        // Hyprland's own IPC lists monitors honestly; the rule is the part
-        // that pins the window. When `hyprctl` did not answer, the rule is
-        // still available and the list is not.
+        // Hyprland's own IPC lists monitors honestly, but this build has no
+        // live move and writes no compositor rule: the window opens where
+        // Hyprland puts it. The list is still worth showing, and the picker
+        // says what the choice can and cannot do.
         Platform::Wayland(Compositor::Hyprland { outputs }) => SharePolicy {
-            placement: Placement::RuleOnly,
+            placement: Placement::CompositorDecides,
             lists_screens: *outputs,
-            window_rule: true,
         },
         // GNOME, KDE, Sway and everything else: no placement, no list, no
         // pretending.
         Platform::Wayland(Compositor::Other(_)) => SharePolicy {
             placement: Placement::CompositorDecides,
             lists_screens: false,
-            window_rule: false,
         },
         Platform::Other(_) => SharePolicy {
             placement: Placement::CompositorDecides,
             lists_screens: false,
-            window_rule: false,
         },
     }
 }
@@ -118,62 +117,72 @@ pub fn share_policy(platform: &Platform) -> SharePolicy {
 mod tests {
     use super::*;
 
-    fn row(platform: Platform) -> (Placement, bool, bool) {
+    fn row(platform: Platform) -> (Placement, bool) {
         let policy = share_policy(&platform);
-        (policy.placement, policy.lists_screens, policy.window_rule)
+        (policy.placement, policy.lists_screens)
     }
 
     #[test]
     fn the_policy_table_covers_every_platform() {
-        // Windows and X11: display_id is honoured, so the Screen tab lists.
-        assert_eq!(row(Platform::Windows), (Placement::DisplayId, true, false));
-        assert_eq!(row(Platform::X11), (Placement::DisplayId, true, false));
-        assert_eq!(row(Platform::MacOs), (Placement::DisplayId, true, false));
+        // Windows and X11: display_id is honoured, so the picker lists.
+        assert_eq!(row(Platform::Windows), (Placement::DisplayId, true));
+        assert_eq!(row(Platform::X11), (Placement::DisplayId, true));
+        assert_eq!(row(Platform::MacOs), (Placement::DisplayId, true));
 
         // Wayland with no placement IPC: no list, no rule, an explanation.
         for name in ["GNOME", "KDE", "Sway", "weston", "unknown"] {
             let platform = Platform::Wayland(Compositor::Other(name.to_string()));
             assert_eq!(
                 row(platform),
-                (Placement::CompositorDecides, false, false),
+                (Placement::CompositorDecides, false),
                 "{name} has no placement IPC"
             );
         }
         assert_eq!(
             row(Platform::Other("unknown session".into())),
-            (Placement::CompositorDecides, false, false)
+            (Placement::CompositorDecides, false)
         );
 
-        // niri: live IPC placement and a rule.
+        // niri: live IPC placement and the output list.
         assert_eq!(
             row(Platform::Wayland(Compositor::Niri)),
-            (Placement::LiveIpc, true, true)
+            (Placement::LiveIpc, true)
         );
 
-        // Hyprland with an honest `hyprctl monitors`: list and rule.
+        // Hyprland lists when `hyprctl monitors` answered, but this build
+        // cannot move the window there: the compositor decides.
         assert_eq!(
             row(Platform::Wayland(Compositor::Hyprland { outputs: true })),
-            (Placement::RuleOnly, true, true)
+            (Placement::CompositorDecides, true)
         );
-        // Hyprland whose IPC did not answer: the rule remains the only path.
         assert_eq!(
             row(Platform::Wayland(Compositor::Hyprland { outputs: false })),
-            (Placement::RuleOnly, false, true)
+            (Placement::CompositorDecides, false)
         );
     }
 
     #[test]
-    fn only_a_compositor_decided_platform_explains_instead_of_listing() {
+    fn only_a_listless_compositor_decided_platform_explains_instead_of_listing() {
         assert!(
             share_policy(&Platform::Wayland(Compositor::Other("Sway".into())))
                 .explains_compositor()
         );
         assert!(!share_policy(&Platform::Wayland(Compositor::Niri)).explains_compositor());
         assert!(
-            !share_policy(&Platform::Wayland(Compositor::Hyprland { outputs: false }))
+            share_policy(&Platform::Wayland(Compositor::Hyprland { outputs: false }))
                 .explains_compositor(),
-            "Hyprland without a list still offers its rule"
+            "Hyprland without a list gets the explanation and the open action"
         );
         assert!(!share_policy(&Platform::X11).explains_compositor());
+    }
+
+    #[test]
+    fn a_listed_screen_on_a_placing_compositor_says_it_cannot_place() {
+        assert!(
+            share_policy(&Platform::Wayland(Compositor::Hyprland { outputs: true }))
+                .lists_but_cannot_place()
+        );
+        assert!(!share_policy(&Platform::Wayland(Compositor::Niri)).lists_but_cannot_place());
+        assert!(!share_policy(&Platform::Windows).lists_but_cannot_place());
     }
 }

@@ -5,7 +5,6 @@
 //! only place that enumerates outputs, opens the players' window, starts a
 //! process or writes a compositor config.
 
-use super::share_rule::ConfigLookup;
 use super::*;
 
 use std::ffi::OsString;
@@ -16,25 +15,15 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use pw_app::share::{
-    parse_discovery, rule_style, share_policy, validate_address, CastTarget, Discovery, Placement,
-    Platform, RuleStyle, ScreenTarget, ShareEnded, ShareTab,
+    parse_discovery, share_policy, validate_address, CastTarget, Discovery, Placement, Platform,
+    ScreenTarget, ShareDestination, ShareEnded,
 };
-
-/// A rule waiting for the person to read the exact text and confirm.
-#[derive(Debug, Clone)]
-pub(crate) struct RulePrompt {
-    pub(crate) style: RuleStyle,
-    pub(crate) path: PathBuf,
-    pub(crate) output: String,
-    pub(crate) text: String,
-}
 
 /// The shell's share state: what the panel does not need to know.
 pub(crate) struct ShareRuntime {
-    /// The session, as detected at startup (and refreshed when the panel
+    /// The session, as detected at startup (and refreshed when the picker
     /// opens, because a monitor can be plugged in while it runs).
     pub(crate) platform: Platform,
-    pub(crate) rule_style: Option<RuleStyle>,
     /// The compositor tool, when it was found.
     pub(crate) tool: Option<PathBuf>,
     /// Whether an open of the players' window is in flight.
@@ -52,19 +41,12 @@ pub(crate) struct ShareRuntime {
     pub(crate) cast_target: Option<String>,
     /// Whether the idle watcher is running.
     pub(crate) cast_watch: bool,
-    /// The exact rule text the panel is showing, before any write.
-    pub(crate) rule_prompt: Option<RulePrompt>,
-    /// The output typed for a rule on a compositor that could not list.
-    pub(crate) rule_output: String,
-    /// The result of the last rule write.
-    pub(crate) rule_notice: Option<String>,
 }
 
 impl Default for ShareRuntime {
     fn default() -> Self {
         Self {
             platform: Platform::Other("unknown".to_string()),
-            rule_style: None,
             tool: locate_cast_tool(),
             opening_screen: false,
             cancel_open: false,
@@ -73,9 +55,6 @@ impl Default for ShareRuntime {
             stopping_cast: false,
             cast_target: None,
             cast_watch: false,
-            rule_prompt: None,
-            rule_output: String::new(),
-            rule_notice: None,
         }
     }
 }
@@ -84,15 +63,6 @@ impl ShareRuntime {
     /// Whether a casting process exists, including one being stopped.
     pub(crate) fn cast_alive(&self) -> bool {
         self.cast_child.is_some() || self.stopping_cast
-    }
-
-    /// Take the rule prompt for the one write it allows.
-    ///
-    /// The confirmation button takes the prompt before it touches the disk,
-    /// so a second press (or a queued one) finds nothing to write and cannot
-    /// fire the action twice while the first write is in flight.
-    pub(crate) fn take_rule_prompt(&mut self) -> Option<RulePrompt> {
-        self.rule_prompt.take()
     }
 }
 
@@ -276,8 +246,8 @@ fn executable_name() -> &'static str {
 /// The destination a screen choice asks the players' window for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum PlayerDestination {
-    /// The old rule: the environment's name, then a display that is not the
-    /// DM's.
+    /// No named screen: the environment's name, then a display that is not
+    /// the DM's.
     Auto,
     /// A display id on a window manager that honours it.
     Display(u64),
@@ -291,42 +261,21 @@ impl Model {
         let info = platform::detect(cx);
         let policy = share_policy(&info.platform);
         self.share.platform = info.platform.clone();
-        self.share.rule_style = rule_style(&info.platform);
         self.app.share.configure(policy, info.screens, info.note);
     }
 
-    /// The panel is about to be read: refresh the outputs, then the tab's
-    /// work.
+    /// The picker is about to be read: refresh the outputs and, once per
+    /// session, look for receivers.
     pub(crate) fn open_share(&mut self, cx: &mut Context<Self>) {
         self.app.open_share();
         self.configure_share(cx);
-        if self.app.share.tab == ShareTab::Chromecast
-            && matches!(
-                self.app.share.discovery,
-                Discovery::NotStarted | Discovery::Failed(_)
-            )
-        {
+        if matches!(
+            self.app.share.discovery,
+            Discovery::NotStarted | Discovery::Failed(_)
+        ) {
             self.start_discovery(cx);
         }
         cx.notify();
-    }
-
-    /// Switch the tab and remember it across restarts.
-    pub(crate) fn set_share_tab(&mut self, tab: ShareTab, cx: &mut Context<Self>) {
-        self.app.share_set_tab(tab);
-        if tab == ShareTab::Chromecast && matches!(self.app.share.discovery, Discovery::NotStarted)
-        {
-            self.start_discovery(cx);
-        }
-        if tab == ShareTab::Screen {
-            self.refresh_screens(cx);
-        }
-        cx.notify();
-    }
-
-    /// Ask the compositor again which screens it has.
-    pub(crate) fn refresh_screens(&mut self, cx: &mut Context<Self>) {
-        self.configure_share(cx);
     }
 
     /// Start the players' window on a listed screen.
@@ -345,24 +294,22 @@ impl Model {
                 Ok(id) => PlayerDestination::Display(id),
                 Err(_) => PlayerDestination::Auto,
             },
-            // A rule is how this screen is chosen; the window itself opens
-            // where the compositor puts it, and the rule applies next time.
-            Placement::RuleOnly | Placement::CompositorDecides => PlayerDestination::Auto,
+            // No IPC and no compositor rule: the window opens where the
+            // compositor puts it. The picker says so before it is pressed.
+            Placement::CompositorDecides => PlayerDestination::Auto,
         };
-        self.app.share.notice = Some(if self.app.share.policy.placement == Placement::RuleOnly {
-            pw_i18n::t_args("share.notice.rule_only", &[("target", &target.label)])
-        } else {
-            match (stopped_cast, replaced_window) {
-                (true, _) => pw_i18n::t_args(
-                    "share.notice.stopped_cast_open",
-                    &[("target", &target.label)],
-                ),
-                (false, true) => {
-                    pw_i18n::t_args("share.notice.moved_window", &[("target", &target.label)])
-                }
-                (false, false) => {
-                    pw_i18n::t_args("share.notice.opening_window", &[("target", &target.label)])
-                }
+        self.app
+            .share_remember_destination(ShareDestination::Screen(target.clone()));
+        self.app.share.notice = Some(match (stopped_cast, replaced_window) {
+            (true, _) => pw_i18n::t_args(
+                "share.notice.stopped_cast_open",
+                &[("target", &target.label)],
+            ),
+            (false, true) => {
+                pw_i18n::t_args("share.notice.moved_window", &[("target", &target.label)])
+            }
+            (false, false) => {
+                pw_i18n::t_args("share.notice.opening_window", &[("target", &target.label)])
             }
         });
         self.open_screen(destination, cx);
@@ -480,6 +427,8 @@ impl Model {
                         ("target", target.name.as_str()),
                     ],
                 ));
+                self.app
+                    .share_remember_destination(ShareDestination::Cast(target.clone()));
                 self.app.share_remember_address(&target.address);
                 self.watch_cast(cx);
             }
@@ -710,64 +659,6 @@ impl Model {
         };
         cx.notify();
     }
-
-    /// Prepare the exact rule text and show it; write nothing yet.
-    pub(crate) fn prompt_rule(&mut self, output: String, cx: &mut Context<Self>) {
-        let Some(style) = self.share.rule_style else {
-            self.app.share.notice = Some(pw_i18n::t("share.notice.no_rule_platform").to_string());
-            cx.notify();
-            return;
-        };
-        self.share.rule_notice = None;
-        match share_rule::config_lookup(style) {
-            ConfigLookup::Found(path) => match share_rule::preview(style, &output) {
-                Ok(text) => {
-                    self.share.rule_prompt = Some(RulePrompt {
-                        style,
-                        path,
-                        output,
-                        text,
-                    });
-                    self.app.share.notice = None;
-                }
-                Err(error) => self.app.share.notice = Some(error),
-            },
-            ConfigLookup::Missing { looked } => {
-                self.app.share.notice = Some(ConfigLookup::missing_sentence(&looked));
-            }
-        }
-        cx.notify();
-    }
-
-    /// Write the rule the panel is showing. This is the only write path.
-    pub(crate) fn confirm_rule(&mut self, cx: &mut Context<Self>) {
-        let Some(prompt) = self.share.take_rule_prompt() else {
-            return;
-        };
-        match share_rule::write_rule(prompt.style, &prompt.path, &prompt.output) {
-            Ok(write) => {
-                self.share.rule_notice = Some(pw_i18n::t_args(
-                    "share.notice.rule_written",
-                    &[
-                        ("output", &prompt.output),
-                        ("path", &write.path.display().to_string()),
-                        ("backup", &write.backup.display().to_string()),
-                    ],
-                ));
-                self.app.share.notice = None;
-            }
-            Err(error) => {
-                self.app.share.notice = Some(error);
-                self.share.rule_notice = None;
-            }
-        }
-        cx.notify();
-    }
-
-    pub(crate) fn cancel_rule(&mut self, cx: &mut Context<Self>) {
-        self.share.rule_prompt = None;
-        cx.notify();
-    }
 }
 
 /// Ask the child to stop, then reap it.
@@ -806,35 +697,11 @@ pub(crate) fn terminate_child(child: &mut Child) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        cast_ended_notice, cast_environment, terminate_child, tool_help, RulePrompt, ShareRuntime,
-    };
-    use pw_app::share::RuleStyle;
+    use super::{cast_ended_notice, cast_environment, terminate_child, tool_help};
     use std::ffi::OsString;
     use std::path::PathBuf;
     use std::process::Command;
     use std::time::Duration;
-
-    #[test]
-    fn a_rule_prompt_can_be_confirmed_once() {
-        let mut runtime = ShareRuntime {
-            rule_prompt: Some(RulePrompt {
-                style: RuleStyle::Niri,
-                path: PathBuf::from("/tmp/planeweaver-test-config.kdl"),
-                output: "winit".to_string(),
-                text: "window-rule".to_string(),
-            }),
-            ..ShareRuntime::default()
-        };
-        assert!(
-            runtime.take_rule_prompt().is_some(),
-            "the first press gets the rule"
-        );
-        assert!(
-            runtime.take_rule_prompt().is_none(),
-            "a second press has no rule left to write"
-        );
-    }
 
     fn temporary(name: &str) -> PathBuf {
         let directory = std::env::temp_dir().join(format!(

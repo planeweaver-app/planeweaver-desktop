@@ -233,7 +233,6 @@ impl App {
         self.library_open = true;
         self.tokens_open = false;
         self.settings_open = false;
-        self.share.open = false;
         self.library_error = None;
         self.refresh_library();
         // Start where the DM already is: the map they are looking at is
@@ -267,7 +266,6 @@ impl App {
         self.tokens_open = true;
         self.library_open = false;
         self.settings_open = false;
-        self.share.open = false;
         self.scan_token_images();
         self.ensure_selected_token();
         if self.token_selection.is_empty() {
@@ -290,6 +288,9 @@ impl App {
         self.settings_scope = SettingsScope::Document;
         self.library_open = false;
         self.tokens_open = false;
+        // Settings is a full-window mode, not a right-hand sheet: a popover
+        // would be hidden behind it, so opening Settings closes it instead
+        // of leaving an invisible card owning Escape.
         self.share.open = false;
         self.settings_notice = None;
         self.settings_error = None;
@@ -416,16 +417,16 @@ impl App {
         Ok(())
     }
 
-    /// Open the Share panel, leaving the map as it was.
+    /// Open the Share picker, leaving the map and any sheet as they were.
+    ///
+    /// Share is a popover under its own control, not a right-hand sheet: it
+    /// can be open beside Maps, Tokens or Settings, and each closes on its
+    /// own without taking the other down.
     pub fn open_share(&mut self) {
         self.share.open = true;
-        self.library_open = false;
-        self.tokens_open = false;
-        self.settings_open = false;
-        self.library_error = None;
     }
 
-    /// Close the Share panel.
+    /// Close the Share picker, leaving any sheet as it was.
     pub fn close_share(&mut self) {
         self.share.open = false;
     }
@@ -435,12 +436,12 @@ impl App {
         self.settings_open = false;
     }
 
-    /// Close every side panel, keeping the map as it was.
+    /// Close every side sheet, keeping the map and the Share picker as they
+    /// were. Share is not a sheet, so this is not the key that closes it.
     pub fn close_panels(&mut self) {
         self.library_open = false;
         self.tokens_open = false;
         self.settings_open = false;
-        self.share.open = false;
         self.library_error = None;
     }
 
@@ -475,31 +476,33 @@ impl App {
 }
 
 impl App {
-    /// Switch the Share panel's tab and remember it for the next run.
-    pub fn share_set_tab(&mut self, tab: ShareTab) {
-        if self.share.set_tab(tab) {
+    /// Remember the destination a share went to, so the next open can put it
+    /// first and preselect it.
+    pub fn share_remember_destination(&mut self, destination: ShareDestination) {
+        if self.share.remember_destination(destination) {
             self.save_share_preferences();
         }
     }
 
-    /// Remember an address that connected, so the tab can offer it again.
+    /// Remember an address that connected, so the picker can offer it again.
     pub fn share_remember_address(&mut self, address: &str) {
         if self.share.remember_address(address) {
             self.save_share_preferences();
         }
     }
 
-    /// Write the tab and the remembered addresses to the preferences file.
+    /// Write the last destination and the remembered addresses to the
+    /// preferences file.
     ///
     /// This is a per-user convenience, not document state: nothing here
     /// touches the map or its session. A failure is a line in the log, not
-    /// a dialog, because the tab is still remembered for this run.
+    /// a dialog, because the choice is still remembered for this run.
     pub fn save_share_preferences(&mut self) {
         let Some(path) = self.preferences.clone() else {
             return;
         };
         let preferences = SharePreferences {
-            tab: self.share.tab,
+            last_destination: self.share.last_destination.clone(),
             recent_addresses: self.share.recent_addresses.clone(),
         };
         if let Err(error) = crate::share::preferences::save_preferences(&path, &preferences) {

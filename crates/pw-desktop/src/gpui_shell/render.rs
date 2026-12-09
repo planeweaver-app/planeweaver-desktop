@@ -258,8 +258,9 @@ impl Render for DmView {
         }
 
         // The sheets are appended after the overlays: the measure line sits
-        // on the map under a sheet, never over one. Share is a dropdown and
-        // can never be open beside a sheet.
+        // on the map under a sheet, never over one. Share is appended last
+        // and separately, because it is a popover: a sheet can be open under
+        // it, and closing either one leaves the other where it was.
         match panel {
             Some(Panel::Library) => {
                 root = root.child(self.library_panel(&model, cx));
@@ -271,10 +272,10 @@ impl Render for DmView {
                 // Settings is a full-window screen and returns before this
                 // point; the arm stays for the exhaustive match.
             }
-            Some(Panel::Share) => {
-                root = root.child(self.share_dropdown(&model, cx));
-            }
             None => {}
+        }
+        if model.read(cx).app.share.open {
+            root = root.child(self.share_dropdown(&model, cx));
         }
 
         if model.read(cx).context_menu.is_some() {

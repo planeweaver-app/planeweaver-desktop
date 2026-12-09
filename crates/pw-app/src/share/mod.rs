@@ -1,43 +1,89 @@
-//! Sharing the players' view: the panel's state, its targets, and the truth
-//! about whether anything is being shared.
+//! Sharing the players' view: the picker's state, its destinations, and the
+//! truth about whether anything is being shared.
 //!
-//! This module is window-free on purpose. It owns what the Share panel knows
+//! This module is window-free on purpose. It owns what the Share picker knows
 //! and what it offers; the shell enumerates outputs, starts the players'
-//! window, spawns the casting process and writes a compositor's config. The
-//! one thing that must never be a remembered bool lives here too: whether a
-//! share is live is reported by the shell from the window handle and the
-//! child process, and [`ShareState::is_sharing`] reads only that report.
+//! window and spawns the casting process. The one thing that must never be a
+//! remembered bool lives here too: whether a share is live is reported by the
+//! shell from the window handle and the child process, and
+//! [`ShareState::is_sharing`] reads only that report.
 
 pub mod cast;
 pub mod policy;
 pub mod preferences;
-pub mod rule;
 
 pub use cast::{
     parse_discovery, validate_address, AddressError, CastKind, CastTarget, DiscoveryError,
 };
 pub use policy::{share_policy, Compositor, Placement, Platform, SharePolicy};
 pub use preferences::{load_preferences, preferences_path, save_preferences, SharePreferences};
-pub use rule::{apply_rule, rule_block, rule_style, RuleEdit, RuleError, RuleStyle};
 
-use serde::{Deserialize, Serialize};
-
-/// The two destinations the Share panel offers.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
-#[serde(rename_all = "lowercase")]
-pub enum ShareTab {
-    /// The players' window on a screen this machine controls.
-    #[default]
-    Screen,
-    /// A Chromecast or AirPlay receiver on the network.
-    Chromecast,
+/// One place the players' picture can go: a screen this machine controls, or
+/// a receiver on the network.
+///
+/// The picker lists both in one place, so the DM never has to choose a tab
+/// before choosing a destination. The value is also what the small per-user
+/// preferences file remembers, which is why it is a product type here rather
+/// than a row in the shell.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ShareDestination {
+    Screen(ScreenTarget),
+    Cast(CastTarget),
 }
 
-impl ShareTab {
-    pub fn label(self) -> &'static str {
+impl ShareDestination {
+    /// A stable identity for the row, used to match the remembered choice.
+    pub fn key(&self) -> String {
         match self {
-            ShareTab::Screen => pw_i18n::t("share.tab.screen"),
-            ShareTab::Chromecast => pw_i18n::t("share.tab.chromecast"),
+            ShareDestination::Screen(screen) => format!("screen:{}", screen.id),
+            ShareDestination::Cast(target) => format!("cast:{}", target.address),
+        }
+    }
+
+    /// The words on the row's first line.
+    pub fn label(&self) -> &str {
+        match self {
+            ShareDestination::Screen(screen) => &screen.label,
+            ShareDestination::Cast(target) => &target.name,
+        }
+    }
+
+    /// What the destination is, on the row's second line.
+    pub fn details(&self) -> String {
+        match self {
+            ShareDestination::Screen(screen) => {
+                format!("{} · {}", pw_i18n::t("share.destination.screen"), screen.id)
+            }
+            ShareDestination::Cast(target) => {
+                format!("{} · {}", target.kind.label(), target.address)
+            }
+        }
+    }
+
+    /// The icon the row leads with: a monitor or a cast.
+    pub fn icon(&self) -> &'static str {
+        match self {
+            ShareDestination::Screen(_) => "icons/monitor.svg",
+            ShareDestination::Cast(target) => match target.kind {
+                CastKind::Cast => "icons/cast.svg",
+                CastKind::AirPlay => "icons/airplay.svg",
+            },
+        }
+    }
+
+    /// Whether this destination is still among the ones the picker can reach.
+    ///
+    /// A remembered screen can be unplugged; the picker still shows it, in
+    /// the Last used place, and says it is not connected instead of hiding
+    /// the choice the DM keeps reaching for.
+    pub fn is_available(&self, state: &ShareState) -> bool {
+        match self {
+            ShareDestination::Screen(screen) => {
+                state.screens.iter().any(|seen| seen.id == screen.id)
+            }
+            // A receiver is named by its address, which still works when
+            // discovery finds nothing on a network that blocks multicast.
+            ShareDestination::Cast(_) => true,
         }
     }
 }
@@ -58,7 +104,7 @@ impl ShareKind {
     }
 }
 
-/// A screen the Screen tab can offer.
+/// A screen the picker can offer.
 ///
 /// `id` is the compositor's output name on niri and Hyprland, and the display
 /// id as text on Windows and X11, where the window manager honours
@@ -78,7 +124,7 @@ impl ScreenTarget {
     }
 }
 
-/// The state of the Chromecast tab's background search.
+/// The state of the background receiver search.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum Discovery {
     /// Nothing has been asked for yet.
@@ -107,7 +153,7 @@ impl Discovery {
         matches!(self, Discovery::Searching)
     }
 
-    /// One line for the panel. A failure is explained, never raised as a
+    /// One line for the picker. A failure is explained, never raised as a
     /// dialog: discovery is optional on the networks this runs on.
     pub fn summary(&self) -> String {
         match self {
@@ -133,30 +179,30 @@ pub enum ShareEnded {
     Cast,
 }
 
-/// Everything the Share panel knows.
+/// Everything the Share picker knows.
 ///
-/// The panel's open flag and chosen tab are application state; the live
-/// truth is `screen_alive` and `cast_alive`, which only the shell may set,
-/// from the window handle and the child process.
+/// The picker's open flag and the remembered destination are application
+/// state; the live truth is `screen_alive` and `cast_alive`, which only the
+/// shell may set, from the window handle and the child process.
 #[derive(Debug, Clone)]
 pub struct ShareState {
-    /// Whether the Share panel is showing.
+    /// Whether the Share picker is showing.
     pub open: bool,
-    /// The tab that was last used, restored from preferences at startup.
-    pub tab: ShareTab,
+    /// The destination last used, restored from preferences at startup.
+    pub last_destination: Option<ShareDestination>,
     /// What this platform does about placement. One value, computed once.
     pub policy: SharePolicy,
-    /// The screens the Screen tab may list, in the platform's order.
+    /// The screens the picker may list, in the platform's order.
     pub screens: Vec<ScreenTarget>,
     /// Why the screen list is empty, when that needs a sentence.
     pub screens_note: Option<String>,
-    /// The Chromecast tab's last search.
+    /// The background receiver search.
     pub discovery: Discovery,
     /// The address field's text.
     pub cast_address: String,
     /// Addresses that have worked before, most recent first.
     pub recent_addresses: Vec<String>,
-    /// A sentence the panel shows about the last action.
+    /// A sentence the picker shows about the last action.
     pub notice: Option<String>,
     /// The kind of share the shell last observed. Derived from liveness.
     pub active: Option<ShareKind>,
@@ -174,7 +220,7 @@ impl Default for ShareState {
         let platform = Platform::Wayland(Compositor::Other("unknown".to_string()));
         Self {
             open: false,
-            tab: ShareTab::Screen,
+            last_destination: None,
             policy: share_policy(&platform),
             screens: Vec::new(),
             screens_note: None,
@@ -201,9 +247,14 @@ impl ShareState {
     }
 
     /// The label the Share control carries.
+    ///
+    /// It opens the picker in both states; while a share is live the word
+    /// says so, and the picker itself carries the stop action. That is the
+    /// cast button's behaviour: one control, one picker, and switching a
+    /// destination never needs a stop first.
     pub fn button_label(&self) -> &'static str {
         if self.is_sharing() {
-            pw_i18n::t("share.button.stop")
+            pw_i18n::t("share.button.live")
         } else {
             pw_i18n::t("share.button.share")
         }
@@ -238,12 +289,13 @@ impl ShareState {
         }
     }
 
-    /// Remember the tab and return whether preferences must be written.
-    pub fn set_tab(&mut self, tab: ShareTab) -> bool {
-        if self.tab == tab {
+    /// Remember the destination and return whether preferences must be
+    /// written.
+    pub fn remember_destination(&mut self, destination: ShareDestination) -> bool {
+        if self.last_destination.as_ref() == Some(&destination) {
             return false;
         }
-        self.tab = tab;
+        self.last_destination = Some(destination);
         true
     }
 
@@ -273,6 +325,74 @@ impl ShareState {
     }
 }
 
+/// The picker's rows, in the order they are drawn.
+///
+/// The remembered destination comes first, under its own small heading, so
+/// opening the picker puts the last choice where the eye and the pointer
+/// already are. The rest of the screens and the receivers follow, each
+/// grouped by what it is, and the remembered one is not repeated below.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DestinationList {
+    pub last: Option<ShareDestination>,
+    pub screens: Vec<ScreenTarget>,
+    pub receivers: Vec<CastTarget>,
+    /// Addresses that worked before and discovery does not list now.
+    pub recent: Vec<CastTarget>,
+}
+
+/// Build the picker's rows from the state, without touching the network.
+pub fn destination_list(state: &ShareState) -> DestinationList {
+    let last = state.last_destination.clone();
+    let last_screen = match &last {
+        Some(ShareDestination::Screen(screen)) => Some(screen.id.as_str()),
+        _ => None,
+    };
+    let last_cast = match &last {
+        Some(ShareDestination::Cast(target)) => Some(target.address.as_str()),
+        _ => None,
+    };
+    let screens = state
+        .screens
+        .iter()
+        .filter(|screen| Some(screen.id.as_str()) != last_screen)
+        .cloned()
+        .collect();
+    let receivers: Vec<CastTarget> = state
+        .discovery
+        .receivers()
+        .iter()
+        .filter(|target| Some(target.address.as_str()) != last_cast)
+        .cloned()
+        .collect();
+    let mut recent = Vec::new();
+    for address in &state.recent_addresses {
+        if Some(address.as_str()) == last_cast {
+            continue;
+        }
+        if state
+            .discovery
+            .receivers()
+            .iter()
+            .any(|target| &target.address == address)
+        {
+            continue;
+        }
+        if recent
+            .iter()
+            .any(|target: &CastTarget| &target.address == address)
+        {
+            continue;
+        }
+        recent.push(CastTarget::at_address(address));
+    }
+    DestinationList {
+        last,
+        screens,
+        receivers,
+        recent,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -286,7 +406,7 @@ mod tests {
         // A window exists: the control says so.
         assert_eq!(share.observe(true, false), None);
         assert!(share.is_sharing());
-        assert_eq!(share.button_label(), "Stop sharing");
+        assert_eq!(share.button_label(), "Sharing");
         assert_eq!(share.sharing_kind(), Some(ShareKind::Screen));
 
         // The window goes away on its own; nothing told the flag to stop.
@@ -302,7 +422,7 @@ mod tests {
     fn the_button_follows_a_child_process_dying_on_its_own() {
         let mut share = ShareState::default();
         share.observe(false, true);
-        assert_eq!(share.button_label(), "Stop sharing");
+        assert_eq!(share.button_label(), "Sharing");
         assert_eq!(share.sharing_kind(), Some(ShareKind::Cast));
 
         // The child exited by itself: `try_wait` returned a status, and the
@@ -331,5 +451,88 @@ mod tests {
         );
         assert!(!share.remember_address("192.168.1.51"));
         assert!(!share.remember_address("  "));
+    }
+
+    #[test]
+    fn the_picker_lists_screens_and_receivers_together_and_last_used_first() {
+        let mut share = ShareState::default();
+        share.configure(
+            share_policy(&Platform::Wayland(Compositor::Niri)),
+            vec![
+                ScreenTarget::new("DP-3", "DP-3"),
+                ScreenTarget::new("HDMI-A-1", "HDMI-A-1"),
+            ],
+            None,
+        );
+        share.discovery = Discovery::Found(vec![
+            CastTarget::new("Smart Projector", "192.168.1.51", CastKind::Cast),
+            CastTarget::new("Salón", "192.168.1.12", CastKind::Cast),
+        ]);
+        share.recent_addresses = vec!["192.168.1.51".to_string(), "192.168.1.60".to_string()];
+
+        // With no last destination, every destination appears once.
+        let all = destination_list(&share);
+        assert_eq!(all.last, None);
+        assert_eq!(all.screens.len(), 2);
+        assert_eq!(all.receivers.len(), 2);
+        assert_eq!(
+            all.recent,
+            vec![CastTarget::at_address("192.168.1.60")],
+            "an address discovery already lists is not repeated"
+        );
+
+        // A remembered receiver comes first and is not repeated below.
+        share.last_destination = Some(ShareDestination::Cast(CastTarget::new(
+            "Smart Projector",
+            "192.168.1.51",
+            CastKind::Cast,
+        )));
+        let remembered = destination_list(&share);
+        assert_eq!(
+            remembered.last.as_ref().map(ShareDestination::label),
+            Some("Smart Projector")
+        );
+        assert_eq!(remembered.screens.len(), 2, "screens are still listed");
+        assert_eq!(remembered.receivers.len(), 1);
+        assert_eq!(remembered.receivers[0].address, "192.168.1.12");
+        assert_eq!(
+            remembered.recent,
+            vec![CastTarget::at_address("192.168.1.60")],
+            "the remembered address is not repeated; the other saved one still is"
+        );
+    }
+
+    #[test]
+    fn the_remembered_screen_is_not_repeated_in_the_screen_list() {
+        let mut share = ShareState::default();
+        share.configure(
+            share_policy(&Platform::Wayland(Compositor::Niri)),
+            vec![
+                ScreenTarget::new("DP-3", "DP-3"),
+                ScreenTarget::new("HDMI-A-1", "HDMI-A-1"),
+            ],
+            None,
+        );
+        let destination = ShareDestination::Screen(ScreenTarget::new("HDMI-A-1", "HDMI-A-1"));
+        assert!(share.remember_destination(destination.clone()));
+        assert!(!share.remember_destination(destination.clone()));
+        let list = destination_list(&share);
+        assert_eq!(list.last, Some(destination));
+        assert_eq!(list.screens.len(), 1);
+        assert_eq!(list.screens[0].id, "DP-3");
+    }
+
+    #[test]
+    fn an_unplugged_screen_stays_remembered_and_is_not_available() {
+        let mut share = ShareState::default();
+        share.configure(
+            share_policy(&Platform::Windows),
+            vec![ScreenTarget::new("1", "Display 1")],
+            None,
+        );
+        let gone = ShareDestination::Screen(ScreenTarget::new("9", "Display 9"));
+        share.remember_destination(gone.clone());
+        assert!(!gone.is_available(&share));
+        assert_eq!(destination_list(&share).last, Some(gone));
     }
 }

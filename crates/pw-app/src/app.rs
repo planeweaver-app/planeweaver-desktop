@@ -68,7 +68,7 @@ pub struct App {
     /// tool changes and a stroke in progress do not touch it; a publish, an
     /// undo, a map load, a grid change and a players' viewport move do.
     pub(crate) players_revision: u64,
-    /// The Share panel's state: its tab, its targets and the live truth the
+    /// The Share picker's state: its destinations and the live truth the
     /// shell reports about the players' window and the casting process.
     pub share: ShareState,
     /// Where the Share preferences are read from and written to.
@@ -450,7 +450,7 @@ impl App {
             player_window: args.player_window,
             players_revision: 0,
             share: ShareState {
-                tab: saved.tab,
+                last_destination: saved.last_destination.clone(),
                 recent_addresses: saved.recent_addresses.clone(),
                 ..ShareState::default()
             },
@@ -603,7 +603,7 @@ mod tests {
     }
 
     #[test]
-    fn the_share_tab_survives_a_restart() {
+    fn the_last_destination_survives_a_restart() {
         let directory = std::env::temp_dir().join(format!(
             "planeweaver-share-app-restart-{}",
             std::process::id()
@@ -611,18 +611,23 @@ mod tests {
         let _ = std::fs::remove_dir_all(&directory);
         std::fs::create_dir_all(&directory).unwrap();
         let path = directory.join("preferences.json");
+        let destination = crate::ShareDestination::Cast(crate::CastTarget::new(
+            "Smart Projector",
+            "192.168.1.51",
+            crate::CastKind::Cast,
+        ));
 
         {
             let mut first = App::new_with_preferences(args(), Some(path.clone()));
-            assert_eq!(first.share.tab, ShareTab::Screen);
-            first.share_set_tab(ShareTab::Chromecast);
+            assert_eq!(first.share.last_destination, None);
+            first.share_remember_destination(destination.clone());
             first.share_remember_address("192.168.1.51");
         }
 
-        // A second construction is a restart: the tab and the address come
-        // from the small per-user file, not from the map or the session.
+        // A second construction is a restart: the destination and the address
+        // come from the small per-user file, not from the map or the session.
         let second = App::new_with_preferences(args(), Some(path.clone()));
-        assert_eq!(second.share.tab, ShareTab::Chromecast);
+        assert_eq!(second.share.last_destination, Some(destination));
         assert_eq!(
             second.share.recent_addresses,
             vec!["192.168.1.51".to_string()]

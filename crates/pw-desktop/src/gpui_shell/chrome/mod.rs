@@ -48,7 +48,7 @@ const GLANCE_HEIGHT: f32 = 28.0;
 
 const SHARE_WIDTH: f32 = 148.0;
 const SHARE_HEIGHT: f32 = 36.0;
-const SHARE_MENU_WIDTH: f32 = 380.0;
+pub(crate) const SHARE_MENU_WIDTH: f32 = 380.0;
 
 const HINT_HEIGHT: f32 = 30.0;
 /// The widest the shortcut hint may get; its real width is measured from
@@ -376,13 +376,44 @@ pub(crate) fn chrome_layout(view_width: f32, view_height: f32, state: ChromeInpu
         },
         share_menu: state.share_open.then(|| {
             let top = HUD_EDGE + GLANCE_HEIGHT + HUD_GAP + SHARE_HEIGHT + HUD_GAP;
-            // The dropdown stops above the bottom row, so the view switch
-            // and the hint keep their place instead of being covered.
+            // The popover stops above the bottom row, so the view switch and
+            // the hint keep their place instead of being covered.
             let bottom = (nav_top - HUD_GAP).max(top + 120.0);
+            // It is anchored to its control's right edge, but never laid
+            // over the dock: with a sheet open, the stage between the dock
+            // and the sheet is narrower than 380, so the card narrows to
+            // that stage instead of covering either neighbour. When the
+            // tool's own controls sit in that stage (the brush card beside a
+            // collapsed dock at the minimum window), the card starts to
+            // their right, so the DM can still paint and adjust the brush
+            // with the picker open.
+            let right = width - right_margin;
+            let rail_right = RAIL_X + rail_width;
+            let mut min_x = rail_right + HUD_GAP;
+            let mut menu_width = SHARE_MENU_WIDTH.min((right - min_x).max(1.0));
+            if controls_height > 0.0 {
+                let controls = HudRect {
+                    x: controls_left,
+                    y: controls_top,
+                    width: RAIL_EXPANDED_WIDTH,
+                    height: controls_height,
+                };
+                let x = right - menu_width;
+                let overlaps_x = x < controls.x + controls.width + HUD_GAP;
+                let overlaps_y = top < controls.y + controls.height + HUD_GAP;
+                if overlaps_x && overlaps_y {
+                    let clear = controls.x + controls.width + HUD_GAP;
+                    if right - clear >= 240.0 {
+                        min_x = clear;
+                        menu_width = (right - min_x).max(1.0);
+                    }
+                }
+            }
+            let menu_width = SHARE_MENU_WIDTH.min(menu_width.max(1.0));
             HudRect {
-                x: width - right_margin - SHARE_MENU_WIDTH,
+                x: right - menu_width,
                 y: top,
-                width: SHARE_MENU_WIDTH,
+                width: menu_width,
                 height: (bottom - top).max(1.0),
             }
         }),
@@ -426,9 +457,12 @@ pub(crate) enum Panel {
     Library,
     Tokens,
     Settings,
-    Share,
 }
 
+/// The right-hand sheet the application has open, if any.
+///
+/// Share is deliberately absent: it is a popover under its own control, so
+/// it can be open beside a sheet and neither one owns the other's lifetime.
 pub(crate) fn panel_of(app: &crate::App) -> Option<Panel> {
     if app.library_open {
         Some(Panel::Library)
@@ -436,8 +470,6 @@ pub(crate) fn panel_of(app: &crate::App) -> Option<Panel> {
         Some(Panel::Tokens)
     } else if app.settings_open {
         Some(Panel::Settings)
-    } else if app.share.open {
-        Some(Panel::Share)
     } else {
         None
     }
@@ -453,7 +485,9 @@ mod panel;
 
 pub(crate) use accent::{apply_accent, fit_accent, hex_from_hsla, hsla_from_hex, ACCENT_PRESETS};
 
-pub(crate) use panel::{panel_empty, panel_hint, panel_section, panel_status, StatusTone};
+pub(crate) use panel::{
+    panel_empty, panel_footer, panel_hint, panel_row, panel_section, panel_status, StatusTone,
+};
 pub(crate) mod pills;
 mod rail;
 mod ruler;

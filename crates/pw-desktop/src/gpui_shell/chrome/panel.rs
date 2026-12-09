@@ -255,6 +255,23 @@ pub(crate) fn panel_empty(
         .into_any_element()
 }
 
+/// The panel's foot: a 1 px rule, then the row of actions it carries.
+///
+/// The foot lives outside the scroll region, so a panel's one primary action
+/// is always in the same place. It is the second and last divider in the
+/// system (the header separator is the first). The Share picker reuses it for
+/// its Stop foot.
+pub(crate) fn panel_footer(children: Vec<AnyElement>, cx: &App) -> AnyElement {
+    div()
+        .flex()
+        .gap(px(8.0))
+        .pt(px(12.0))
+        .border_t_1()
+        .border_color(cx.theme().border)
+        .debug_selector(|| "pw-panel-footer".into())
+        .children(children)
+        .into_any_element()
+}
 /// The panel's title row: its icon and name, and the close button.
 ///
 /// The row is centred rather than top-aligned: the close control is a 32 px
@@ -336,11 +353,6 @@ impl Panel {
                 "icons/settings.svg",
                 t("panel.settings.title"),
                 scope.description(),
-            ),
-            Panel::Share => (
-                "icons/cast.svg",
-                t("panel.share.title"),
-                t("panel.share.description"),
             ),
         }
     }

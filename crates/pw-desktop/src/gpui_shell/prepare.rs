@@ -518,18 +518,37 @@ pub(crate) fn prepare_app(args: Args) -> crate::App {
     let panel = std::env::var("PLANEWEAVER_GPUI_PANEL")
         .or_else(|_| std::env::var("PLANEWEAVER_PANEL"))
         .ok();
-    match panel.as_deref() {
-        Some("library") => app.open_library(),
-        Some("tokens") => app.open_tokens(),
-        Some("settings") => {
-            if app.is_home() {
-                app.open_home_settings();
-            } else {
-                app.open_settings();
+    // Two surfaces can be opened together for a proof: `tokens+share`
+    // shows the picker beside a sheet, which is the coexistence the popover
+    // is built for. Settings is a full-window screen, so it is not a third
+    // surface here: opening it closes the picker.
+    if let Some(panel) = panel.as_deref() {
+        for part in panel.split(['+', ',']) {
+            match part.trim() {
+                "library" => app.open_library(),
+                "tokens" => app.open_tokens(),
+                "settings" => {
+                    if app.is_home() {
+                        app.open_home_settings();
+                    } else {
+                        app.open_settings();
+                    }
+                }
+                "share" => app.open_share(),
+                _ => {}
             }
         }
-        Some("share") => app.open_share(),
-        _ => {}
+    }
+
+    // The picker proof's receivers: the same array `--discover --json`
+    // prints, so a picture can show the network destinations without making
+    // the proof depend on the LAN. `[]` is the honest empty answer.
+    if let Ok(body) = std::env::var("PLANEWEAVER_GPUI_SHARE_FOUND") {
+        app.share.discovery = match pw_app::share::parse_discovery(&body) {
+            Ok(found) if found.is_empty() => pw_app::share::Discovery::Empty,
+            Ok(found) => pw_app::share::Discovery::Found(found),
+            Err(error) => pw_app::share::Discovery::Failed(error.to_string()),
+        };
     }
 
     if let Ok(value) = std::env::var("PLANEWEAVER_GPUI_PROBE") {

@@ -81,7 +81,8 @@
 //!   `open:1` and `open:1:notes` open a campaign (by list position and
 //!   section) for the start screen's proof pictures.
 //! * `PLANEWEAVER_GPUI_PANEL=library|tokens|settings|share` opens one panel
-//!   before the first frame, for its screenshot. With
+//!   or the Share picker before the first frame, for its screenshot. Share
+//!   is a popover, so it can be opened together with a sheet. With
 //!   `PLANEWEAVER_GPUI_THEME_MENU=1` the Settings theme dropdown is open;
 //!   `PLANEWEAVER_GPUI_SETTINGS_EDIT=grid:80` (or `token`) focuses that
 //!   field with the text in it; and
@@ -94,15 +95,9 @@
 //! * `PLANEWEAVER_GPUI_SHARE_PROBE=1` opens the Share panel, starts the
 //!   players' window, prints the control's word, stops it and prints the word
 //!   again. It is the headless proof for the Share control.
-//! * `PLANEWEAVER_GPUI_CAST=ADDRESS` opens the Share panel on the Chromecast
-//!   tab and casts to that address (or discovered name), so the panel's
-//!   result and a failing sender's notice can be captured without a mouse.
-//! * `PLANEWEAVER_GPUI_RULE=OUTPUT` opens Share on the Screen tab and shows
-//!   the exact rule block for that output. It previews only and writes
-//!   nothing; a rule still needs its button's press. With
-//!   `PLANEWEAVER_GPUI_RULE_WRITE=1` it also confirms the preview, for the
-//!   backing-up note's screenshot; point `PLANEWEAVER_NIRI_CONFIG` or
-//!   `PLANEWEAVER_HYPRLAND_CONFIG` at a copy, never the live config.
+//! * `PLANEWEAVER_GPUI_CAST=ADDRESS` opens the Share picker and casts to that
+//!   address (or discovered name), so the picker's result and a failing
+//!   sender's notice can be captured without a mouse.
 //! * `PLANEWEAVER_GPUI_TOKEN=X,Y` places one token at that fraction of the
 //!   map, so the token panel's label editor has something to edit.
 //! * `PLANEWEAVER_GPUI_TOKEN_SNAP=vertex` places that proof token on a grid
@@ -402,6 +397,13 @@ pub fn run(args: Args) -> Result<(), String> {
                     cx,
                 )
             });
+            // A picker opened before the first frame (the proof hook) still
+            // does its opening work: refresh the screens and look for
+            // receivers once. The window does not exist yet, which is fine:
+            // this schedules the search and asks for the first draw.
+            if model.read(cx).app.share.open {
+                model.update(cx, |model, cx| model.open_share(cx));
+            }
             let bounds = Bounds::centered(None, size(px(dims.0 as f32), px(dims.1 as f32)), cx);
             let options = WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -498,28 +500,6 @@ pub fn run(args: Args) -> Result<(), String> {
                 .detach();
             }
 
-            // The rule proof: open Share and show the exact block, so the
-            // confirmation row can be captured without a pointer. It only
-            // previews; the write path is still the button's own press.
-            if let Ok(output) = std::env::var("PLANEWEAVER_GPUI_RULE") {
-                let rule_model = model.clone();
-                cx.spawn(async move |cx| {
-                    cx.background_executor()
-                        .timer(Duration::from_millis(600))
-                        .await;
-                    let write = std::env::var("PLANEWEAVER_GPUI_RULE_WRITE").is_ok();
-                    rule_model.update(cx, |model, cx| {
-                        model.set_share_tab(pw_app::share::ShareTab::Screen, cx);
-                        model.open_share(cx);
-                        model.prompt_rule(output, cx);
-                        if write {
-                            model.confirm_rule(cx);
-                        }
-                    });
-                })
-                .detach();
-            }
-
             // Proof hook: close the full-window Settings screen after the
             // window has settled, so a picture can show what Back returns
             // to. Off unless asked for.
@@ -568,7 +548,6 @@ pub fn run(args: Args) -> Result<(), String> {
                         .timer(Duration::from_millis(after))
                         .await;
                     open_model.update(cx, |model, cx| {
-                        model.set_share_tab(pw_app::share::ShareTab::Screen, cx);
                         model.open_share(cx);
                         model.share_screen_auto(cx);
                     });
@@ -587,7 +566,6 @@ pub fn run(args: Args) -> Result<(), String> {
                         .timer(Duration::from_millis(500))
                         .await;
                     probe_model.update(cx, |model, cx| {
-                        model.set_share_tab(pw_app::share::ShareTab::Screen, cx);
                         model.open_share(cx);
                         eprintln!(
                             "planeweaver: share probe before: {}",
@@ -628,7 +606,6 @@ pub fn run(args: Args) -> Result<(), String> {
                             .timer(Duration::from_millis(500))
                             .await;
                         cast_model.update(cx, |model, cx| {
-                            model.set_share_tab(pw_app::share::ShareTab::Chromecast, cx);
                             model.open_share(cx);
                             model.share_cast(pw_app::share::CastTarget::at_address(&cast), cx);
                         });
@@ -655,7 +632,6 @@ mod player;
 mod prepare;
 mod render;
 mod share;
-mod share_rule;
 mod trace;
 mod view;
 

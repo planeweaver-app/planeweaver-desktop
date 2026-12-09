@@ -28,7 +28,7 @@
 //!   [`measure`] the DM's ruler; [`publish`] what the players see;
 //!   [`session`] the file; [`library`] the map list; [`home`] the start
 //!   screen's campaigns, its new-campaign form and its system-dialog request; [`panels`]
-//!   and [`glance`] what a shell reads; [`share`] the Share panel's tab, targets, policy,
+//!   and [`glance`] what a shell reads; [`share`] the Share picker's destinations, policy,
 //!   preferences and rule text; [`keys`] and [`tools`] the input model;
 //!   [`document`] and [`assets`] the map's pixels; [`args`] the command
 //!   line.
@@ -87,9 +87,9 @@ pub(crate) use selection::{SelectDrag, TokenClipboard};
 pub use selection::{SelectionAction, SelectionMenu};
 pub use session::{load_session, load_session_with_progress, session_path};
 pub use share::{
-    apply_rule, rule_block, rule_style, share_policy, CastKind, CastTarget, Compositor, Discovery,
-    Placement, Platform, ScreenTarget, ShareEnded, ShareKind, SharePolicy, SharePreferences,
-    ShareState, ShareTab,
+    destination_list, share_policy, CastKind, CastTarget, Compositor, DestinationList, Discovery,
+    Placement, Platform, ScreenTarget, ShareDestination, ShareEnded, ShareKind, SharePolicy,
+    SharePreferences, ShareState,
 };
 pub use tokens::{TokenEdit, TokenSelection};
 pub use tools::{clamp_brush_radius, Tool, MAX_BRUSH_RADIUS, MIN_BRUSH_RADIUS};

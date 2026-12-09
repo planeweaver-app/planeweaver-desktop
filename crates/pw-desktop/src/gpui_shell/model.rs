@@ -361,12 +361,13 @@ impl Model {
         self.show_player_view(!self.app.player_view, cx);
     }
 
-    /// The Share control: open the panel, or stop the live share.
+    /// The Share control: open or close the picker.
+    ///
+    /// It never stops a live share by itself. The picker shows the live
+    /// destination and its own Stop action, so the same control opens the
+    /// options whether or not something is being shared, exactly like a
+    /// cast button.
     pub(crate) fn toggle_share(&mut self, cx: &mut Context<Self>) {
-        if self.app.is_sharing() {
-            self.stop_sharing(cx);
-            return;
-        }
         if self.app.share.open {
             self.app.close_share();
         } else {
@@ -426,13 +427,6 @@ impl Model {
                     self.app.open_home_settings();
                 } else {
                     self.app.open_settings();
-                }
-            }
-            Panel::Share => {
-                if self.app.share.open {
-                    self.app.close_share();
-                } else {
-                    self.open_share(cx);
                 }
             }
         }
@@ -764,6 +758,16 @@ impl Model {
     }
 }
 
+/// Whether a press outside the Share picker dismisses it.
+///
+/// A live share keeps the card in place: its progress is the reason the DM
+/// opened it, and a stroke on the map must not take that view away. With no
+/// live share the card is a popover and the press dismisses it (and still
+/// reaches the map in the same gesture).
+pub(crate) fn dismisses_share_on_outside_press(sharing: bool) -> bool {
+    !sharing
+}
+
 impl Model {
     pub(crate) fn mouse_down(
         &mut self,
@@ -791,21 +795,31 @@ impl Model {
             }
             self.context_menu = None;
         }
-        // A dropdown closes on a press outside it, the way every menu does.
-        // The press that dismisses it does not also paint the map.
+        // The Share popover is a floating card, not a mode. A press inside
+        // it belongs to it; a press on a side sheet belongs to the sheet and
+        // leaves the picker where it is, so the two stay usable together.
         if self.app.share.open {
             let layout = chrome_layout(
                 self.last_logical.0,
                 self.last_logical.1,
                 self.chrome_input(),
             );
-            let inside = layout.share.contains(x, y)
+            let inside_menu = layout.share.contains(x, y)
                 || layout.share_menu.is_some_and(|menu| menu.contains(x, y));
-            if !inside {
+            if inside_menu {
+                return;
+            }
+            if layout.panel.is_some_and(|panel| panel.contains(x, y)) {
+                return;
+            }
+            // Everywhere else the press is the DM's: it dismisses the
+            // picker and reaches the map in the same gesture. While a share
+            // is live the picker stays, so its progress remains in view and
+            // the DM can keep painting.
+            if dismisses_share_on_outside_press(self.app.is_sharing()) {
                 self.app.close_share();
                 cx.notify();
             }
-            return;
         }
         if !press_reaches_map(
             x,

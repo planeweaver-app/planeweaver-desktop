@@ -38,7 +38,11 @@ pub(crate) fn detect(app: &App) -> PlatformInfo {
                     Some("niri is running but `niri msg outputs` did not answer.".to_string()),
                 ),
             },
-            Placement::RuleOnly => match hyprland_roots() {
+            // Hyprland answered with its monitors, but this build has no live
+            // move and writes no rule: the window opens where Hyprland puts
+            // it. The list is honest; the picker says the choice cannot pin
+            // the window.
+            Placement::CompositorDecides => match hyprland_roots() {
                 Some(names) if !names.is_empty() => (
                     names
                         .into_iter()
@@ -51,14 +55,16 @@ pub(crate) fn detect(app: &App) -> PlatformInfo {
                     Some("Hyprland is running but `hyprctl monitors` did not answer.".to_string()),
                 ),
             },
-            Placement::CompositorDecides => (Vec::new(), None),
         }
-    } else if policy.window_rule {
+    } else if matches!(
+        platform,
+        Platform::Wayland(pw_app::share::Compositor::Hyprland { outputs: false })
+    ) {
         (
             Vec::new(),
             Some(
                 "Hyprland did not answer `hyprctl monitors`, so its outputs cannot be listed \
-                 honestly. The window rule is still available."
+                 honestly. The players' window opens where Hyprland puts it."
                     .to_string(),
             ),
         )

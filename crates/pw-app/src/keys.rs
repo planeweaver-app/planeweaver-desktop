@@ -71,7 +71,9 @@ impl App {
     /// and Enter; the token and settings panels keep `g`, `,`, `m` and
     /// Escape, and nothing else reaches the map. `escape` closes the panel
     /// and only quits when no panel is open, so browsing cannot paint fog or
-    /// pan it by accident.
+    /// pan it by accident. The Share popover owns only Escape: it is a
+    /// floating card, not a mode, so the tools and the sheets keep working
+    /// while it is open.
     pub fn handle_key(&mut self, code: Key) -> bool {
         // The start screen has its own, much smaller keyboard: the arrows,
         // Enter and quitting. Every editing key is inert until a map opens,
@@ -79,17 +81,12 @@ impl App {
         if self.screen == crate::Screen::Home {
             return self.handle_home_key(code);
         }
-        // The Share dropdown owns Escape while it is open, and the panel keys
-        // still switch away from it. Without this, Escape would quit with the
-        // dropdown in front.
-        if self.share.open {
-            match code {
-                Key::Escape => self.close_share(),
-                Key::M => self.open_library(),
-                Key::G => self.open_tokens(),
-                Key::Comma => self.open_settings(),
-                _ => {}
-            }
+        // The Share popover owns Escape while it is open; every other key
+        // still belongs to the map and the sheets, so the picker never makes
+        // the rest of the deck inert. Without the Escape arm, it would quit
+        // with the popover in front.
+        if self.share.open && code == Key::Escape {
+            self.close_share();
             return false;
         }
         if self.library_open {

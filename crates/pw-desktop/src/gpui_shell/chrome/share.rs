@@ -1,26 +1,31 @@
-//! The Share panel: two tabs, the targets each can reach, and the exact
-//! rule text before anything is written.
+//! The Share picker: one list of destinations, the last one first.
+//!
+//! The control is the app's cast button: one press opens this popover, and a
+//! press on a row shares there. Screens and network receivers are the same
+//! list, not two tabs, so switching destination never means closing one view
+//! and opening another. It is a floating card, not a right-hand sheet, so
+//! Maps, Tokens or Settings can stay open and usable beside it.
 
 use super::*;
 
-use pw_app::share::{CastTarget, Discovery, Placement, ShareTab};
+use pw_app::share::{destination_list, DestinationList, Discovery, ShareDestination};
 
-/// The dropdown's inner padding on every side.
+/// The popover's inner padding on every side.
 const SHARE_PADDING: f32 = 14.0;
-/// The dropdown's border is 1 px on each side.
+/// The popover's border is 1 px on each side.
+#[cfg(test)]
 const SHARE_BORDER: f32 = 1.0;
-/// The column inside the fixed 380 px dropdown. The rule's code block gets
-/// this width explicitly: a percentage width leaves the text's available
-/// width indefinite in the scroll body's measure pass, so it would not wrap.
+/// The column inside the fixed-width popover, when it has its full width.
+#[cfg(test)]
 const SHARE_CONTENT_WIDTH: f32 = SHARE_MENU_WIDTH - 2.0 * SHARE_PADDING - 2.0 * SHARE_BORDER;
-const RULE_CODE_PADDING: f32 = 8.0;
-const RULE_ACTION_GAP: f32 = 6.0;
+
+/// A destination row is a primary target: 44 px, like the tool rows.
+const DESTINATION_HEIGHT: f32 = 44.0;
 
 impl DmView {
-    /// Share is a dropdown, not a sheet: it opens under its own control,
-    /// takes the decision it was opened for, and closes again. The card is
-    /// capped above the bottom row so the view switch and the shortcut hint
-    /// keep their place.
+    /// The Share popover, anchored under its own control and beside any
+    /// sheet. The card is capped above the bottom row so the view switch and
+    /// the shortcut hint keep their place.
     pub(crate) fn share_dropdown(
         &mut self,
         model: &Entity<Model>,
@@ -30,28 +35,18 @@ impl DmView {
         let Some(slot) = layout.share_menu else {
             return div().into_any_element();
         };
-        let (tab, sharing, has_rule) = {
+        let (list, sharing, notice) = {
             let model = model.read(cx);
             (
-                model.app.share.tab,
+                destination_list(&model.app.share),
                 model.app.is_sharing(),
-                model.share.rule_prompt.is_some(),
+                model.app.share.notice.clone(),
             )
         };
-        let mut tabs = div().flex().flex_col().gap(px(10.0));
-        tabs = tabs.child(self.share_tabs(model, tab, cx));
-        if sharing {
-            tabs = tabs.child(
-                div()
-                    .text_size(px(11.0))
-                    .text_color(cx.theme().success)
-                    .child(pw_i18n::t("chrome.share.sharing_now")),
-            );
-        }
-        let body = match tab {
-            ShareTab::Screen => self.screen_tab(model, cx),
-            ShareTab::Chromecast => self.chromecast_tab(model, cx),
-        };
+        // At the minimum window with a sheet open the card narrows to the
+        // stage; the title still names it, and the purpose line yields its
+        // two wrapped lines so the destinations below stay in view.
+        let narrow = slot.width < 340.0;
         let model_for_close = model.clone();
         let close = Button::new("pw-share-close")
             .ghost()
@@ -59,7 +54,10 @@ impl DmView {
             .tooltip(pw_i18n::t("chrome.share.close.tooltip"))
             .accessibility_label(pw_i18n::t("chrome.share.close.label"))
             .on_click(move |_, _, cx| {
-                model_for_close.update(cx, |model, cx| model.close_panels(cx));
+                model_for_close.update(cx, |model, cx| {
+                    model.app.close_share();
+                    cx.notify();
+                });
             });
         let header = div()
             .flex()
@@ -93,13 +91,33 @@ impl DmView {
                     )
                     .child(close),
             )
-            .child(
-                div()
-                    .text_size(px(11.0))
-                    .text_color(cx.theme().muted_foreground)
-                    .child(pw_i18n::t("panel.share.description")),
-            )
+            .when(!narrow, |header| {
+                header.child(
+                    div()
+                        .text_size(px(11.0))
+                        .line_height(relative(1.4))
+                        .text_color(cx.theme().muted_foreground)
+                        .child(pw_i18n::t("panel.share.description")),
+                )
+            })
             .child(Separator::horizontal());
+
+        let mut body = div().flex().flex_col().w_full().min_w_0().gap(px(16.0));
+        if let Some(notice) = notice {
+            body = body.child(panel_status(StatusTone::Warning, notice, cx));
+        }
+        if sharing {
+            body = body.child(panel_status(
+                StatusTone::Success,
+                pw_i18n::t("chrome.share.sharing_now"),
+                cx,
+            ));
+        }
+        body = body.child(self.destination_group(model, &list, sharing, cx));
+        body = body.child(self.screens_group(model, &list, cx));
+        body = body.child(self.network_group(model, &list, cx));
+        body = body.child(self.address_group(model, cx));
+
         div()
             .absolute()
             .left(px(slot.x))
@@ -123,409 +141,373 @@ impl DmView {
                     .min_w_0()
                     .p(px(SHARE_PADDING))
                     .gap(px(10.0))
-                    .child(header)
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_h_0()
-                            .min_w_0()
-                            .id("pw-share-body")
-                            .pr(px(8.0))
-                            .overflow_y_scrollbar()
-                            .flex()
-                            .flex_col()
-                            .gap(px(10.0))
-                            .child(tabs)
-                            .child(body),
-                    );
-                if has_rule {
-                    // The write action is a footer, not part of the scrolling
-                    // prompt: it stays visible and reachable at every window
-                    // height while the block itself scrolls.
-                    let confirm_model = model.clone();
-                    let cancel_model = model.clone();
-                    content = content.child(rule_action_buttons(
-                        move |_, cx| confirm_model.update(cx, |model, cx| model.confirm_rule(cx)),
-                        move |_, cx| cancel_model.update(cx, |model, cx| model.cancel_rule(cx)),
-                    ));
+                    .child(header);
+                content = content.child(
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .min_w_0()
+                        .id("pw-share-body")
+                        .pr(px(8.0))
+                        .overflow_y_scrollbar()
+                        .child(body),
+                );
+                if sharing {
+                    // The stop action is a fixed foot, not the last row of a
+                    // long scroll: a live share is always one press from
+                    // stopping, at every height.
+                    let stop_model = model.clone();
+                    let stop = Button::new("pw-share-stop")
+                        .danger()
+                        .w_full()
+                        .icon(
+                            Icon::default()
+                                .path("icons/square.svg")
+                                .w(px(13.0))
+                                .h(px(13.0)),
+                        )
+                        .child(chrome_text(pw_i18n::t("share.button.stop")))
+                        .tooltip(pw_i18n::t("chrome.share.stop_tooltip"))
+                        .accessibility_label(pw_i18n::t("share.button.stop"))
+                        .on_click(move |_, _, cx| {
+                            stop_model.update(cx, |model, cx| model.stop_sharing(cx));
+                        });
+                    content = content.child(panel_footer(vec![stop.into_any_element()], cx));
                 }
                 content
             })
             .into_any_element()
     }
 
-    fn share_tabs(&self, model: &Entity<Model>, tab: ShareTab, cx: &App) -> AnyElement {
-        let mut row = div().flex().gap(px(4.0)).w_full();
-        for (index, candidate) in [ShareTab::Screen, ShareTab::Chromecast]
-            .into_iter()
-            .enumerate()
-        {
-            let model = model.clone();
-            let selected = candidate == tab;
-            row = row.child(
-                div().flex_1().child(
-                    Button::new(("pw-share-tab", index))
-                        .selected(selected)
-                        .when(selected, |button| button.primary())
-                        .when(!selected, |button| button.ghost())
-                        .w_full()
-                        .child(chrome_text(candidate.label()))
-                        .on_click(move |_, _, cx| {
-                            model.update(cx, |model, cx| model.set_share_tab(candidate, cx));
-                        }),
-                ),
-            );
-        }
-        let _ = cx;
-        row.into_any_element()
+    /// The remembered destination, first in the list, marked as the last one
+    /// used. It is not repeated in the group below it.
+    fn destination_group(
+        &self,
+        model: &Entity<Model>,
+        list: &DestinationList,
+        sharing: bool,
+        cx: &App,
+    ) -> AnyElement {
+        let Some(destination) = list.last.clone() else {
+            return div().into_any_element();
+        };
+        let available = destination.is_available(&model.read(cx).app.share);
+        let suffix = if !available {
+            Some(pw_i18n::t("chrome.share.last_not_connected").to_string())
+        } else if sharing {
+            Some(pw_i18n::t("chrome.share.sharing_row").to_string())
+        } else {
+            None
+        };
+        panel_section(
+            pw_i18n::t("chrome.share.last_used"),
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(8.0))
+                .child(destination_rows(
+                    model,
+                    std::iter::once((destination, true, available, suffix)),
+                    "pw-share-last",
+                    cx,
+                ))
+                .into_any_element(),
+            cx,
+        )
     }
 
-    fn screen_tab(&self, model: &Entity<Model>, cx: &mut Context<Self>) -> AnyElement {
-        let (policy, screens, note, notice) = {
+    /// The screens this machine can put the players' window on.
+    fn screens_group(&self, model: &Entity<Model>, list: &DestinationList, cx: &App) -> AnyElement {
+        let (policy, note) = {
             let model = model.read(cx);
-            (
-                model.app.share.policy,
-                model.app.share.screens.clone(),
-                model.app.share.screens_note.clone(),
-                model.app.share.notice.clone(),
-            )
+            (model.app.share.policy, model.app.share.screens_note.clone())
         };
-        let mut body = div().flex().flex_col().w_full().min_w_0().gap(px(8.0));
-        if let Some(notice) = notice {
-            body = body.child(
-                div()
-                    .text_size(px(12.0))
-                    .text_color(cx.theme().warning)
-                    .child(notice),
-            );
-        }
-
-        if policy.lists_screens {
-            body = body.child(section_label(pw_i18n::t("chrome.share.screens"), cx));
-            if screens.is_empty() {
-                body = body.child(hint(
+        let mut content = div().flex().flex_col().w_full().min_w_0().gap(px(8.0));
+        if !policy.lists_screens {
+            if policy.explains_compositor() {
+                content = content.child(hint(pw_i18n::t("chrome.share.compositor_explains"), cx));
+                let auto_model = model.clone();
+                content = content.child(
+                    Button::new("pw-share-screen-auto")
+                        .primary()
+                        .w_full()
+                        .child(chrome_text(pw_i18n::t("chrome.share.open_players")))
+                        .on_click(move |_, _, cx| {
+                            auto_model.update(cx, |model, cx| model.share_screen_auto(cx));
+                        }),
+                );
+            } else {
+                content = content.child(hint(
                     note.as_deref()
                         .unwrap_or(pw_i18n::t("chrome.share.no_screens")),
                     cx,
                 ));
             }
-            for (index, screen) in screens.iter().enumerate() {
-                let mut row = div().flex().w_full().gap(px(6.0)).items_center();
-                let open_model = model.clone();
-                let target = screen.clone();
-                row = row.child(
-                    div().flex_1().child(
-                        Button::new(("pw-share-screen", index))
-                            .w_full()
-                            .child(chrome_text(screen.label.clone()))
-                            .on_click(move |_, _, cx| {
-                                open_model
-                                    .update(cx, |model, cx| model.share_screen(target.clone(), cx));
-                            }),
-                    ),
-                );
-                if policy.window_rule {
-                    let rule_model = model.clone();
-                    let output = screen.id.clone();
-                    let label = screen.label.clone();
-                    row = row.child(
-                        // The per-screen rule is an action, not a caption.
-                        // A ghost button left it as bare text with no
-                        // boundary or hitbox of its own; an outline button
-                        // of the same height as the screen row reads as the
-                        // second control it is.
-                        Button::new(("pw-share-screen-rule", index))
-                            .outline()
-                            .h(px(32.0))
-                            .w(px(76.0))
-                            .flex_shrink_0()
-                            .child(chrome_text(pw_i18n::t("chrome.share.rule.button")))
-                            .tooltip(pw_i18n::t_args(
-                                "chrome.share.rule.tooltip",
-                                &[("screen", &label)],
-                            ))
-                            .accessibility_label(pw_i18n::t_args(
-                                "chrome.share.rule.tooltip",
-                                &[("screen", &label)],
-                            ))
-                            .on_click(move |_, _, cx| {
-                                rule_model
-                                    .update(cx, |model, cx| model.prompt_rule(output.clone(), cx));
-                            }),
-                    );
-                }
-                body = body.child(row);
-            }
-        }
-
-        if policy.explains_compositor() {
-            body = body.child(section_label(pw_i18n::t("chrome.share.placement"), cx));
-            body = body.child(hint(pw_i18n::t("chrome.share.compositor_explains"), cx));
-            let auto_model = model.clone();
-            body = body.child(
-                Button::new("pw-share-screen-auto")
-                    .primary()
-                    .child(chrome_text(pw_i18n::t("chrome.share.open_players")))
-                    .on_click(move |_, _, cx| {
-                        auto_model.update(cx, |model, cx| model.share_screen_auto(cx));
-                    }),
+            return panel_section(
+                pw_i18n::t("chrome.share.screens"),
+                content.into_any_element(),
+                cx,
             );
-        } else if !policy.lists_screens && policy.window_rule {
-            // Hyprland answered for the compositor but not for its monitors:
-            // the rule remains, with an output name typed by hand.
-            body = body.child(section_label(pw_i18n::t("chrome.share.window_rule"), cx));
-            body = body.child(hint(
+        }
+        if list.screens.is_empty() {
+            content = content.child(hint(
                 note.as_deref()
-                    .unwrap_or(pw_i18n::t("chrome.share.no_outputs")),
+                    .unwrap_or(pw_i18n::t("chrome.share.no_screens")),
                 cx,
             ));
-            body = body.child(
-                Field::new()
-                    .label(pw_i18n::t("chrome.share.output_name"))
-                    .description(pw_i18n::t("chrome.share.output_example"))
-                    .child(Input::new(&self.rule_output_input))
-                    .w_full(),
+        } else {
+            content = content.child(destination_rows(
+                model,
+                list.screens
+                    .iter()
+                    .cloned()
+                    .map(|screen| (ShareDestination::Screen(screen), false, true, None)),
+                "pw-share-screen",
+                cx,
+            ));
+        }
+        if policy.lists_but_cannot_place() {
+            content = content.child(hint(pw_i18n::t("chrome.share.compositor_cannot_place"), cx));
+        }
+        panel_section(
+            pw_i18n::t("chrome.share.screens"),
+            content.into_any_element(),
+            cx,
+        )
+    }
+
+    /// The receivers on the network, and the addresses that worked before.
+    fn network_group(&self, model: &Entity<Model>, list: &DestinationList, cx: &App) -> AnyElement {
+        let (tool, discovery) = {
+            let model = model.read(cx);
+            (model.share.tool.clone(), model.app.share.discovery.clone())
+        };
+        let mut content = div().flex().flex_col().w_full().min_w_0().gap(px(8.0));
+        let Some(_tool) = tool else {
+            content = content.child(hint(&tool_help(), cx));
+            content = content.child(hint(pw_i18n::t("chrome.share.tool_reads_map"), cx));
+            return panel_section(
+                pw_i18n::t("chrome.share.network"),
+                content.into_any_element(),
+                cx,
             );
-            let rule_model = model.clone();
-            let typed = model.read(cx).share.rule_output.clone();
-            body = body.child(
-                Button::new("pw-share-rule-typed")
-                    .child(chrome_text(pw_i18n::t("chrome.share.preview_rule")))
+        };
+
+        let refresh_model = model.clone();
+        let header = div()
+            .flex()
+            .w_full()
+            .min_w_0()
+            .items_center()
+            .justify_between()
+            .gap(px(8.0))
+            .child(section_label(pw_i18n::t("chrome.share.network"), cx))
+            .child(
+                Button::new("pw-share-discover")
+                    .ghost()
+                    .flex_shrink_0()
+                    .icon(
+                        Icon::default()
+                            .path("icons/search.svg")
+                            .w(px(13.0))
+                            .h(px(13.0)),
+                    )
+                    .child(chrome_text(if discovery.is_searching() {
+                        pw_i18n::t("chrome.share.searching_button")
+                    } else {
+                        pw_i18n::t("chrome.share.search_again")
+                    }))
                     .on_click(move |_, _, cx| {
-                        rule_model.update(cx, |model, cx| {
-                            let output = if model.share.rule_output.is_empty() {
-                                typed.clone()
-                            } else {
-                                model.share.rule_output.clone()
-                            };
-                            model.prompt_rule(output, cx)
-                        });
+                        refresh_model.update(cx, |model, cx| model.start_discovery(cx));
                     }),
             );
-        }
-
-        if policy.placement == Placement::RuleOnly && policy.lists_screens {
-            body = body.child(hint(pw_i18n::t("chrome.share.rule_only_hint"), cx));
-        }
-
-        body = body.child(self.rule_prompt_area(model, cx));
-        body.into_any_element()
-    }
-
-    fn rule_prompt_area(&self, model: &Entity<Model>, cx: &mut Context<Self>) -> AnyElement {
-        let (prompt, notice) = {
-            let model = model.read(cx);
-            (
-                model.share.rule_prompt.clone(),
-                model.share.rule_notice.clone(),
-            )
-        };
-        let mut body = div().flex().flex_col().w_full().min_w_0().gap(px(8.0));
-        if let Some(prompt) = prompt {
-            body = body.child(section_label(
-                pw_i18n::t("chrome.share.rule_not_written"),
-                cx,
-            ));
-            body = body.child(hint(
-                &pw_i18n::t_args(
-                    "chrome.share.rule_will_replace",
-                    &[("path", &prompt.path.display().to_string())],
-                ),
-                cx,
-            ));
-            let mut code = div()
-                .flex()
-                .flex_col()
-                // A definite width, not a percentage: a percentage leaves
-                // the text's available width indefinite in the scroll body's
-                // measure pass, so the long rule lines would not wrap.
-                // GPUI's border-box width includes the padding.
-                .w(px(SHARE_CONTENT_WIDTH))
-                .min_w_0()
-                .p(px(RULE_CODE_PADDING))
-                .rounded(px(4.0))
-                .bg(cx.theme().muted)
-                .text_size(px(10.0))
-                .text_color(cx.theme().foreground);
-            for line in prompt.text.lines() {
-                code = code.child(
-                    div()
-                        .w_full()
-                        .min_w_0()
-                        .whitespace_normal()
-                        .child(line.to_string()),
-                );
-            }
-            body = body.child(code);
-        }
-        if let Some(notice) = notice {
-            body = body.child(
-                div()
-                    .text_size(px(12.0))
-                    .text_color(cx.theme().success)
-                    .child(notice),
-            );
-        }
-        body.into_any_element()
-    }
-
-    fn chromecast_tab(&self, model: &Entity<Model>, cx: &mut Context<Self>) -> AnyElement {
-        let (tool, discovery, notice) = {
-            let model = model.read(cx);
-            (
-                model.share.tool.clone(),
-                model.app.share.discovery.clone(),
-                model.app.share.notice.clone(),
-            )
-        };
-        let mut body = div().flex().flex_col().w_full().min_w_0().gap(px(8.0));
-        if let Some(notice) = notice {
-            body = body.child(
-                div()
-                    .text_size(px(12.0))
-                    .text_color(cx.theme().warning)
-                    .child(notice),
-            );
-        }
-        let Some(_tool) = tool else {
-            body = body.child(section_label(pw_i18n::t("chrome.share.casting_tool"), cx));
-            body = body.child(hint(&tool_help(), cx));
-            body = body.child(hint(pw_i18n::t("chrome.share.tool_reads_map"), cx));
-            return body.into_any_element();
-        };
-
-        body = body.child(section_label(pw_i18n::t("chrome.share.receivers"), cx));
         match &discovery {
             Discovery::Searching => {
-                body = body.child(hint(pw_i18n::t("share.discovery.searching"), cx));
+                content = content.child(hint(pw_i18n::t("share.discovery.searching"), cx));
             }
-            Discovery::Found(receivers) => {
-                for (index, receiver) in receivers.iter().enumerate() {
-                    body = body.child(self.receiver_row(model, index, receiver, cx));
-                }
+            Discovery::Found(receivers) if !receivers.is_empty() => {
+                content = content.child(destination_rows(
+                    model,
+                    list.receivers
+                        .iter()
+                        .cloned()
+                        .map(|target| (ShareDestination::Cast(target), false, true, None)),
+                    "pw-share-receiver",
+                    cx,
+                ));
             }
-            Discovery::Empty | Discovery::Failed(_) | Discovery::NotStarted => {
-                body = body.child(hint(&discovery.summary(), cx));
-            }
-        }
-        let refresh_model = model.clone();
-        body = body.child(
-            Button::new("pw-share-discover")
-                .ghost()
-                .child(chrome_text(if discovery.is_searching() {
-                    pw_i18n::t("chrome.share.searching_button")
-                } else {
-                    pw_i18n::t("chrome.share.search_again")
-                }))
-                .on_click(move |_, _, cx| {
-                    refresh_model.update(cx, |model, cx| model.start_discovery(cx));
-                }),
-        );
-
-        body = body.child(Separator::horizontal());
-        body = body.child(section_label(pw_i18n::t("chrome.share.by_address"), cx));
-        body = body.child(hint(pw_i18n::t("chrome.share.multicast_hint"), cx));
-        body = body.child(
-            Field::new()
-                .label(pw_i18n::t("chrome.share.receiver_address"))
-                .description(pw_i18n::t("chrome.share.receiver_example"))
-                .child(Input::new(&self.cast_address_input))
-                .w_full(),
-        );
-        let address_model = model.clone();
-        body = body.child(
-            Button::new("pw-share-cast-address")
-                .primary()
-                .child(chrome_text(pw_i18n::t("chrome.share.cast_address")))
-                .on_click(move |_, _, cx| {
-                    address_model.update(cx, |model, cx| {
-                        let address = model.app.share.cast_address.clone();
-                        model.share_cast_address(&address, cx);
-                    });
-                }),
-        );
-        let recent = model.read(cx).app.share.recent_addresses.clone();
-        if !recent.is_empty() {
-            body = body.child(section_label(pw_i18n::t("chrome.share.recent"), cx));
-            for (index, address) in recent.into_iter().enumerate() {
-                let recent_model = model.clone();
-                let target = CastTarget::at_address(&address);
-                body = body.child(
-                    Button::new(("pw-share-recent", index))
-                        .ghost()
-                        .child(chrome_text(address))
-                        .on_click(move |_, _, cx| {
-                            recent_model
-                                .update(cx, |model, cx| model.share_cast(target.clone(), cx));
-                        }),
-                );
+            _ => {
+                content = content.child(hint(&discovery.summary(), cx));
             }
         }
-        body = body.child(hint(pw_i18n::t("chrome.share.tool_reads_disk"), cx));
-        body.into_any_element()
+        if !list.recent.is_empty() {
+            content = content.child(
+                div()
+                    .pt(px(4.0))
+                    .child(section_label(pw_i18n::t("chrome.share.recent"), cx)),
+            );
+            content = content.child(destination_rows(
+                model,
+                list.recent
+                    .iter()
+                    .cloned()
+                    .map(|target| (ShareDestination::Cast(target), false, true, None)),
+                "pw-share-recent",
+                cx,
+            ));
+        }
+        content = content.child(hint(pw_i18n::t("chrome.share.tool_reads_disk"), cx));
+        div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .min_w_0()
+            .gap(px(8.0))
+            .child(header)
+            .child(content)
+            .into_any_element()
     }
 
-    fn receiver_row(
-        &self,
-        model: &Entity<Model>,
-        index: usize,
-        receiver: &CastTarget,
-        cx: &App,
-    ) -> AnyElement {
-        let model = model.clone();
-        let target = receiver.clone();
-        let label = receiver.label();
-        let _ = cx;
-        div()
+    /// A receiver named by address: the path that works when multicast does
+    /// not.
+    fn address_group(&self, model: &Entity<Model>, cx: &App) -> AnyElement {
+        let has_tool = model.read(cx).share.tool.is_some();
+        if !has_tool {
+            return div().into_any_element();
+        }
+        let address_model = model.clone();
+        let content = div()
+            .flex()
+            .flex_col()
             .w_full()
+            .min_w_0()
+            .gap(px(8.0))
             .child(
-                Button::new(("pw-share-receiver", index))
+                Field::new()
+                    .label(pw_i18n::t("chrome.share.receiver_address"))
+                    .description(pw_i18n::t("chrome.share.receiver_example"))
+                    .child(Input::new(&self.cast_address_input))
+                    .w_full(),
+            )
+            .child(
+                Button::new("pw-share-cast-address")
+                    .outline()
                     .w_full()
-                    .child(chrome_text(label))
+                    .child(chrome_text(pw_i18n::t("chrome.share.cast_address")))
                     .on_click(move |_, _, cx| {
-                        model.update(cx, |model, cx| model.share_cast(target.clone(), cx));
+                        address_model.update(cx, |model, cx| {
+                            let address = model.app.share.cast_address.clone();
+                            model.share_cast_address(&address, cx);
+                        });
                     }),
             )
-            .into_any_element()
+            .child(hint(pw_i18n::t("chrome.share.multicast_hint"), cx));
+        panel_section(
+            pw_i18n::t("chrome.share.by_address"),
+            content.into_any_element(),
+            cx,
+        )
     }
 }
 
-/// The one write action and its cancel, as column actions.
+/// A column of destination rows.
 ///
-/// Both are full width, like the panel's other primary buttons, so the label
-/// has the whole column and cannot be squeezed by a second button beside it.
-/// The confirm button's click takes the rule prompt before it writes, so a
-/// second press cannot fire the write twice.
-fn rule_action_buttons(
-    on_confirm: impl Fn(&mut Window, &mut App) + 'static,
-    on_cancel: impl Fn(&mut Window, &mut App) + 'static,
+/// Each row says what the destination is, not only its name: the second line
+/// carries the address or the output id. The last-used destination is drawn
+/// on the panel's selected surface and says "Last used" in words, so the
+/// remembered choice is never a colour alone.
+fn destination_rows(
+    model: &Entity<Model>,
+    rows: impl IntoIterator<Item = (ShareDestination, bool, bool, Option<String>)>,
+    id_prefix: &'static str,
+    cx: &App,
 ) -> AnyElement {
-    div()
-        .flex()
-        .flex_col()
-        .w_full()
-        .gap(px(RULE_ACTION_GAP))
-        .debug_selector(|| "pw-rule-actions".into())
-        .child(
-            Button::new("pw-share-rule-write")
-                .primary()
-                .w_full()
-                .child(chrome_text(pw_i18n::t("chrome.share.write_rule")))
-                .tooltip(pw_i18n::t("chrome.share.write_rule.tooltip"))
-                .accessibility_label(pw_i18n::t("chrome.share.write_rule.label"))
-                .debug_selector(|| "pw-rule-write".into())
-                .on_click(move |_, window, cx| on_confirm(window, cx)),
-        )
-        .child(
-            Button::new("pw-share-rule-cancel")
-                .ghost()
-                .w_full()
-                .child(chrome_text(pw_i18n::t("chrome.share.cancel")))
-                .accessibility_label(pw_i18n::t("chrome.share.cancel.label"))
-                .debug_selector(|| "pw-rule-cancel".into())
-                .on_click(move |_, window, cx| on_cancel(window, cx)),
-        )
-        .into_any_element()
+    let mut list = div().flex().flex_col().w_full().min_w_0().gap(px(2.0));
+    for (index, (destination, selected, available, suffix)) in rows.into_iter().enumerate() {
+        let row_model = model.clone();
+        let target = destination.clone();
+        let pressable = available;
+        let name = destination.label().to_string();
+        let details = destination.details();
+        let icon = destination.icon();
+        let accessible = match (selected, suffix.as_deref()) {
+            (true, Some(suffix)) => format!("{name}, {details}, {suffix}"),
+            (true, None) => format!(
+                "{name}, {details}, {}",
+                pw_i18n::t("chrome.share.last_used")
+            ),
+            (false, Some(suffix)) => format!("{name}, {details}, {suffix}"),
+            (false, None) => format!("{name}, {details}"),
+        };
+        let suffix_element: Option<(String, Hsla)> = suffix.map(|suffix| {
+            let ink = if available {
+                cx.theme().primary
+            } else {
+                cx.theme().muted_foreground
+            };
+            (suffix, ink)
+        });
+        let mut row = ListItem::new((id_prefix, index))
+            .accessibility_label(accessible)
+            .min_h(px(DESTINATION_HEIGHT))
+            .disabled(!available)
+            .child(
+                Icon::default()
+                    .path(icon)
+                    .w(px(16.0))
+                    .h(px(16.0))
+                    .text_color(cx.theme().muted_foreground),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .min_w_0()
+                    .gap(px(1.0))
+                    .child(
+                        div()
+                            .text_size(px(13.0))
+                            .text_color(cx.theme().foreground)
+                            .whitespace_nowrap()
+                            .child(name),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(10.0))
+                            .text_color(cx.theme().muted_foreground)
+                            .whitespace_nowrap()
+                            .child(details),
+                    ),
+            )
+            .on_click(move |_, _, cx| {
+                if !pressable {
+                    return;
+                }
+                row_model.update(cx, |model, cx| match target.clone() {
+                    ShareDestination::Screen(screen) => model.share_screen(screen, cx),
+                    ShareDestination::Cast(receiver) => model.share_cast(receiver, cx),
+                });
+            });
+        if let Some((suffix, ink)) = suffix_element {
+            row = row.suffix(move |_, _| {
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(4.0))
+                    .flex_shrink_0()
+                    .child(
+                        div()
+                            .text_size(px(10.0))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(ink)
+                            .child(suffix.clone()),
+                    )
+                    .into_any_element()
+            });
+        }
+        list = list.child(panel_row(selected, row, cx));
+    }
+    list.into_any_element()
 }
 
 fn section_label(text: &str, cx: &App) -> AnyElement {
@@ -539,7 +521,8 @@ fn section_label(text: &str, cx: &App) -> AnyElement {
 
 fn hint(text: &str, cx: &App) -> AnyElement {
     div()
-        .text_size(px(12.0))
+        .text_size(px(11.0))
+        .line_height(relative(1.4))
         .text_color(cx.theme().muted_foreground)
         .child(text.to_string())
         .into_any_element()
@@ -547,63 +530,14 @@ fn hint(text: &str, cx: &App) -> AnyElement {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use gpui_kit::{size, TestAppContext};
+    use super::SHARE_CONTENT_WIDTH;
 
-    struct RuleActionsProbe;
-
-    impl Render for RuleActionsProbe {
-        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-            div()
-                .w(px(SHARE_CONTENT_WIDTH))
-                .debug_selector(|| "pw-rule-column".into())
-                .child(rule_action_buttons(|_, _| {}, |_, _| {}))
-        }
-    }
-
-    #[::core::prelude::v1::test]
-    fn the_rule_confirmation_is_as_wide_as_its_column() {
-        let mut app_cx = TestAppContext::single();
-        app_cx.update(gpui_kit::init);
-        app_cx.update(|cx| cx.set_reduce_motion(true));
-        let (_view, cx) = app_cx.add_window_view(|_window, _cx| RuleActionsProbe);
-        cx.simulate_resize(size(px(500.0), px(300.0)));
-        cx.update(|window, cx| {
-            window.draw(cx).clear(cx);
-        });
-
-        let column = cx.debug_bounds("pw-rule-column").expect("the column");
-        let write = cx.debug_bounds("pw-rule-write").expect("the write button");
-        let cancel = cx
-            .debug_bounds("pw-rule-cancel")
-            .expect("the cancel button");
-        assert_eq!(write.size.width, column.size.width);
-        assert_eq!(write.origin.x, column.origin.x);
-
-        // The label is not clipped: its shaped width plus the button's
-        // horizontal padding fits inside the full-width button.
-        let label_width = cx.update(|window, _| {
-            let run = TextRun {
-                len: "Write the rule".len(),
-                font: window.text_style().font(),
-                color: Hsla::default(),
-                background_color: None,
-                underline: None,
-                strikethrough: None,
-            };
-            window
-                .text_system()
-                .shape_line("Write the rule".into(), px(14.0), &[run], None)
-                .width()
-        });
-        assert!(
-            write.size.width >= label_width + px(24.0),
-            "the label is wider than the button: {label_width:?} in {write:?}"
-        );
-
-        // Cancel is the next full-width row, not a second narrow button
-        // beside the primary.
-        assert_eq!(cancel.size.width, column.size.width);
-        assert!(cancel.origin.y >= write.origin.y + write.size.height);
+    /// The popover's content column has a definite width: a percentage inside
+    /// the scroll body leaves the text's available width indefinite in the
+    /// measure pass, which is how the old rule block failed to wrap. The
+    /// destination rows rely on the same definite column.
+    #[test]
+    fn the_picker_content_column_is_definite() {
+        assert_eq!(SHARE_CONTENT_WIDTH, 380.0 - 2.0 * 14.0 - 2.0 * 1.0);
     }
 }

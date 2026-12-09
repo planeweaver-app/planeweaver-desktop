@@ -185,7 +185,8 @@ tests.
   `Saved` (neutral, check: never published), `Unsaved` (warning). The word
   carries the state; colour and icon are supplements. It is display only:
   saving never publishes, publishing never saves. Under it is **Share**;
-  while a share is live it reads **Stop sharing** in the danger tone.
+  while a share is live it reads **Sharing** in the danger tone and still
+  opens the picker.
 * The bottom row reads left to right: the **navigation** (`Maps` / `Tokens` /
   `Settings` with their keys on one white card), the **DM view / Players**
   switch, and the **hint**, a compact card of the four shortcuts a DM needs:
@@ -205,9 +206,11 @@ published and saved.
 A panel is one right-hand sheet: 380 px wide, 16 px in from the window edge,
 14 px radius, fully opaque, because no text sits on translucency. Its header
 is an icon, a sentence-case title, a one-line purpose and a close button; the
-library, the token gallery, the settings and Share are the same sheet. The
-corner chrome moves left of it rather than being buried, and the view switch
-centres on the remaining map stage.
+library, the token gallery and the settings are the same sheet. Share is a
+popover under its own control, not a sheet: it can be open beside one, and
+closing either leaves the other where it was. The corner chrome moves left of
+a sheet rather than being buried, and the view switch centres on the remaining
+map stage.
 
 `PLANEWEAVER_DUMP_SIZE=1280x720` is honoured **only with `--dump`**: it sizes
 the offscreen picture instead of using 1280x720. Without `--dump` the variable
@@ -307,67 +310,59 @@ unaffected either way.
 
 ### Sharing the players' view
 
-The **Share** control opens a panel with two tabs, **Screen** and
-**Chromecast**, and the targets the chosen tab can reach. The tab last used is
-remembered across restarts, per user, in a small preferences file (see
+The **Share** control opens one picker, not a pair of tabs: screens and
+Chromecast/AirPlay receivers are the same list, each row saying what it is.
+The destination used last is remembered per user, appears first and is
+preselected, so reopening the picker puts the choice the DM keeps reaching for
+under the pointer. The preference lives in a small per-user file (see
 [Where the Share preferences live](#where-the-share-preferences-live)); it is
 never written into a map or a session.
 
-The control is truthful. It reads **Stop sharing** exactly while the players'
+The control is truthful. It reads **Sharing** exactly while the players'
 window exists or the casting child process is alive, and **Share** otherwise.
 A window the compositor closed, or a cast whose process ended, changes the
-word without anyone pressing Stop. There is one share at a time: choosing a
-target in the other tab stops the current one first, and the panel says which
-one it stopped.
+word without anyone pressing Stop. The control always opens the picker; while
+a share is live the picker shows the live destination and a fixed danger
+**Stop sharing** foot, so switching destination never needs a stop first.
+There is one share at a time: choosing any destination stops the current one
+first, and the picker says which one it stopped.
+
+Share is a floating card, not a mode. Opening it does not close Maps, Tokens
+or Settings, and closing a sheet does not close the picker. While a share is
+live, a press on the map paints without dismissing the card, so the DM can
+keep working with the cast's progress in view. Without a live share, a press
+on the map dismisses the picker and reaches the map in the same gesture.
 
 #### Screen placement, by platform
 
 The placement decision is one `pw_app::share::SharePolicy` value computed from
 the detected platform and, for Hyprland, from whether its IPC answered. Its
-table is what the shell reads; there are no platform `if`s in the panel.
+table is what the shell reads; there are no platform `if`s in the picker.
 
-| Session | Screen tab | What the shell does |
+| Session | Picker | What the shell does |
 | --- | --- | --- |
 | Windows, X11 | lists the displays | opens the players' window on the chosen display with its bounds and `display_id`, which the window manager honours |
-| Wayland, niri | lists the outputs | opens the window, moves it with `niri msg action move-window-to-monitor` and reads the placement back; the window rule is also offered |
-| Wayland, Hyprland | lists `hyprctl monitors -j` outputs when it answers | no live move: the rule pins the window on the next open. When `hyprctl` does not answer, the outputs are not listed and the rule (with a typed output name) is the only path |
-| Other Wayland (GNOME, KDE, Sway, …) | no list | the tab explains that the compositor decides, and offers one action: open the players' window. No output is enumerated and no placement is claimed |
+| Wayland, niri | lists the outputs | opens the window, moves it with `niri msg action move-window-to-monitor` and reads the placement back |
+| Wayland, Hyprland | lists `hyprctl monitors -j` outputs when it answers | no live move: the window opens where Hyprland puts it, and the picker says the screen choice cannot pin it |
+| Other Wayland (GNOME, KDE, Sway, …) | no list | the picker explains that the compositor decides, and offers one action: open the players' window |
 
-On niri and Hyprland, each listed screen has a **Rule…** action. It is an
-outline button the same height as the screen row, not a bare ghost label, so
-it reads as a second action with its own boundary and hitbox. It shows the
-exact block first and writes nothing until **Write the rule** is pressed. The
-block is delimited by
-
-```
-# >>> Planeweaver players' window >>>
-# <<< Planeweaver players' window <<<
-```
-
-and everything outside it is copied byte for byte. Pressing the action twice
-replaces the same block, so no duplicate rules accumulate. The file is written
-atomically (a temporary file in the same directory is renamed over it). Before
-the rename, the original is copied to `<config>.planeweaver.bak`; the panel
-names both paths afterwards. This was judged better than refusing: a rule the
-DM asked for is useful, while a silent wrong edit is not. The rule contains
-only what opens the players' window on that output — `open-on-output` for
-niri, `monitor`/`fullscreen` for Hyprland — and never an output's mode, scale,
-transform or position. If the config file is not found, the panel says every
-path it looked at rather than writing to a guessed one. niri's config is
-`$XDG_CONFIG_HOME/niri/config.kdl` (or `~/.config/niri/config.kdl`); Hyprland's
-is `$XDG_CONFIG_HOME/hypr/hyprland.conf` (or `~/.config/hypr/hyprland.conf`).
-`PLANEWEAVER_NIRI_CONFIG` and `PLANEWEAVER_HYPRLAND_CONFIG` override the file
-for an unusual layout.
+This build writes no compositor window rule. The old per-screen **Rule…**
+action, its preview block and the backed-up write path are gone, so nothing
+writes `niri/config.kdl` or `hypr/hyprland.conf`. niri still gets live
+placement through its IPC; Windows, X11 and macOS get the window manager's own
+display placement; Hyprland and the remaining Wayland compositors place the
+window themselves, and the picker never claims otherwise.
 
 #### Chromecast
 
 Discovery runs `planeweaver-cast --discover --json --discover-timeout 2` in
-the background. The tab shows **Searching…** while it runs, then the receivers
-from the agreed `[{name, address, kind}]` array. An empty array, or a tool
-that could not run, is explained in the tab as a normal state — on many
-networks mDNS/SSDP multicast is blocked — and never raised as a dialog.
+the background, whether or not a screen is also listed. The picker shows
+**Searching…** while it runs, then the receivers from the agreed
+`[{name, address, kind}]` array. An empty array, or a tool that could not run,
+is explained as a normal state — on many networks mDNS/SSDP multicast is
+blocked — and never raised as a dialog.
 
-Because that is the common case, the tab always offers an address field and
+Because that is the common case, the picker always offers an address field and
 lists addresses that have connected before. A receiver named by address is the
 path that works. Starting a cast spawns
 
@@ -378,7 +373,7 @@ planeweaver-cast --map <map path> --session <session path> --cast <address-or-na
 and keeps the child. Stop sends SIGTERM (so the tool tears its Cast session
 down), waits for it, and kills and reaps it only if it does not exit. If
 `planeweaver-cast` is on neither `PATH`, beside the Planeweaver binary, nor
-in the cast workspace's target, the tab says so and names
+in the cast workspace's target, the picker says so and names
 `cargo run -p pw-desktop` and `tools/dev/build.sh`; it does not pretend to
 cast. The lookup also honours `PLANEWEAVER_CAST_TARGET_DIR`, the shared-cache
 override `tools/dev/build.sh` uses.
@@ -389,7 +384,7 @@ writes the session once first, so the first frame is current.
 
 #### Where the Share preferences live
 
-The tab and the remembered addresses are one small JSON file:
+The last destination and the remembered addresses are one small JSON file:
 
 | Platform | Path |
 | --- | --- |
@@ -398,7 +393,8 @@ The tab and the remembered addresses are one small JSON file:
 | Windows | `%APPDATA%\planeweaver\preferences.json` |
 
 `PLANEWEAVER_PREFERENCES` overrides the whole path. A missing or damaged file
-falls back to the defaults; it never stops the application.
+falls back to the defaults; it never stops the application. A file written
+before the picker (with a `tab`) still keeps its remembered addresses.
 
 The **Viewport** tool (key `5`) draws the players' frame on the DM's map as a
 rectangle in the `PlayerView`'s own rotation. Drag inside it to move it, drag a
@@ -414,7 +410,7 @@ GPUI's own placement (`display_id` plus the target display's bounds), and the
 window manager honours it. On niri the shell asks the compositor where the
 window landed, moves it through niri's IPC if it is on the wrong output, and
 reads the result back. On other Wayland compositors the shell does not claim a
-placement at all; the Share panel explains that the compositor decides.
+placement at all; the Share picker explains that the compositor decides.
 `PLANEWEAVER_PLAYER_OUTPUT=NAME` names niri's output explicitly for a startup
 window. This is the one compositor-specific path in the product.
 
@@ -719,9 +715,9 @@ the view switch, undo, publish and the save all work.
 `--player-window` opens a second GPUI window with the map's `PlayerView` and
 its own window aspect, the published fog, an opaque fog and no chrome, no
 keyboard and no pointer. The DM's window can preview the same picture with
-the Players side of the view switch; the **Share** control opens the panel,
+the Players side of the view switch; the **Share** control opens the picker,
 which opens the projector window or starts a cast. A startup window follows
-the same placement policy as a panel choice; `PLANEWEAVER_PLAYER_OUTPUT=NAME`
+the same placement policy as a picker choice; `PLANEWEAVER_PLAYER_OUTPUT=NAME`
 names niri's output. Closing the players' window does not close the DM's
 window.
 
@@ -792,9 +788,13 @@ Only for the proof; they change nothing unless set.
   covers a few points after loading. The two together are the session round
   trip.
 * `PLANEWEAVER_GPUI_LOG_INPUT=1` logs the pointer's window positions.
-* `PLANEWEAVER_GPUI_PANEL=library|tokens|settings|share` opens one panel
-  before the first frame.
-* `PLANEWEAVER_GPUI_SHARE_PROBE=1` opens the Share panel, starts the players'
+* `PLANEWEAVER_GPUI_PANEL=library|tokens|settings|share` opens one panel (or
+  the Share picker) before the first frame. Two names joined by `+`, such as
+  `tokens+share`, open both, for the coexistence proof.
+* `PLANEWEAVER_GPUI_SHARE_FOUND='[{...}]'` seeds the picker's receiver list
+  with the same array `--discover --json` prints, so a capture does not depend
+  on the LAN.
+* `PLANEWEAVER_GPUI_SHARE_PROBE=1` opens the Share picker, starts the players'
   window, prints the control's word while it exists, stops it, prints the word
   again and quits. It is the headless proof for the Share control.
 * `PLANEWEAVER_CAST=/path/to/planeweaver-cast` names the casting tool instead
