@@ -203,12 +203,12 @@ stay out of the way; otherwise the keys below still work. A drag that started
 on the map and ended over the chrome still finishes there, so the stroke is
 published and saved.
 
-A panel is one right-hand sheet: 380 px wide, 16 px in from the window edge,
-14 px radius, fully opaque, because no text sits on translucency. Its header
-is an icon, a sentence-case title, a one-line purpose and a close button; the
-library, the token gallery and the settings are the same sheet. Share is a
-popover under its own control, not a sheet: it can be open beside one, and
-closing either leaves the other where it was. The corner chrome moves left of
+Maps and Tokens are right-hand sheets: 380 px wide, 16 px in from the window
+edge, 14 px radius, fully opaque, because no text sits on translucency. Their
+header is an icon, a sentence-case title, a one-line purpose and a close
+button. Settings is a full-window screen of its own, and Share is a popover
+under its own control, not a sheet: Maps or Tokens can stay open beside it,
+and closing either surface leaves the other where it was. The corner chrome moves left of
 a sheet rather than being buried, and the view switch centres on the remaining
 map stage.
 
@@ -327,10 +327,12 @@ a share is live the picker shows the live destination and a fixed danger
 There is one share at a time: choosing any destination stops the current one
 first, and the picker says which one it stopped.
 
-Share is a floating card, not a mode. Opening it does not close Maps, Tokens
-or Settings, and closing a sheet does not close the picker. While a share is
-live, a press on the map paints without dismissing the card, so the DM can
-keep working with the cast's progress in view. Without a live share, a press
+Share is a floating card, not a mode. Opening it does not close Maps or
+Tokens, and closing a sheet does not close the picker. Settings is a
+full-window screen, so opening it closes the picker instead of hiding it
+behind the screen. While a share is live, a press on the map paints without
+dismissing the card, so the DM can keep working with the cast's progress in
+view. Without a live share, a press
 on the map dismisses the picker and reaches the map in the same gesture.
 
 #### Screen placement, by platform
@@ -567,7 +569,7 @@ or a `tokens/` directory with no images.
 ## Settings
 
 `,`, or the **Settings** button in the bottom-right navigation, opens the
-settings sheet:
+full-window Settings screen:
 
 * every theme gpui-kit ships, listed by name (the default pair and all 36
   themes from gpui-kit's `themes/` directory), not just the registered pair;
