@@ -553,6 +553,14 @@
     "home.close_campaign": "关闭战役",
     "home.close_campaign.tooltip": "关闭此战役并返回列表（Esc）",
     "home.close_campaign.label": "关闭已打开的战役",
-    "home.welcome.no_campaigns.lead": "战役就是存放地图的文件夹。新建一个，或把一整个图片文件夹作为第一个战役导入。"
+    "home.welcome.no_campaigns.lead": "战役就是存放地图的文件夹。新建一个，或把一整个图片文件夹作为第一个战役导入。",
+    "settings.language.tooltip": "选择语言",
+    "settings.language.label": "语言：{language}",
+    "settings.accent.recent": "最近使用的颜色",
+    "settings.accent.hex.label": "强调色 {colour}",
+    "settings.back": "返回",
+    "settings.back.tooltip": "返回之前的位置（Esc）",
+    "settings.accent.suggestions": "建议颜色",
+    "settings.theme.title": "主题"
   }
 }

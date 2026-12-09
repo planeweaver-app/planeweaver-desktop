@@ -1045,4 +1045,74 @@ mod tests {
             "a scan for another reason does not spin the control"
         );
     }
+
+    #[test]
+    fn settings_over_a_campaign_returns_to_the_same_campaign_and_row() {
+        let (mut app, _temp) = home();
+        assert!(app.home_open_campaign(0));
+        let opened = app.home().unwrap().opened.clone();
+        let selection = app.home().unwrap().selection;
+        app.home_open_settings();
+        assert!(app.settings_open);
+        assert_eq!(app.settings_scope(), SettingsScope::Global);
+        app.close_settings();
+        assert!(!app.settings_open);
+        assert!(app.is_home());
+        assert_eq!(
+            app.home().unwrap().opened,
+            opened,
+            "the campaign is still the open one"
+        );
+        assert_eq!(
+            app.home().unwrap().selection,
+            selection,
+            "and the map the DM was on is still selected"
+        );
+    }
+
+    #[test]
+    fn settings_over_the_editor_returns_to_the_same_map_and_camera() {
+        let mut app = App::new(crate::Args {
+            image: None,
+            grid: 70,
+            maps: Vec::new(),
+            player_view: false,
+            player_window: false,
+            token_image: None,
+            list_displays: false,
+            capture: None,
+            dump: None,
+            list_extensions: None,
+        });
+        app.set_tool(crate::Tool::Token);
+        app.camera.center = pw_core::Point::new(120.0, 80.0);
+        app.camera.zoom = 1.75;
+        let before = (
+            app.document.id,
+            app.map_path.clone(),
+            app.camera.center,
+            app.camera.zoom,
+            app.tool,
+        );
+        app.open_settings();
+        assert!(app.settings_open);
+        assert_eq!(app.settings_scope(), SettingsScope::Document);
+        let during = (
+            app.document.id,
+            app.map_path.clone(),
+            app.camera.center,
+            app.camera.zoom,
+            app.tool,
+        );
+        assert_eq!(during, before, "the screen writes none of the editor");
+        app.close_settings();
+        let after = (
+            app.document.id,
+            app.map_path.clone(),
+            app.camera.center,
+            app.camera.zoom,
+            app.tool,
+        );
+        assert_eq!(after, before, "Back returns to the same place");
+    }
 }

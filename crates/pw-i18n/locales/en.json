@@ -553,6 +553,14 @@
     "home.close_campaign": "Close campaign",
     "home.close_campaign.tooltip": "Close this campaign and return to the list (Esc)",
     "home.close_campaign.label": "Close the open campaign",
-    "home.welcome.no_campaigns.lead": "A campaign is a folder with your maps in it. Make one, or bring a folder of images in as the first one."
+    "home.welcome.no_campaigns.lead": "A campaign is a folder with your maps in it. Make one, or bring a folder of images in as the first one.",
+    "settings.language.tooltip": "Choose the language",
+    "settings.language.label": "Language: {language}",
+    "settings.accent.recent": "Recent colours",
+    "settings.accent.hex.label": "Accent colour {colour}",
+    "settings.back": "Back",
+    "settings.back.tooltip": "Back to where you were (Esc)",
+    "settings.accent.suggestions": "Suggested colours",
+    "settings.theme.title": "Theme"
   }
 }

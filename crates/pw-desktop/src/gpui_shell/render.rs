@@ -38,6 +38,15 @@ impl Render for DmView {
         // The map may have just been installed: its pixels are new, so the
         // renderer's textures are the previous map's until this runs.
         self.sync_map_textures(cx);
+        // Settings is a full-window screen, not a sheet. It draws instead of
+        // the map or the start screen, and because nothing here touches the
+        // document, camera, tool or open campaign, Back returns to exactly
+        // the place the DM left.
+        if self.model.read(cx).app.settings_open {
+            crate::note_first_frame();
+            return self.settings_screen(window, cx);
+        }
+        self.settings_visible = false;
         // The start screen is a mode of this window, not a second window: no
         // map frame is built, no chrome is drawn, and the pointer handlers
         // that reach the fog are not registered below. The one thing it owns
@@ -259,7 +268,8 @@ impl Render for DmView {
                 root = root.child(self.tokens_panel(&model, cx));
             }
             Some(Panel::Settings) => {
-                root = root.child(self.settings_panel(&model, cx));
+                // Settings is a full-window screen and returns before this
+                // point; the arm stays for the exhaustive match.
             }
             Some(Panel::Share) => {
                 root = root.child(self.share_dropdown(&model, cx));

@@ -42,6 +42,15 @@ const SHIPPED_THEMES: [(&str, &str); 21] = [
 /// The theme files that could not be added, with the parser's reason.
 static THEME_FAILURES: OnceLock<Vec<(String, String)>> = OnceLock::new();
 
+/// The settings screen's reading column, and the air between its sections.
+///
+/// A full window is not a licence to stretch a form across it: the column
+/// keeps the line lengths and the scan pattern of the panel it replaces,
+/// while the screen's top bar and foot use the whole width.
+const SETTINGS_COLUMN: f32 = 640.0;
+const SETTINGS_SECTION_GAP: f32 = 28.0;
+const SETTINGS_FIELD: f32 = 520.0;
+
 /// Load every theme gpui-kit ships into the registry.
 ///
 /// A file that does not parse is not silently dropped: it is kept with the
@@ -116,6 +125,7 @@ pub(crate) fn theme_menu(
     active: SharedString,
     open: Rc<std::cell::Cell<bool>>,
     model: Option<Entity<Model>>,
+    width: f32,
     cx: &App,
 ) -> impl IntoElement {
     let active_mode = themes
@@ -233,7 +243,7 @@ pub(crate) fn theme_menu(
             }
             let theme = cx.theme();
             div()
-                .w(px(320.0))
+                .w(px(width))
                 .p(px(4.0))
                 .rounded(px(10.0))
                 .bg(theme.popover)
@@ -245,6 +255,143 @@ pub(crate) fn theme_menu(
         };
 
     Popover::new("pw-theme-popover")
+        .appearance(false)
+        .anchor(Anchor::TopLeft)
+        .trigger_style(StyleRefinement::default().w_full())
+        .trigger(trigger)
+        .open(open_for_change.get())
+        .on_open_change(move |is_open, _, cx| {
+            open_for_change.set(*is_open);
+            cx.refresh_windows();
+        })
+        .content(menu)
+}
+
+/// The catalogue key for a language's own name.
+fn language_name_key(language: pw_i18n::Language) -> &'static str {
+    match language {
+        pw_i18n::Language::English => "locale.english.name",
+        pw_i18n::Language::Spanish => "locale.spanish.name",
+        pw_i18n::Language::Chinese => "locale.chinese.name",
+    }
+}
+
+/// The language control and its menu.
+///
+/// The same anatomy as the theme menu: an outline trigger that shows the
+/// current choice, a popover list that marks it and closes on a pick. The
+/// list is short, so it does not scroll; a language added later appears here
+/// without a second table.
+fn language_menu(
+    active: pw_i18n::Language,
+    open: Rc<std::cell::Cell<bool>>,
+    model: Entity<Model>,
+    width: f32,
+    cx: &App,
+) -> impl IntoElement {
+    let active_name = pw_i18n::t_for(active, language_name_key(active));
+    let trigger = Button::new("pw-language-select")
+        .outline()
+        .w_full()
+        .h(px(32.0))
+        .child(
+            div()
+                .w_full()
+                .flex()
+                .items_center()
+                .gap(px(8.0))
+                .child(
+                    Icon::default()
+                        .path("icons/languages.svg")
+                        .w(px(14.0))
+                        .h(px(14.0))
+                        .text_color(cx.theme().muted_foreground),
+                )
+                .child(chrome_text(active_name)),
+        )
+        .dropdown_caret(true)
+        .tooltip(pw_i18n::t("settings.language.tooltip"))
+        .accessibility_label(pw_i18n::t_args(
+            "settings.language.label",
+            &[("language", active_name)],
+        ))
+        .debug_selector(|| "pw-language-trigger".into());
+
+    let open_for_change = open.clone();
+    let content_open = open.clone();
+    let menu =
+        move |_state: &mut PopoverState, _window: &mut Window, cx: &mut Context<PopoverState>| {
+            let mut list = div()
+                .flex()
+                .flex_col()
+                .gap(px(2.0))
+                .w_full()
+                .id("pw-language-list")
+                .debug_selector(|| "pw-language-list".into());
+            for (index, language) in pw_i18n::Language::ALL.into_iter().enumerate() {
+                let selected = language == active;
+                let name = pw_i18n::t_for(language, language_name_key(language)).to_string();
+                let model = model.clone();
+                let open = content_open.clone();
+                let mut row = Button::new(("pw-language-option", index))
+                    .w_full()
+                    .h(px(30.0))
+                    .selected(selected)
+                    .debug_selector(move || format!("pw-language-option-{}", language.tag()))
+                    .child(
+                        div()
+                            .w_full()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.0))
+                            .child(
+                                Icon::default()
+                                    .path("icons/check.svg")
+                                    .w(px(13.0))
+                                    .h(px(13.0))
+                                    .text_color(if selected {
+                                        cx.theme().primary_foreground
+                                    } else {
+                                        cx.theme().muted_foreground
+                                    }),
+                            )
+                            .child(chrome_text(name.clone())),
+                    )
+                    .tooltip(pw_i18n::t_args(
+                        "settings.language.choose",
+                        &[("language", &name)],
+                    ))
+                    .accessibility_label(pw_i18n::t_args(
+                        "settings.language.choose",
+                        &[("language", &name)],
+                    ))
+                    .on_click(move |_, window, cx| {
+                        commit_appearance(cx, &model, |app| {
+                            app.set_language_tag(Some(language.tag().to_string()));
+                        });
+                        pw_i18n::set_language(language);
+                        let title = model.read(cx).app.title();
+                        window.set_window_title(&title);
+                        open.set(false);
+                        cx.refresh_windows();
+                    });
+                row = if selected { row.primary() } else { row.ghost() };
+                list = list.child(row);
+            }
+            let theme = cx.theme();
+            div()
+                .w(px(width))
+                .p(px(4.0))
+                .rounded(px(10.0))
+                .bg(theme.popover)
+                .border_1()
+                .border_color(theme.border)
+                .shadow_lg()
+                .debug_selector(|| "pw-language-menu".into())
+                .child(list)
+        };
+
+    Popover::new("pw-language-popover")
         .appearance(false)
         .anchor(Anchor::TopLeft)
         .trigger_style(StyleRefinement::default().w_full())
@@ -269,77 +416,48 @@ impl DmView {
             .map(|theme| (theme.name.clone(), theme.mode, Rc::clone(theme)))
             .collect();
         let active = Theme::global(cx).theme_name().clone();
-        theme_menu(
-            themes,
-            active,
-            self.theme_menu_open.clone(),
-            Some(model.clone()),
-            cx,
-        )
-        .into_any_element()
+        div()
+            .max_w(px(SETTINGS_FIELD))
+            .child(theme_menu(
+                themes,
+                active,
+                self.theme_menu_open.clone(),
+                Some(model.clone()),
+                SETTINGS_FIELD,
+                cx,
+            ))
+            .into_any_element()
     }
 
     /// The language: English, Spanish or Chinese, applied immediately.
     fn language_selector(&self, model: &Entity<Model>, cx: &mut Context<Self>) -> AnyElement {
         let active = model.read(cx).app.appearance.resolved_language();
-        let mut row = div().flex().gap(px(6.0)).w_full();
-        for (index, language) in pw_i18n::Language::ALL.into_iter().enumerate() {
-            let selected = language == active;
-            let model_for_language = model.clone();
-            let name_key = match language {
-                pw_i18n::Language::English => "locale.english.name",
-                pw_i18n::Language::Spanish => "locale.spanish.name",
-                pw_i18n::Language::Chinese => "locale.chinese.name",
-            };
-            let mut button = Button::new(("pw-language-option", index))
-                .flex_1()
-                .h(px(30.0))
-                .selected(selected)
-                .debug_selector(move || format!("pw-language-option-{}", language.tag()))
-                .child(chrome_text(pw_i18n::t_for(language, name_key)))
-                .tooltip(pw_i18n::t_for(language, name_key))
-                .accessibility_label(pw_i18n::t_args_for(
-                    active,
-                    "settings.language.choose",
-                    &[("language", pw_i18n::t_for(language, name_key))],
-                ));
-            button = if selected {
-                button.primary()
-            } else {
-                button.outline()
-            };
-            row = row.child(button.on_click(move |_, window, cx| {
-                commit_appearance(cx, &model_for_language, |app| {
-                    app.set_language_tag(Some(language.tag().to_string()));
-                });
-                pw_i18n::set_language(language);
-                let title = model_for_language.read(cx).app.title();
-                window.set_window_title(&title);
-                cx.refresh_windows();
-            }));
-        }
-
-        panel_section(
+        panel_field(
             pw_i18n::t("settings.language.title"),
             div()
-                .flex()
-                .flex_col()
-                .gap(px(6.0))
-                .child(row)
-                .child(panel_hint(pw_i18n::t("settings.language.hint"), cx).into_any_element())
+                .max_w(px(SETTINGS_FIELD))
+                .child(language_menu(
+                    active,
+                    self.language_menu_open.clone(),
+                    model.clone(),
+                    SETTINGS_FIELD,
+                    cx,
+                ))
                 .into_any_element(),
+            Some(pw_i18n::t("settings.language.hint").to_string()),
             cx,
         )
         .into_any_element()
     }
 
-    /// The accent: a small palette, a custom colour and a way back to the
-    /// theme's own.
+    /// The accent: the picker, its hex value, the way back to the theme's
+    /// own, and the colours that were used recently.
     ///
-    /// The swatches show the colour after fitting, not the raw preset value,
-    /// so what a person previews is what the deck will wear. The line under
-    /// the control says which happened: used exactly, moved for contrast, or
-    /// refused.
+    /// The hex label and the swatches show the colour after fitting, not the
+    /// raw pick, so what a person reads is what the deck will wear. The line
+    /// under the control says which happened: used exactly, moved for
+    /// contrast, or refused. With no history yet, the row offers the
+    /// theme-tested suggestions instead of pretending they were used.
     fn accent_selector(&self, model: &Entity<Model>, cx: &mut Context<Self>) -> AnyElement {
         let current = model.read(cx).app.appearance.accent;
         let theme = cx.theme().clone();
@@ -347,32 +465,89 @@ impl DmView {
             .and_then(|accent| hsla_from_hex(&accent.to_hex()))
             .unwrap_or(theme.primary);
         let fit = fit_accent(&theme, requested);
+        let effective = fit.map(|fit| fit.accent).unwrap_or(requested);
+        let hex = hex_from_hsla(effective);
 
-        let mut swatches = div().flex().flex_wrap().gap(px(6.0));
-        for (index, preset) in ACCENT_PRESETS.iter().enumerate() {
-            let colour = hsla_from_hex(preset).expect("a preset is a hex colour");
-            let preset_fit = fit_accent(&theme, colour);
-            let accent = preset_fit.map(|fit| fit.accent).unwrap_or(colour);
-            let label_colour = preset_fit
+        let custom = ColorPicker::new(&self.accent_picker)
+            .w(px(36.0))
+            .accessibility_label(pw_i18n::t("settings.accent.custom.label"))
+            .into_any_element();
+        let hex_label = div()
+            .id("pw-accent-hex")
+            .aria_label(pw_i18n::t_args(
+                "settings.accent.hex.label",
+                &[("colour", &hex)],
+            ))
+            .text_size(px(12.0))
+            .font_family(theme.mono_font_family.clone())
+            .text_color(theme.foreground)
+            .debug_selector(|| "pw-accent-hex".into())
+            .child(hex.clone());
+
+        let model_for_reset = model.clone();
+        let picker_for_reset = self.accent_picker.clone();
+        let reset = Button::new("pw-accent-reset")
+            .ghost()
+            .h(px(30.0))
+            .disabled(current.is_none())
+            .icon(
+                Icon::default()
+                    .path("icons/rotate-ccw.svg")
+                    .w(px(13.0))
+                    .h(px(13.0))
+                    .text_color(theme.muted_foreground),
+            )
+            .label(pw_i18n::t("settings.accent.reset"))
+            .tooltip(pw_i18n::t("settings.accent.reset.tooltip"))
+            .accessibility_label(pw_i18n::t("settings.accent.reset.label"))
+            .on_click(move |_, window, cx| {
+                commit_appearance(cx, &model_for_reset, |app| {
+                    app.set_accent(None);
+                });
+                let base = cx.theme().primary;
+                picker_for_reset.update(cx, |state, cx| state.set_value(base, window, cx));
+                cx.refresh_windows();
+            })
+            .into_any_element();
+
+        let recent = model.read(cx).app.appearance.recent_accents.clone();
+        let (recent_label, colours) = if recent.is_empty() {
+            (
+                pw_i18n::t("settings.accent.suggestions"),
+                ACCENT_PRESETS
+                    .iter()
+                    .filter_map(|preset| pw_app::appearance::AccentColor::parse(preset))
+                    .collect::<Vec<_>>(),
+            )
+        } else {
+            (pw_i18n::t("settings.accent.recent"), recent)
+        };
+        let mut swatches = div().flex().items_center().gap(px(4.0)).flex_wrap();
+        for (index, accent) in colours.iter().enumerate() {
+            let accent = *accent;
+            let colour = hsla_from_hex(&accent.to_hex()).unwrap_or(theme.primary);
+            let accent_fit = fit_accent(&theme, colour);
+            let shown = accent_fit.map(|fit| fit.accent).unwrap_or(colour);
+            let label_colour = accent_fit
                 .map(|fit| fit.foreground)
                 .unwrap_or(theme.primary_foreground);
-            let selected = current.is_some_and(|accent| accent.to_hex() == *preset);
-            let model_for_preset = model.clone();
-            let picker_for_preset = self.accent_picker.clone();
-            let name = preset.to_string();
+            let selected = current == Some(accent);
+            let name = accent.to_hex();
+            let model_for_swatch = model.clone();
+            let picker_for_swatch = self.accent_picker.clone();
             swatches = swatches.child(
-                Button::new(("pw-accent-preset", index))
+                Button::new(("pw-accent-recent", index))
                     .ghost()
-                    .w(px(30.0))
-                    .h(px(30.0))
+                    .w(px(26.0))
+                    .h(px(26.0))
                     .selected(selected)
-                    .debug_selector(move || format!("pw-accent-preset-{index}"))
+                    .debug_selector(move || format!("pw-accent-recent-{index}"))
                     .child(
                         div()
-                            .w(px(20.0))
-                            .h(px(20.0))
-                            .rounded(px(10.0))
-                            .bg(accent)
+                            .w(px(16.0))
+                            .h(px(16.0))
+                            .rounded(px(4.0))
+                            .bg(shown)
                             .flex()
                             .items_center()
                             .justify_center()
@@ -380,8 +555,8 @@ impl DmView {
                                 square.child(
                                     Icon::default()
                                         .path("icons/check.svg")
-                                        .w(px(12.0))
-                                        .h(px(12.0))
+                                        .w(px(11.0))
+                                        .h(px(11.0))
                                         .text_color(label_colour),
                                 )
                             }),
@@ -395,12 +570,10 @@ impl DmView {
                         &[("colour", &name)],
                     ))
                     .on_click(move |_, window, cx| {
-                        let accent =
-                            pw_app::appearance::AccentColor::parse(&name).expect("a preset parses");
-                        commit_appearance(cx, &model_for_preset, |app| {
+                        commit_appearance(cx, &model_for_swatch, |app| {
                             app.set_accent(Some(accent));
                         });
-                        let picker = picker_for_preset.clone();
+                        let picker = picker_for_swatch.clone();
                         picker.update(cx, |state, cx| {
                             state.set_value(colour, window, cx);
                         });
@@ -408,26 +581,18 @@ impl DmView {
                     }),
             );
         }
-
-        let custom = ColorPicker::new(&self.accent_picker)
-            .accessibility_label(pw_i18n::t("settings.accent.custom.label"))
-            .into_any_element();
-
-        let model_for_reset = model.clone();
-        let reset = Button::new("pw-accent-reset")
-            .ghost()
-            .h(px(30.0))
-            .disabled(current.is_none())
-            .label(pw_i18n::t("settings.accent.reset"))
-            .tooltip(pw_i18n::t("settings.accent.reset.tooltip"))
-            .accessibility_label(pw_i18n::t("settings.accent.reset.label"))
-            .on_click(move |_, _, cx| {
-                commit_appearance(cx, &model_for_reset, |app| {
-                    app.set_accent(None);
-                });
-                cx.refresh_windows();
-            })
-            .into_any_element();
+        let recent_row = div()
+            .flex()
+            .items_center()
+            .gap(px(6.0))
+            .flex_wrap()
+            .child(
+                div()
+                    .text_size(px(11.0))
+                    .text_color(theme.muted_foreground)
+                    .child(recent_label),
+            )
+            .child(swatches);
 
         let note = match (current, fit) {
             (None, _) => pw_i18n::t("settings.accent.using_theme").to_string(),
@@ -457,20 +622,24 @@ impl DmView {
             }
         };
 
-        panel_section(
-            pw_i18n::t("settings.accent.title"),
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(8.0))
-                .child(swatches)
-                .child(custom)
-                .child(reset)
-                .child(panel_hint(note, cx).into_any_element())
-                .into_any_element(),
-            cx,
-        )
-        .into_any_element()
+        let control = div()
+            .flex()
+            .flex_col()
+            .gap(px(8.0))
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(10.0))
+                    .child(custom)
+                    .child(hex_label)
+                    .child(reset),
+            )
+            .child(recent_row)
+            .into_any_element();
+
+        panel_field(pw_i18n::t("settings.accent.title"), control, Some(note), cx).into_any_element()
     }
 }
 
@@ -558,6 +727,7 @@ impl DmView {
             .label(pw_i18n::t("settings.library.add"))
             .tooltip(pw_i18n::t("settings.library.add.tooltip"))
             .accessibility_label(pw_i18n::t("settings.library.add.label"))
+            .self_start()
             .on_click(move |_, _, cx| {
                 model_for_add.update(cx, |model, cx| {
                     model.home_choose_path(crate::PathTarget::LibraryRoot, cx);
@@ -581,6 +751,7 @@ impl DmView {
             .label(pw_i18n::t("settings.library.reveal"))
             .tooltip(pw_i18n::t("settings.library.reveal.tooltip"))
             .accessibility_label(pw_i18n::t("settings.library.reveal.label"))
+            .self_start()
             .on_click(move |_, _, cx| {
                 model_for_reveal.update(cx, |model, cx| {
                     model.reveal_in_file_manager(config_for_reveal.clone(), cx);
@@ -610,12 +781,13 @@ impl DmView {
         )
     }
 
-    pub(crate) fn settings_panel(
-        &mut self,
+    /// The settings body: the sections, without the screen around them.
+    fn settings_body(
+        &self,
         model: &Entity<Model>,
+        scope: crate::SettingsScope,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let scope = model.read(cx).app.settings_scope();
         let (map_width, map_height, current_columns, current_rows, current_grid, current_preset) = {
             let model = model.read(cx);
             let app = &model.app;
@@ -637,9 +809,9 @@ impl DmView {
                 model.app.settings_measure_metres,
             )
         };
-        let mut body = div().flex().flex_col().gap(px(PANEL_SECTION_GAP));
+        let mut body = div().flex().flex_col().gap(px(SETTINGS_SECTION_GAP));
 
-        // The global sheet's own result, when Apply wrote or refused.
+        // The screen's own result, when Apply wrote or refused.
         if scope == crate::SettingsScope::Global {
             if let Some(notice) = model.read(cx).app.settings_notice.clone() {
                 body = body.child(panel_status(StatusTone::Success, notice, cx));
@@ -649,7 +821,7 @@ impl DmView {
             }
         }
 
-        // A theme file that would not parse is a panel-level error, so it is
+        // A theme file that would not parse is a screen-level error, so it is
         // the first thing in the body, as a status row with its reason.
         for (file, reason) in theme_failures() {
             body = body.child(panel_status(
@@ -659,15 +831,22 @@ impl DmView {
             ));
         }
 
-        // Appearance.
+        // Appearance. The three controls are fields of one section, in the
+        // order a person meets them: the whole deck, then its accent, then
+        // the language.
         let theme_count = ThemeRegistry::global(cx).themes().len();
         body = body.child(panel_section(
             pw_i18n::t("settings.appearance.title"),
             div()
                 .flex()
                 .flex_col()
-                .gap(px(6.0))
-                .child(self.theme_selector(model, cx))
+                .gap(px(14.0))
+                .child(panel_field(
+                    pw_i18n::t("settings.theme.title"),
+                    self.theme_selector(model, cx),
+                    None,
+                    cx,
+                ))
                 .child(self.accent_selector(model, cx))
                 .child(self.language_selector(model, cx))
                 .child(
@@ -684,44 +863,12 @@ impl DmView {
             cx,
         ));
 
-        // The start screen has no document, so its sheet ends at what is
-        // global: the folders the campaigns are found in, and Apply.
+        // The start screen has no document, so its screen ends at what is
+        // global: the folders the campaigns are found in.
         if scope == crate::SettingsScope::Global {
-            body = body.child(self.library_roots_section(model, cx));
-            let model_for_apply = model.clone();
-            let apply = Button::new("pw-settings-apply-roots")
-                .primary()
-                .flex_1()
-                .child(chrome_text(pw_i18n::t("settings.apply")))
-                .accessibility_label(pw_i18n::t("settings.apply.folders.label"))
-                .on_click(move |_, _, cx| {
-                    model_for_apply.update(cx, |model, cx| {
-                        let _ = model.app.apply_library_roots();
-                        cx.notify();
-                    });
-                })
+            return body
+                .child(self.library_roots_section(model, cx))
                 .into_any_element();
-            let model_for_reset = model.clone();
-            let reset = Button::new("pw-settings-reset-roots")
-                .ghost()
-                .flex_1()
-                .child(chrome_text(pw_i18n::t("settings.reset")))
-                .tooltip(pw_i18n::t("settings.reset.folders.tooltip"))
-                .accessibility_label(pw_i18n::t("settings.reset.folders.label"))
-                .on_click(move |_, _, cx| {
-                    model_for_reset.update(cx, |model, cx| {
-                        model.app.reset_settings_roots();
-                        cx.notify();
-                    });
-                })
-                .into_any_element();
-            return self.panel_card(
-                Panel::Settings,
-                pw_i18n::t("panel.settings.title"),
-                body.into_any_element(),
-                Some(panel_footer(vec![apply, reset], cx)),
-                cx,
-            );
         }
 
         // Grid: the square size, the two grid switches, and the map's own
@@ -891,7 +1038,7 @@ impl DmView {
             cx,
         ));
 
-        // The rules the rest of the panel does not set.
+        // The rules the rest of the screen does not set.
         body = body.child(panel_section(
             pw_i18n::t("settings.rules.title"),
             div()
@@ -904,12 +1051,58 @@ impl DmView {
             cx,
         ));
 
-        // The foot: the only primary in the panel, outside the scroll region so
-        // it is always in the same place.
+        body.into_any_element()
+    }
+
+    /// The screen's foot: the one primary action and Reset, in the bar that
+    /// stays put while the body scrolls.
+    fn settings_footer(
+        &self,
+        model: &Entity<Model>,
+        scope: crate::SettingsScope,
+        _cx: &mut Context<Self>,
+    ) -> AnyElement {
+        if scope == crate::SettingsScope::Global {
+            let model_for_apply = model.clone();
+            let apply = Button::new("pw-settings-apply-roots")
+                .primary()
+                .w(px(150.0))
+                .child(chrome_text(pw_i18n::t("settings.apply")))
+                .accessibility_label(pw_i18n::t("settings.apply.folders.label"))
+                .on_click(move |_, _, cx| {
+                    model_for_apply.update(cx, |model, cx| {
+                        let _ = model.app.apply_library_roots();
+                        cx.notify();
+                    });
+                })
+                .into_any_element();
+            let model_for_reset = model.clone();
+            let reset = Button::new("pw-settings-reset-roots")
+                .ghost()
+                .w(px(110.0))
+                .child(chrome_text(pw_i18n::t("settings.reset")))
+                .tooltip(pw_i18n::t("settings.reset.folders.tooltip"))
+                .accessibility_label(pw_i18n::t("settings.reset.folders.label"))
+                .on_click(move |_, _, cx| {
+                    model_for_reset.update(cx, |model, cx| {
+                        model.app.reset_settings_roots();
+                        cx.notify();
+                    });
+                })
+                .into_any_element();
+            return div()
+                .flex()
+                .items_center()
+                .gap(px(8.0))
+                .child(apply)
+                .child(reset)
+                .into_any_element();
+        }
+
         let model_for_apply = model.clone();
         let apply = Button::new("pw-settings-apply")
             .primary()
-            .flex_1()
+            .w(px(150.0))
             .child(chrome_text(pw_i18n::t("settings.apply")))
             .accessibility_label(pw_i18n::t("settings.apply.label"))
             .on_click(move |_, _, cx| {
@@ -925,7 +1118,7 @@ impl DmView {
         let token_input = self.token_size_input.clone();
         let reset = Button::new("pw-settings-reset")
             .ghost()
-            .flex_1()
+            .w(px(110.0))
             .child(chrome_text(pw_i18n::t("settings.reset")))
             .tooltip(pw_i18n::t("settings.reset.tooltip"))
             .accessibility_label(pw_i18n::t("settings.reset.label"))
@@ -945,15 +1138,218 @@ impl DmView {
                 token_input.update(cx, |state, cx| state.set_value(&token, window, cx));
             })
             .into_any_element();
-        let footer = panel_footer(vec![apply, reset], cx);
+        div()
+            .flex()
+            .items_center()
+            .gap(px(8.0))
+            .child(apply)
+            .child(reset)
+            .into_any_element()
+    }
 
-        self.panel_card(
-            Panel::Settings,
-            pw_i18n::t("panel.settings.title"),
-            body.into_any_element(),
-            Some(footer),
-            cx,
-        )
+    /// The full-window Settings screen.
+    ///
+    /// It is a mode of the same window, not a sheet: the editor's document,
+    /// camera, tool and open campaign stay exactly where they were, because
+    /// nothing here writes them. The screen draws instead of the map or the
+    /// start screen, and Back returns to whichever was underneath.
+    pub(crate) fn settings_screen(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let model = self.model.clone();
+        let scope = model.read(cx).app.settings_scope();
+        if !self.settings_visible {
+            self.settings_visible = true;
+            window.focus(&self.focus, cx);
+            self.sync_inputs(Some(Panel::Settings), true, window, cx);
+            // Proof hook: a screenshot of the lower part of a long screen.
+            if let Some(offset) = std::env::var("PLANEWEAVER_GPUI_SETTINGS_SCROLL")
+                .ok()
+                .and_then(|value| value.parse::<f32>().ok())
+            {
+                let scroll = self.settings_scroll.clone();
+                scroll.set_offset(gpui_kit::point(px(0.0), px(-offset)));
+                cx.spawn(async move |view, cx| {
+                    for _ in 0..40 {
+                        cx.background_executor()
+                            .timer(std::time::Duration::from_millis(80))
+                            .await;
+                        scroll.set_offset(gpui_kit::point(px(0.0), px(-offset)));
+                        if view.update(cx, |_, cx| cx.notify()).is_err() {
+                            break;
+                        }
+                    }
+                })
+                .detach();
+            }
+        } else {
+            self.sync_inputs(Some(Panel::Settings), false, window, cx);
+        }
+
+        let body = self.settings_body(&model, scope, cx);
+        let footer = self.settings_footer(&model, scope, cx);
+
+        let back_model = self.model.clone();
+        let back_focus = self.focus.clone();
+        let back = Button::new("pw-settings-back")
+            .outline()
+            .h(px(32.0))
+            .icon(
+                Icon::default()
+                    .path("icons/arrow-left.svg")
+                    .w(px(14.0))
+                    .h(px(14.0)),
+            )
+            .label(pw_i18n::t("settings.back"))
+            .tooltip(pw_i18n::t("settings.back.tooltip"))
+            .accessibility_label(pw_i18n::t("settings.back.tooltip"))
+            .debug_selector(|| "pw-settings-back".into())
+            .on_click(move |_, window, cx| {
+                back_model.update(cx, |model, cx| {
+                    model.app.close_settings();
+                    cx.notify();
+                });
+                window.focus(&back_focus, cx);
+            })
+            .into_any_element();
+
+        let theme = cx.theme();
+        let top_bar = div()
+            .h(px(60.0))
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .justify_between()
+            .px(px(20.0))
+            .border_b_1()
+            .border_color(theme.border)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(10.0))
+                    .child(self.brand_mark(30.0))
+                    .child(
+                        div()
+                            .text_size(px(16.0))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(theme.foreground)
+                            .child(pw_i18n::t("app.name")),
+                    ),
+            )
+            .child(back);
+
+        let title = div()
+            .flex()
+            .flex_col()
+            .gap(px(6.0))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(10.0))
+                    .child(
+                        Icon::default()
+                            .path("icons/settings.svg")
+                            .w(px(20.0))
+                            .h(px(20.0))
+                            .text_color(theme.primary),
+                    )
+                    .child(
+                        div()
+                            .id("pw-settings-title")
+                            .text_size(px(30.0))
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(theme.foreground)
+                            .role(gpui_kit::Role::Heading)
+                            .aria_level(1)
+                            .child(pw_i18n::t("panel.settings.title")),
+                    ),
+            )
+            .child(
+                div()
+                    .text_size(px(13.0))
+                    .text_color(theme.muted_foreground)
+                    .child(scope.description()),
+            );
+
+        let footer_bar = div()
+            .h(px(64.0))
+            .flex_shrink_0()
+            .border_t_1()
+            .border_color(theme.border)
+            .flex()
+            .items_center()
+            .justify_center()
+            .px(px(40.0))
+            .child(
+                div()
+                    .w_full()
+                    .max_w(px(SETTINGS_COLUMN))
+                    .flex()
+                    .items_center()
+                    .justify_end()
+                    .child(footer),
+            );
+
+        let inputs = self.text_inputs(cx);
+        let key_model = self.model.clone();
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(theme.background)
+            .text_color(theme.foreground)
+            .track_focus(&self.focus)
+            .child(top_bar)
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .child(
+                        div()
+                            .size_full()
+                            .min_h_0()
+                            .id("pw-settings-scroll")
+                            .overflow_y_scroll()
+                            .track_scroll(&self.settings_scroll)
+                            .child(
+                                div()
+                                    .w_full()
+                                    .flex()
+                                    .justify_center()
+                                    .px(px(40.0))
+                                    .py(px(36.0))
+                                    .child(
+                                        div()
+                                            .w_full()
+                                            .max_w(px(SETTINGS_COLUMN))
+                                            .flex()
+                                            .flex_col()
+                                            .gap(px(SETTINGS_SECTION_GAP))
+                                            .child(title)
+                                            .child(body),
+                                    ),
+                            ),
+                    )
+                    .vertical_scrollbar(&self.settings_scroll),
+            )
+            .child(footer_bar)
+            .on_key_down(move |event, window, cx| {
+                let typing = inputs.iter().any(|input| {
+                    input
+                        .read(cx)
+                        .presentation()
+                        .focus_handle()
+                        .is_focused(window)
+                });
+                let event = event.clone();
+                key_model.update(cx, |model, cx| model.key(&event, typing, cx));
+            })
+            .into_any_element()
     }
 }
 
@@ -1008,7 +1404,14 @@ mod tests {
                 .flex()
                 .flex_col()
                 .gap(px(12.0))
-                .child(theme_menu(themes, active, self.open.clone(), None, cx))
+                .child(theme_menu(
+                    themes,
+                    active,
+                    self.open.clone(),
+                    None,
+                    320.0,
+                    cx,
+                ))
                 .child(
                     div()
                         .w_full()

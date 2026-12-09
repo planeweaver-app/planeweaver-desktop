@@ -707,9 +707,6 @@ impl DmView {
         if snapshot.menu.is_some() {
             root = root.child(self.home_menu_layer(&snapshot, cx));
         }
-        if self.model.read(cx).app.settings_open {
-            root = root.child(self.home_settings_layer(cx));
-        }
 
         let inputs = self.text_inputs(cx);
         let content_scroll = self.home_scroll.clone();
@@ -2707,40 +2704,6 @@ impl DmView {
             .child(menu_separator())
             .child(delete)
             .aria_label(pw_i18n::t_args("home.more_actions", &[("name", &name)]))
-            .into_any_element()
-    }
-
-    /// The Settings sheet over the start screen, with a transparent guard.
-    ///
-    /// The guard is not a scrim that dims: Settings does not interrupt. It
-    /// exists so a press beside the sheet closes it instead of reaching a
-    /// campaign card underneath.
-    fn home_settings_layer(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let model = self.model.clone();
-        let guard = div()
-            .id("pw-home-settings-guard")
-            .absolute()
-            .left(px(0.0))
-            .top(px(0.0))
-            .w_full()
-            .h_full()
-            .occlude()
-            .on_click(move |_, _, cx| {
-                model.update(cx, |model, cx| {
-                    model.app.close_settings();
-                    cx.notify();
-                });
-            });
-        let model = self.model.clone();
-        let sheet = self.settings_panel(&model, cx);
-        div()
-            .absolute()
-            .left(px(0.0))
-            .top(px(0.0))
-            .w_full()
-            .h_full()
-            .child(guard)
-            .child(sheet)
             .into_any_element()
     }
 

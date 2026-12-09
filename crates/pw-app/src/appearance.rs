@@ -73,6 +73,13 @@ impl AccentColor {
     }
 }
 
+/// How many recently used accents the settings screen remembers.
+///
+/// The row wraps, so the count is also what keeps it from growing without
+/// bound as a DM tries colours; eight is what the 800 px column shows on one
+/// line at the 30 px swatch size.
+pub const RECENT_ACCENTS_MAX: usize = 8;
+
 /// Where the theme and accent are read from and written to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Appearance {
@@ -82,6 +89,9 @@ pub struct Appearance {
     /// `None` means the theme's own accent, which is what a fresh install
     /// shows.
     pub accent: Option<AccentColor>,
+    /// The accents last put into effect, newest first. Reset to the theme's
+    /// own accent is not a colour and does not enter the list.
+    pub recent_accents: Vec<AccentColor>,
     /// The chosen language tag (`en`, `es`, `zh-CN`). `None` means "follow the
     /// system locale", resolved on load; it is the state of a first run.
     pub language: Option<String>,
@@ -94,12 +104,22 @@ impl Default for Appearance {
         Self {
             theme: DEFAULT_THEME.to_string(),
             accent: None,
+            recent_accents: Vec::new(),
             language: None,
         }
     }
 }
 
 impl Appearance {
+    /// Put an accent at the front of the recent list, once.
+    ///
+    /// Re-picking a colour moves it to the front instead of adding a second
+    /// copy, and the list is capped so the row stays a row.
+    pub fn remember_accent(&mut self, accent: AccentColor) {
+        self.recent_accents.retain(|recent| *recent != accent);
+        self.recent_accents.insert(0, accent);
+        self.recent_accents.truncate(RECENT_ACCENTS_MAX);
+    }
     /// The language the app should draw in: an explicit choice, else the
     /// system locale when it is one of the three, else English.
     pub fn resolved_language(&self) -> pw_i18n::Language {
@@ -139,6 +159,18 @@ impl Appearance {
             .and_then(|object| object.get("accent"))
             .and_then(Value::as_str)
             .and_then(AccentColor::parse);
+        let recent_accents = object
+            .and_then(|object| object.get("recent_accents"))
+            .and_then(Value::as_array)
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .filter_map(AccentColor::parse)
+                    .take(RECENT_ACCENTS_MAX)
+                    .collect()
+            })
+            .unwrap_or_default();
         let language = object
             .and_then(|object| object.get("language"))
             .and_then(Value::as_str)
@@ -148,6 +180,7 @@ impl Appearance {
         Self {
             theme,
             accent,
+            recent_accents,
             language,
         }
     }
@@ -158,6 +191,17 @@ impl Appearance {
         object.insert("theme".to_string(), Value::String(self.theme.clone()));
         if let Some(accent) = self.accent {
             object.insert("accent".to_string(), Value::String(accent.to_hex()));
+        }
+        if !self.recent_accents.is_empty() {
+            object.insert(
+                "recent_accents".to_string(),
+                Value::Array(
+                    self.recent_accents
+                        .iter()
+                        .map(|accent| Value::String(accent.to_hex()))
+                        .collect(),
+                ),
+            );
         }
         if let Some(language) = &self.language {
             object.insert("language".to_string(), Value::String(language.clone()));
@@ -229,11 +273,17 @@ impl crate::App {
     }
 
     /// Choose an accent, or `None` for the theme's own.
+    ///
+    /// A chosen colour is remembered for the recent row; resetting to the
+    /// theme's own accent is not a colour and leaves the row alone.
     pub fn set_accent(&mut self, accent: Option<AccentColor>) -> bool {
         if self.appearance.accent == accent {
             return false;
         }
         self.appearance.accent = accent;
+        if let Some(accent) = accent {
+            self.appearance.remember_accent(accent);
+        }
         true
     }
 
@@ -298,6 +348,7 @@ mod tests {
         let chosen = Appearance {
             theme: "Default Light".to_string(),
             accent: Some(AccentColor::parse("#3B82F6").unwrap()),
+            recent_accents: vec![AccentColor::parse("#3B82F6").unwrap()],
             language: Some("es".to_string()),
         };
         save_appearance(&path, &chosen).unwrap();
@@ -309,7 +360,59 @@ mod tests {
         assert_eq!(restored.accent, Some(AccentColor::new(0x3b, 0x82, 0xf6)));
         assert_eq!(restored.accent.unwrap().to_hex(), "#3b82f6");
         assert_eq!(restored.language.as_deref(), Some("es"));
+        assert_eq!(
+            restored.recent_accents,
+            vec![AccentColor::new(0x3b, 0x82, 0xf6)],
+            "the recent row survives too"
+        );
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn recent_accents_are_deduplicated_capped_and_reset_is_not_a_colour() {
+        let mut appearance = Appearance::default();
+        for value in 0u8..12 {
+            appearance.remember_accent(AccentColor::new(value, value, value));
+        }
+        assert_eq!(appearance.recent_accents.len(), RECENT_ACCENTS_MAX);
+        assert_eq!(
+            appearance.recent_accents[0],
+            AccentColor::new(11, 11, 11),
+            "newest first"
+        );
+
+        appearance.remember_accent(AccentColor::new(11, 11, 11));
+        assert_eq!(
+            appearance.recent_accents.len(),
+            RECENT_ACCENTS_MAX,
+            "picking the same colour again moves it, it does not duplicate it"
+        );
+        assert_eq!(appearance.recent_accents[0], AccentColor::new(11, 11, 11));
+
+        let mut app = crate::App::new(crate::Args {
+            image: None,
+            grid: 70,
+            maps: Vec::new(),
+            player_view: false,
+            player_window: false,
+            token_image: None,
+            list_displays: false,
+            capture: None,
+            dump: None,
+            list_extensions: None,
+        });
+        assert!(app.set_accent(Some(AccentColor::new(1, 2, 3))));
+        assert_eq!(app.appearance.recent_accents[0], AccentColor::new(1, 2, 3));
+        assert!(app.set_accent(None), "reset changes the accent");
+        assert_eq!(
+            app.appearance.recent_accents[0],
+            AccentColor::new(1, 2, 3),
+            "reset to the theme's accent does not enter the recent row"
+        );
+        assert!(
+            !app.set_accent(None),
+            "reset is a no-op when the theme's accent is already in use"
+        );
     }
 
     #[test]
@@ -355,6 +458,7 @@ mod tests {
         let text = Appearance {
             theme: "Default Dark".to_string(),
             accent: Some(AccentColor::new(0x10, 0xb9, 0x81)),
+            recent_accents: vec![AccentColor::new(0x10, 0xb9, 0x81)],
             language: None,
         }
         .to_json();

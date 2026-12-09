@@ -453,9 +453,7 @@ mod panel;
 
 pub(crate) use accent::{apply_accent, fit_accent, hex_from_hsla, hsla_from_hex, ACCENT_PRESETS};
 
-pub(crate) use panel::{
-    panel_empty, panel_footer, panel_hint, panel_section, panel_status, StatusTone,
-};
+pub(crate) use panel::{panel_empty, panel_hint, panel_section, panel_status, StatusTone};
 pub(crate) mod pills;
 mod rail;
 mod ruler;

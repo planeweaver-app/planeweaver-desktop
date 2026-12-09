@@ -66,6 +66,13 @@ pub(crate) struct DmView {
     /// Whether the theme dropdown is open. The button and the list share it;
     /// it starts closed unless the proof hook asks for the open state.
     pub(crate) theme_menu_open: std::rc::Rc<std::cell::Cell<bool>>,
+    /// Whether the language dropdown is open, on the same terms.
+    pub(crate) language_menu_open: std::rc::Rc<std::cell::Cell<bool>>,
+    /// The full-window settings screen's scroll position.
+    pub(crate) settings_scroll: ScrollHandle,
+    /// Whether the settings screen was up on the last frame, so its inputs
+    /// are filled once per opening instead of once per frame.
+    pub(crate) settings_visible: bool,
     /// The map epoch the renderer's caches belong to.
     ///
     /// A map change is a new texture. The renderer caches uploads by asset
@@ -472,6 +479,11 @@ impl DmView {
             theme_menu_open: std::rc::Rc::new(std::cell::Cell::new(
                 std::env::var("PLANEWEAVER_GPUI_THEME_MENU").is_ok_and(|value| value != "0"),
             )),
+            language_menu_open: std::rc::Rc::new(std::cell::Cell::new(
+                std::env::var("PLANEWEAVER_GPUI_LANGUAGE_MENU").is_ok_and(|value| value != "0"),
+            )),
+            settings_scroll: ScrollHandle::new(),
+            settings_visible: false,
             map_epoch,
             label_input,
             token_cells_input,
