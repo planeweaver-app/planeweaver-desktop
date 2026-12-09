@@ -48,6 +48,7 @@ use pw_store::library::{
 use pw_store::notes::{NoteEntry, NoteStore};
 
 mod categories;
+mod character;
 mod form;
 mod icon;
 mod path;
@@ -55,6 +56,9 @@ mod screen;
 
 pub use icon::{clear_icon, has_icon, icon_path, set_icon};
 
+pub use character::{
+    CharacterRow, CharacterSave, CharacterTarget, Coin, OpenCharacter, ProfileField, SpeedKind,
+};
 pub use form::{validate_campaign_name, CampaignForm};
 pub use path::{PathKind, PathRequest, PathState, PathTarget};
 
@@ -224,6 +228,67 @@ pub struct CampaignRename {
     pub error: Option<String>,
 }
 
+/// The seven sections of the character document screen, in session order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CharacterSection {
+    #[default]
+    Summary,
+    Combat,
+    Spells,
+    Inventory,
+    Abilities,
+    Features,
+    Notes,
+}
+
+impl CharacterSection {
+    pub const ALL: [Self; 7] = [
+        Self::Summary,
+        Self::Combat,
+        Self::Spells,
+        Self::Inventory,
+        Self::Abilities,
+        Self::Features,
+        Self::Notes,
+    ];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Summary => "character.section.summary",
+            Self::Combat => "character.section.combat",
+            Self::Spells => "character.section.spells",
+            Self::Inventory => "character.section.inventory",
+            Self::Abilities => "character.section.abilities",
+            Self::Features => "character.section.features",
+            Self::Notes => "character.section.notes",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        pw_i18n::t(self.key())
+    }
+
+    pub fn icon(self) -> &'static str {
+        match self {
+            Self::Summary => "icons/id-card.svg",
+            Self::Combat => "icons/swords.svg",
+            Self::Spells => "icons/sparkles.svg",
+            Self::Inventory => "icons/backpack.svg",
+            Self::Abilities => "icons/dumbbell.svg",
+            Self::Features => "icons/scroll-text.svg",
+            Self::Notes => "icons/notebook-text.svg",
+        }
+    }
+
+    pub fn step(self, delta: isize) -> Self {
+        let index = Self::ALL
+            .iter()
+            .position(|section| *section == self)
+            .unwrap_or(0) as isize;
+        Self::ALL[(index + delta).rem_euclid(Self::ALL.len() as isize) as usize]
+    }
+}
+
 /// The start screen's state.
 pub struct HomeState {
     /// The campaign model: roots, index and thumbnail cache.
@@ -303,6 +368,8 @@ pub struct HomeState {
     /// The open campaign's category folders, in display order. Read once per
     /// scan, not once per frame.
     pub ordered_folders: Vec<String>,
+    /// The character open in the document screen, if any.
+    pub open_character: Option<OpenCharacter>,
 }
 
 impl HomeState {
@@ -338,6 +405,7 @@ impl HomeState {
             collapsed_categories: Vec::new(),
             new_category_open: false,
             ordered_folders: Vec::new(),
+            open_character: None,
         };
         home.refresh();
         home
@@ -1453,6 +1521,7 @@ mod tests {
             collapsed_categories: Vec::new(),
             new_category_open: false,
             ordered_folders: Vec::new(),
+            open_character: None,
         };
         home.move_selection(-1);
         assert_eq!(home.selection, 1);

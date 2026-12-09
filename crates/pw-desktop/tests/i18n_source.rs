@@ -106,3 +106,23 @@ fn the_chrome_and_pw_app_panels_pass_keys_not_sentences() {
         failures.join("\n")
     );
 }
+
+#[test]
+fn the_character_screen_draws_theme_tokens_not_hex_colours() {
+    let root = workspace_root();
+    let source =
+        std::fs::read_to_string(root.join("crates/pw-desktop/src/gpui_shell/chrome/character.rs"))
+            .expect("the character screen");
+    for (index, line) in source.lines().enumerate() {
+        if line.contains("\"#") {
+            panic!(
+                "line {}: the character screen names a hex colour; use cx.theme()",
+                index + 1
+            );
+        }
+    }
+    assert!(
+        source.contains("cx.theme()"),
+        "the screen reads its colours from the theme"
+    );
+}

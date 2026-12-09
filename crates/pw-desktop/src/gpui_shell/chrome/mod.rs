@@ -476,6 +476,7 @@ pub(crate) fn panel_of(app: &crate::App) -> Option<Panel> {
 }
 
 mod accent;
+mod character;
 mod chip;
 mod library;
 mod menu;

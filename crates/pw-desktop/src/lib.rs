@@ -65,12 +65,14 @@ pub use pw_app::{
     brush_disc_diameter, clamp_brush_radius, load_map, load_map_for_open,
     load_map_for_open_with_progress, load_session, load_session_with_progress, player_projection,
     same_path, sample_document, sample_map, session_path, try_load_map, try_load_map_with_progress,
-    view_projection, App, Args, Assets, CampaignForm, CampaignRename, FogPreset, GlanceState,
-    HomeConfirm, HomeFocus, HomeMenu, HomeRow, HomeSection, HomeState, Key, LibraryEntry,
-    LoadStage, LoadedMap, MeasureMode, MeasureUnit, Measurement, Modifiers, PathKind, PathRequest,
-    PathState, PathTarget, Screen, SelectionAction, SelectionMenu, SettingsScope, Stroke,
-    TokenEdit, TokenSelection, Tool, ViewportGrab, DEFAULT_CELL_FEET, FEET_TO_METRES, HEIGHT,
-    MAP_ASSET, MAX_BRUSH_RADIUS, MIN_BRUSH_RADIUS, UNDO_DEPTH, USAGE, WIDTH,
+    view_projection, App, Args, Assets, CampaignForm, CampaignRename, CharacterRow, CharacterSave,
+    CharacterSection, CharacterTarget, Coin, FogPreset, GlanceState, HomeConfirm, HomeFocus,
+    HomeMenu, HomeRow, HomeSection, HomeState, Key, LibraryEntry, LoadStage, LoadedMap,
+    MeasureMode, MeasureUnit, Measurement, Modifiers, OpenCharacter, PathKind, PathRequest,
+    PathState, PathTarget, ProfileField, Screen, SelectionAction, SelectionMenu, SettingsScope,
+    SpeedKind, Stroke, TokenEdit, TokenSelection, Tool, ViewportGrab, DEFAULT_CELL_FEET,
+    FEET_TO_METRES, HEIGHT, MAP_ASSET, MAX_BRUSH_RADIUS, MIN_BRUSH_RADIUS, UNDO_DEPTH, USAGE,
+    WIDTH,
 };
 
 /// When the process started, for the cold-start measurement.

@@ -79,6 +79,38 @@ pub(crate) fn prepare_app(args: Args) -> crate::App {
             // `:maps|characters|notes` picks the section the tab row shows.
             // The no-campaign pane's preview: `select:1` highlights the
             // second campaign without opening it.
+            // The character document screen: `character:0` opens the first
+            // campaign's first character, and an optional section picks the
+            // rail row the picture shows.
+            Ok(value) if value.starts_with("character") => {
+                let mut parts = value.split(':').skip(1);
+                let campaign = parts
+                    .next()
+                    .and_then(|part| part.parse::<usize>().ok())
+                    .unwrap_or(0);
+                let character = parts
+                    .next()
+                    .and_then(|part| part.parse::<usize>().ok())
+                    .unwrap_or(0);
+                let section = match parts.next() {
+                    Some("summary") => Some(crate::CharacterSection::Summary),
+                    Some("combat") => Some(crate::CharacterSection::Combat),
+                    Some("spells") => Some(crate::CharacterSection::Spells),
+                    Some("inventory") => Some(crate::CharacterSection::Inventory),
+                    Some("abilities") => Some(crate::CharacterSection::Abilities),
+                    Some("features") => Some(crate::CharacterSection::Features),
+                    Some("notes") => Some(crate::CharacterSection::Notes),
+                    _ => None,
+                };
+                if app.home_open_campaign(campaign) && app.home_open_character(character).is_ok() {
+                    if let Some(section) = section {
+                        app.home_character_section(section);
+                    }
+                    if let Ok(row) = std::env::var("PLANEWEAVER_GPUI_CHARACTER_EXPAND") {
+                        app.home_set_character_expanded(Some(row));
+                    }
+                }
+            }
             Ok(value) if value.starts_with("select:") => {
                 if let Some(index) = value
                     .strip_prefix("select:")

@@ -86,6 +86,23 @@ pub(crate) struct DmView {
     /// Whether the settings screen was up on the last frame, so its inputs
     /// are filled once per opening instead of once per frame.
     pub(crate) settings_visible: bool,
+    /// The character document screen's scroll position.
+    pub(crate) character_scroll: ScrollHandle,
+    /// Whether the character screen was up on the last frame.
+    pub(crate) character_visible: bool,
+    /// The one inline field editor the character screen uses: clicking a
+    /// value points it at that field, and the field draws it in place.
+    pub(crate) character_field_input: Entity<InputState>,
+    /// Which field the inline editor is editing.
+    pub(crate) character_field_target: Option<CharacterTarget>,
+    /// The amount the Combat section's damage, heal and short-rest controls
+    /// use.
+    pub(crate) character_amount_input: Entity<InputState>,
+    /// The character's free-form notes, which are multi-line.
+    pub(crate) character_notes_input: Entity<TextareaState>,
+    /// The typed amount the Combat section's damage, heal and rest controls
+    /// use. It is editor state, not saved in the character file.
+    pub(crate) character_amount: String,
     /// The map epoch the renderer's caches belong to.
     ///
     /// A map change is a new texture. The renderer caches uploads by asset
@@ -216,6 +233,9 @@ impl DmView {
         let library_folder_input = cx.new(|cx| {
             InputState::new(window, cx).placeholder(pw_i18n::t("library.new_folder.aria"))
         });
+        let character_field_input = cx.new(|cx| InputState::new(window, cx));
+        let character_amount_input = cx.new(|cx| InputState::new(window, cx).placeholder("0"));
+        let character_notes_input = cx.new(|cx| TextareaState::new(window, cx).default_value(""));
 
         let mut subs = Vec::new();
         let form_name_model = model.clone();
@@ -465,6 +485,83 @@ impl DmView {
                 cast_address_model.update(cx, |model, _| model.app.share.cast_address = text);
             },
         ));
+        let field_model = model.clone();
+        subs.push(cx.subscribe(
+            &character_field_input,
+            move |this, state, event: &InputEvent, cx| {
+                let Some(target) = this.character_field_target else {
+                    return;
+                };
+                match event {
+                    InputEvent::Change => {
+                        let text = state.read(cx).value().to_string();
+                        let result = field_model.update(cx, |model, _| {
+                            model
+                                .app
+                                .home_mut()
+                                .map(|home| home.apply_character_target(target, &text))
+                        });
+                        if let Some(Err(error)) = result {
+                            field_model.update(cx, |model, _| {
+                                if let Some(open) = model
+                                    .app
+                                    .home_mut()
+                                    .and_then(crate::HomeState::character_mut)
+                                {
+                                    open.save = CharacterSave::Failed(error.clone());
+                                }
+                            });
+                        }
+                        cx.notify();
+                    }
+                    InputEvent::PressEnter { .. } | InputEvent::Blur => {
+                        field_model.update(cx, |model, cx| {
+                            if let Some(home) = model.app.home_mut() {
+                                home.save_character();
+                            }
+                            cx.notify();
+                        });
+                        this.character_field_target = None;
+                        cx.notify();
+                    }
+                    _ => {}
+                }
+            },
+        ));
+        let notes_model = model.clone();
+        subs.push(cx.subscribe(
+            &character_notes_input,
+            move |_this, state, event: &InputEvent, cx| match event {
+                InputEvent::Change => {
+                    let text = state.read(cx).value().to_string();
+                    notes_model.update(cx, |model, cx| {
+                        if let Some(home) = model.app.home_mut() {
+                            let _ = home.apply_character_target(CharacterTarget::Notes, &text);
+                        }
+                        cx.notify();
+                    });
+                }
+                InputEvent::PressEnter { .. } | InputEvent::Blur => {
+                    notes_model.update(cx, |model, cx| {
+                        if let Some(home) = model.app.home_mut() {
+                            home.save_character();
+                        }
+                        cx.notify();
+                    });
+                }
+                _ => {}
+            },
+        ));
+        subs.push(cx.subscribe(
+            &character_amount_input,
+            move |this, state, event: &InputEvent, cx| {
+                if !matches!(event, InputEvent::Change) {
+                    return;
+                }
+                this.character_amount = state.read(cx).value().to_string();
+                cx.notify();
+            },
+        ));
         let observed = cx.observe(&model, |_, _, cx| cx.notify());
         let map_epoch = model.read(cx).map_epoch;
         let renderer = Renderer::new(device, queue, wgpu::TextureFormat::Rgba8Unorm)
@@ -516,6 +613,13 @@ impl DmView {
             )),
             settings_scroll: ScrollHandle::new(),
             settings_visible: false,
+            character_scroll: ScrollHandle::new(),
+            character_visible: false,
+            character_field_input,
+            character_field_target: None,
+            character_amount_input,
+            character_notes_input,
+            character_amount: String::new(),
             map_epoch,
             label_input,
             token_cells_input,
@@ -548,6 +652,8 @@ impl DmView {
             self.home_path_input.clone(),
             self.home_category_input.clone(),
             self.library_folder_input.clone(),
+            self.character_field_input.clone(),
+            self.character_amount_input.clone(),
         ];
         // The colour pickers own a hex field of their own. Without it here,
         // typing a colour would switch tools on every hex digit: `3` is a

@@ -3103,6 +3103,7 @@ impl DmView {
             .role(gpui_kit::Role::List)
             .aria_label(pw_i18n::t("home.section.characters"));
         for (index, character) in snapshot.characters.iter().enumerate() {
+            let open_model = self.model.clone();
             card = card.child(
                 div()
                     .id(("pw-home-character", index))
@@ -3111,6 +3112,13 @@ impl DmView {
                     .gap(px(12.0))
                     .px(px(10.0))
                     .py(px(9.0))
+                    .cursor_pointer()
+                    .on_click(move |_, _, cx| {
+                        open_model.update(cx, |model, cx| {
+                            let _ = model.app.home_open_character(index);
+                            cx.notify();
+                        });
+                    })
                     .when(index > 0, |row| {
                         row.border_t_1().border_color(cx.theme().border)
                     })
@@ -3157,12 +3165,56 @@ impl DmView {
                     ),
             );
         }
+        let new_model = self.model.clone();
+        let new_button = Button::new("pw-home-new-character")
+            .outline()
+            .h(px(30.0))
+            .icon(
+                Icon::default()
+                    .path("icons/user-plus.svg")
+                    .w(px(14.0))
+                    .h(px(14.0)),
+            )
+            .label(pw_i18n::t("home.character.new"))
+            .tooltip(pw_i18n::t("home.character.new.tooltip"))
+            .accessibility_label(pw_i18n::t("home.character.new"))
+            .on_click(move |_, _, cx| {
+                new_model.update(cx, |model, cx| {
+                    let _ = model.app.home_new_character();
+                    cx.notify();
+                });
+            })
+            .into_any_element();
+        let dicecloud = Button::new("pw-home-dicecloud-import")
+            .outline()
+            .h(px(30.0))
+            .disabled(true)
+            .icon(
+                Icon::default()
+                    .path("icons/cloud-download.svg")
+                    .w(px(14.0))
+                    .h(px(14.0)),
+            )
+            .label(pw_i18n::t("home.dicecloud.import"))
+            .tooltip(pw_i18n::t("home.dicecloud.disabled"))
+            .accessibility_label(pw_i18n::t("home.dicecloud.disabled"));
         div()
             .id("pw-home-characters-scroll")
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
             .track_scroll(&self.home_scroll)
+            .flex()
+            .flex_col()
+            .gap(px(10.0))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(new_button)
+                    .child(dicecloud),
+            )
             .child(card)
             .into_any_element()
     }
@@ -3241,7 +3293,7 @@ impl DmView {
     }
 
     /// A collection with nothing in it, and what to do about it.
-    fn home_empty_section(&self, section: HomeSection, cx: &App) -> AnyElement {
+    fn home_empty_section(&self, section: HomeSection, cx: &mut Context<Self>) -> AnyElement {
         let (icon, title, description) = match section {
             HomeSection::Maps => (
                 "icons/file-image.svg",
@@ -3291,6 +3343,47 @@ impl DmView {
                     .text_color(cx.theme().muted_foreground)
                     .child(description),
             );
+        if section == HomeSection::Characters {
+            let new_model = self.model.clone();
+            let new = Button::new("pw-home-empty-new-character")
+                .primary()
+                .h(px(34.0))
+                .tab_stop(false)
+                .icon(
+                    Icon::default()
+                        .path("icons/user-plus.svg")
+                        .w(px(15.0))
+                        .h(px(15.0)),
+                )
+                .label(pw_i18n::t("home.character.new"))
+                .tooltip(pw_i18n::t("home.character.new.tooltip"))
+                .accessibility_label(pw_i18n::t("home.character.new"))
+                .on_click(move |_, _, cx| {
+                    new_model.update(cx, |model, cx| {
+                        let _ = model.app.home_new_character();
+                        cx.notify();
+                    });
+                })
+                .into_any_element();
+            let dicecloud = Button::new("pw-home-empty-dicecloud")
+                .outline()
+                .h(px(34.0))
+                .tab_stop(false)
+                .disabled(true)
+                .label(pw_i18n::t("home.dicecloud.import"))
+                .tooltip(pw_i18n::t("home.dicecloud.disabled"))
+                .accessibility_label(pw_i18n::t("home.dicecloud.disabled"))
+                .into_any_element();
+            panel = panel.child(
+                div()
+                    .mt(px(4.0))
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(new)
+                    .child(dicecloud),
+            );
+        }
         if section == HomeSection::Maps {
             let import_model = self.model.clone();
             let import_focus = self.focus.clone();

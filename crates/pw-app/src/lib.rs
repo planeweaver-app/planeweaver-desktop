@@ -72,8 +72,10 @@ pub use document::{
 pub use glance::{brush_disc_diameter, GlanceState};
 pub use history::UNDO_DEPTH;
 pub use home::{
-    validate_campaign_name, CampaignForm, CampaignRename, HomeConfirm, HomeFocus, HomeMenu,
-    HomeRow, HomeSection, HomeState, PathKind, PathRequest, PathState, PathTarget, Screen,
+    validate_campaign_name, CampaignForm, CampaignRename, CharacterRow, CharacterSave,
+    CharacterSection, CharacterTarget, Coin, HomeConfirm, HomeFocus, HomeMenu, HomeRow,
+    HomeSection, HomeState, OpenCharacter, PathKind, PathRequest, PathState, PathTarget,
+    ProfileField, Screen, SpeedKind,
 };
 pub use keys::{Key, Modifiers};
 pub use library::{

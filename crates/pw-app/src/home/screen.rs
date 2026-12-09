@@ -1153,6 +1153,95 @@ impl App {
         }
         false
     }
+
+    // -----------------------------------------------------------------
+    // The character document screen
+
+    /// Open a character from the open campaign's list.
+    pub fn home_open_character(&mut self, index: usize) -> Result<(), String> {
+        self.home
+            .as_mut()
+            .ok_or_else(|| pw_i18n::t("home.error.open_campaign").to_string())?
+            .open_character(index)
+    }
+
+    /// Create a character and open it.
+    pub fn home_new_character(&mut self) -> Result<(), String> {
+        self.home
+            .as_mut()
+            .ok_or_else(|| pw_i18n::t("home.error.open_campaign").to_string())?
+            .new_character()
+    }
+
+    /// Close the character and return to its tab.
+    pub fn home_close_character(&mut self) {
+        if let Some(home) = self.home.as_mut() {
+            home.close_character();
+        }
+    }
+
+    /// Whether a character is open in the document screen.
+    pub fn home_character_open(&self) -> bool {
+        self.home.as_ref().is_some_and(HomeState::is_character_open)
+    }
+
+    /// Open or close one row's inline form.
+    pub fn home_set_character_expanded(&mut self, key: Option<String>) {
+        if let Some(home) = self.home.as_mut() {
+            home.set_character_expanded(key);
+        }
+    }
+
+    /// Switch the character's section.
+    pub fn home_character_section(&mut self, section: super::CharacterSection) {
+        if let Some(home) = self.home.as_mut() {
+            home.set_character_section(section);
+        }
+    }
+
+    /// The tokens on the current map linked to the open character.
+    pub fn home_character_tokens(&self) -> Vec<pw_core::token::Token> {
+        let Some(character) = self
+            .home
+            .as_ref()
+            .and_then(HomeState::character)
+            .map(|open| open.character.id)
+        else {
+            return Vec::new();
+        };
+        self.document
+            .tokens
+            .iter()
+            .filter(|token| token.character == Some(character))
+            .cloned()
+            .collect()
+    }
+
+    /// Put the open character on the current map.
+    ///
+    /// The token carries the id, the name and the avatar, and is visible to
+    /// the players only when the DM later says so in the Tokens panel: a
+    /// character is not published by being placed.
+    pub fn home_place_character_token(&mut self) -> Result<uuid::Uuid, String> {
+        let Some(open) = self.home.as_ref().and_then(HomeState::character) else {
+            return Err(pw_i18n::t("character.error.missing").to_string());
+        };
+        let (width, height) = self.document.size();
+        let position = pw_core::Point::new(width / 2.0, height / 2.0);
+        let token = open.character.token_at(
+            uuid::Uuid::new_v4(),
+            position,
+            pw_core::token::TokenSize::ONE,
+        );
+        let id = token.id;
+        self.document.tokens.push(token);
+        let at = pw_core::hlc::Hlc::new(self.next_stamp(), 0, [0; 16]);
+        self.document.touch(at);
+        self.record_token_step(crate::history::TokenStep::Added { ids: vec![id] });
+        self.request_publish();
+        self.schedule_save();
+        Ok(id)
+    }
 }
 
 #[cfg(test)]

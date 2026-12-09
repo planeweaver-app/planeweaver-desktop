@@ -47,6 +47,13 @@ impl Render for DmView {
             return self.settings_screen(window, cx);
         }
         self.settings_visible = false;
+        // The character document screen is the same kind of mode: it draws
+        // instead of the campaign pane and returns to the Characters tab.
+        if self.model.read(cx).app.home_character_open() {
+            crate::note_first_frame();
+            return self.character_screen(window, cx);
+        }
+        self.character_visible = false;
         // The start screen is a mode of this window, not a second window: no
         // map frame is built, no chrome is drawn, and the pointer handlers
         // that reach the fog are not registered below. The one thing it owns

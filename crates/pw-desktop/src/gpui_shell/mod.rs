@@ -153,12 +153,12 @@ use std::process::Command;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use gpui_kit::base::input::{InputEvent, InputState};
+use gpui_kit::base::input::{InputEvent, InputState, TextareaState};
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::color_picker::{ColorPicker, ColorPickerEvent, ColorPickerState};
 use gpui_kit::component::form::Field;
-use gpui_kit::component::input::Input;
+use gpui_kit::component::input::{Input, Textarea};
 use gpui_kit::component::kbd::Kbd;
 use gpui_kit::component::list::ListItem;
 use gpui_kit::component::scroll::{ScrollableElement as _, ScrollbarMode};
@@ -178,8 +178,9 @@ use pw_render::gpu::{Renderer, SharedTextures};
 use pw_viewer::{ViewOptions, Viewer};
 
 use crate::{
-    brush_disc_diameter, same_path, view_projection, Args, FogPreset, GlanceState, LoadStage,
-    MeasureMode, SelectionAction, TokenEdit, Tool,
+    brush_disc_diameter, same_path, view_projection, Args, CharacterRow, CharacterSave,
+    CharacterSection, CharacterTarget, Coin, FogPreset, GlanceState, HomeState, LoadStage,
+    MeasureMode, OpenCharacter, ProfileField, SelectionAction, SpeedKind, TokenEdit, Tool,
 };
 
 use chrome::*;
