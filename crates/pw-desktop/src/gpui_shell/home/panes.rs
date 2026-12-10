@@ -3884,7 +3884,7 @@ impl DmView {
         // The header and the breadcrumb stay put; the list below them is the
         // one scroll region, exactly as the Maps and Characters tabs keep
         // their header above the grid.
-        let mut column = div()
+        let column = div()
             .flex()
             .flex_col()
             .gap(px(10.0))
