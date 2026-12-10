@@ -1421,6 +1421,7 @@ mod tests {
         let (mut app, temp) = home("view-key");
         write_note(&temp, "Keep.md", "# Keep\n");
         refresh(&mut app);
+        app.home_mut().unwrap().note_view_path = Some(temp.path().join("notes.json"));
         app.home_set_section(crate::HomeSection::Notes);
         app.handle_key(crate::Key::V);
         assert_eq!(app.home().unwrap().note_view(), NoteView::Grid);

@@ -28,6 +28,7 @@ use std::path::PathBuf;
 
 mod modal;
 mod note;
+mod note_highlight;
 pub(crate) mod note_surface;
 mod panes;
 

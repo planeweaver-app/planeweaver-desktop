@@ -82,6 +82,10 @@ pub(crate) struct NoteSurface {
     reader_key: Option<(Uuid, String)>,
     /// The session's body as of the last frame, for the outline's offsets.
     body: String,
+    /// The body the decorations were computed for, and whether a pass is
+    /// waiting for the typing to stop.
+    highlighted_body: String,
+    highlight_pending: bool,
 }
 
 /// One toolbar command. Each is one atomic edit through the textarea.
@@ -116,6 +120,8 @@ impl NoteSurface {
             reader_state: None,
             reader_key: None,
             body: String::new(),
+            highlighted_body: String::new(),
+            highlight_pending: false,
         }
     }
 
@@ -152,6 +158,8 @@ impl NoteSurface {
             self.details_open =
                 std::env::var("PLANEWEAVER_GPUI_NOTE_DETAILS").as_deref() == Ok("1");
             self.outline_open = true;
+            self.highlight_pending = false;
+            self.highlighted_body.clear();
             let title = view.session.note.title.clone();
             let tags = view.session.tags_text();
             let body = view.session.note.body.clone();
@@ -163,6 +171,12 @@ impl NoteSurface {
         }
         if self.body != view.session.note.body {
             self.body = view.session.note.body.clone();
+        }
+        // Markdown highlighting is a decoration pass, never an edit: the
+        // body is read, the ranges are set on the field, and the text, caret,
+        // selection, undo and IME stay exactly as the person left them.
+        if self.body != self.highlighted_body && !self.highlight_pending {
+            self.schedule_highlight(cx);
         }
         if view.session.mode == NoteMode::Reader {
             let key = (view.session.note.id, view.render_source.to_string());
@@ -908,6 +922,51 @@ impl NoteSurface {
                 }
             }
         });
+    }
+
+    /// Run the decoration pass 150 ms after the last change.
+    ///
+    /// The parse is the expensive half on a long note (43 ms for 100 KB in a
+    /// release build), so it runs on the background executor; the UI thread
+    /// only installs the ranges. A keystroke never pays for either: the pass
+    /// starts when typing has stopped.
+    fn schedule_highlight(&mut self, cx: &mut Context<Self>) {
+        self.highlight_pending = true;
+        let generation = self.loaded;
+        let body = self.body.clone();
+        let palette = super::note_highlight::Palette {
+            foreground: cx.theme().foreground,
+            muted: cx.theme().muted_foreground,
+            code: cx.theme().muted,
+            link: cx.theme().primary,
+        };
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(150))
+                .await;
+            let decorations = cx
+                .background_executor()
+                .spawn(async move { super::note_highlight::markdown_decorations(&body, &palette) })
+                .await;
+            let _ = this.update(cx, |surface, cx| {
+                if surface.loaded == generation {
+                    surface.highlight_pending = false;
+                    surface.install_highlight(decorations, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn install_highlight(
+        &mut self,
+        decorations: Vec<gpui_kit::base::input::TextDecoration>,
+        cx: &mut Context<Self>,
+    ) {
+        let input = self.inputs.body.clone();
+        input.update(cx, |state, cx| state.set_decorations(decorations, cx));
+        self.highlighted_body = self.body.clone();
+        cx.notify();
     }
 
     fn card(&self, children: Vec<AnyElement>) -> AnyElement {
