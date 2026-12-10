@@ -15,7 +15,6 @@ use crate::gpui_shell::home::panes::{
     home_status_line, menu_item, menu_origin, menu_panel, relative_time, HomeSnapshot, HOME_SIDEBAR,
 };
 use crate::{HomeFocus, MediaRow, MediaView, PathTarget};
-use gpui_kit::StatefulInteractiveElement as _;
 
 use pw_store::media::{MediaEntry, MediaKind};
 

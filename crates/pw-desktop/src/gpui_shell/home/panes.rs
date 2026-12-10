@@ -11,7 +11,6 @@ use super::note_surface::note_updated;
 use super::note_tree::{note_excerpt, NoteLine, NoteTreeSnapshot, NoteTreeSurface};
 use super::*;
 use crate::{CampaignForm, HomeFocus, HomeSection, PathRequest, PathTarget};
-use gpui_kit::StatefulInteractiveElement as _;
 use std::path::PathBuf;
 
 /// One campaign as the list on the left draws it.
@@ -196,14 +195,14 @@ pub(crate) const HOME_SIDEBAR: f32 = 296.0;
 const HOME_PAD: f32 = 24.0;
 const HOME_GAP: f32 = 16.0;
 /// One map card: the library's preview in a 200-wide card.
-const MAP_CARD_WIDTH: f32 = 200.0;
-const MAP_PREVIEW_HEIGHT: f32 = 104.0;
+pub(crate) const MAP_CARD_WIDTH: f32 = 200.0;
+pub(crate) const MAP_PREVIEW_HEIGHT: f32 = 104.0;
 /// At the 1000 x 620 minimum the grid is shorter, so a second row of cards
 /// fits whole instead of being cut through its caption.
 const MAP_PREVIEW_HEIGHT_SHORT: f32 = 84.0;
 
 /// How a map's own state is worded under its name.
-fn map_meta(map: &pw_store::library::MapEntry) -> String {
+pub(crate) fn map_meta(map: &pw_store::library::MapEntry) -> String {
     let state = if map.has_saved_state() {
         pw_i18n::t("home.map.saved_session")
     } else {
@@ -741,6 +740,256 @@ pub(crate) fn relative_time(when: std::time::SystemTime, now: std::time::SystemT
             &[("count", &(seconds / 86_400).to_string())],
         )
     }
+}
+
+/// One map card's data: what the start screen's Maps tab and the map's Maps
+/// sheet both draw.
+pub(crate) struct MapCardFace {
+    pub(crate) index: usize,
+    pub(crate) name: String,
+    pub(crate) meta: String,
+    /// The card's accessible name: the words a listener hears instead of
+    /// the preview.
+    pub(crate) accessible: String,
+}
+
+/// A click on a map, whatever surface the card is on.
+pub(crate) type MapCardClick = std::rc::Rc<dyn Fn(&mut App)>;
+/// A right-click on a map, with the pointer's window position.
+pub(crate) type MapCardContext = std::rc::Rc<dyn Fn((f32, f32), &mut App)>;
+/// A press on a category header, folding or unfolding it.
+pub(crate) type CategoryToggle = std::rc::Rc<dyn Fn(&mut App)>;
+
+/// One map card's drawing inputs.
+pub(crate) struct MapCardView<'a> {
+    pub(crate) face: &'a MapCardFace,
+    pub(crate) image: Option<Arc<RenderImage>>,
+    pub(crate) width: f32,
+    pub(crate) preview_height: f32,
+    pub(crate) selected: bool,
+    /// The surface's own trailing control: the tab's per-card menu. The
+    /// sheet has none and keeps its actions in the section below.
+    pub(crate) trailing: Option<AnyElement>,
+    pub(crate) on_click: MapCardClick,
+    pub(crate) on_context: Option<MapCardContext>,
+}
+
+/// One map card.
+///
+/// This is the single card the start screen's Maps tab and the map's Maps
+/// sheet draw: the same 12 point corners, preview well, name, meta line,
+/// selection border and open-on-click. Only the width and preview height are
+/// the surface's own, because the sheet has one column where the tab wraps a
+/// grid.
+pub(crate) fn map_card(view: MapCardView, cx: &App) -> AnyElement {
+    let MapCardView {
+        face,
+        image,
+        width,
+        preview_height,
+        selected,
+        trailing,
+        on_click,
+        on_context,
+    } = view;
+    let has_image = image.is_some();
+    let hover_border = cx.theme().muted_foreground;
+    let name_color = cx.theme().foreground;
+    let mut meta_row = div()
+        .px(px(10.0))
+        .pt(px(2.0))
+        .pb(px(8.0))
+        .flex()
+        .items_center()
+        .gap(px(4.0))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .text_size(px(11.0))
+                .text_color(cx.theme().muted_foreground)
+                .truncate()
+                .child(face.meta.clone()),
+        );
+    if let Some(trailing) = trailing {
+        meta_row = meta_row.child(trailing);
+    }
+    let card = div()
+        .id(("pw-map-card", face.index))
+        .w(px(width))
+        .flex_shrink_0()
+        .flex()
+        .flex_col()
+        .rounded(px(12.0))
+        .bg(cx.theme().popover)
+        .border_1()
+        .border_color(if selected {
+            cx.theme().primary
+        } else {
+            cx.theme().border
+        })
+        .shadow_sm()
+        .cursor_pointer()
+        .hover(move |style| style.border_color(hover_border))
+        .role(gpui_kit::Role::Button)
+        .aria_label(face.accessible.clone())
+        .aria_description(face.meta.clone())
+        .when(selected, |card| card.aria_active_descendant())
+        .on_click(move |_, _, cx| on_click(cx))
+        .child(
+            div().p(px(8.0)).pb(px(0.0)).child(
+                div()
+                    .w_full()
+                    .h(px(preview_height))
+                    .rounded(px(6.0))
+                    .overflow_hidden()
+                    .bg(cx.theme().muted)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .when_some(image, |preview, image| {
+                        preview.child(
+                            img(ImageSource::Render(image))
+                                .object_fit(ObjectFit::Cover)
+                                .size_full(),
+                        )
+                    })
+                    .when(!has_image, |preview| {
+                        preview.child(
+                            Icon::default()
+                                .path("icons/file-image.svg")
+                                .w(px(22.0))
+                                .h(px(22.0))
+                                .text_color(cx.theme().muted_foreground),
+                        )
+                    }),
+            ),
+        )
+        .child(
+            div()
+                .px(px(10.0))
+                .pt(px(8.0))
+                .text_size(px(13.0))
+                .font_weight(if selected {
+                    FontWeight::SEMIBOLD
+                } else {
+                    FontWeight::NORMAL
+                })
+                .text_color(name_color)
+                .truncate()
+                .child(face.name.clone()),
+        )
+        .child(meta_row);
+    match on_context {
+        Some(on_context) => card
+            .on_mouse_down(MouseButton::Right, move |event, _, cx| {
+                cx.stop_propagation();
+                on_context((event.position.x.as_f32(), event.position.y.as_f32()), cx);
+            })
+            .into_any_element(),
+        None => card.into_any_element(),
+    }
+}
+
+/// One collapsible map category header: chevron, folder (or layers) icon,
+/// name and count. The two map surfaces fold the same groups with it.
+pub(crate) fn map_category_header(
+    id: String,
+    label: String,
+    folder: Option<&str>,
+    count: usize,
+    collapsed: bool,
+    on_toggle: CategoryToggle,
+    cx: &App,
+) -> gpui_kit::Stateful<Div> {
+    div()
+        .id(id)
+        .h(px(34.0))
+        .flex()
+        .items_center()
+        .gap(px(8.0))
+        .px(px(4.0))
+        .rounded(px(6.0))
+        .border_1()
+        .border_color(cx.theme().background)
+        .cursor_pointer()
+        .debug_selector(|| "pw-map-category-header".into())
+        .hover(|style| style.border_color(cx.theme().muted_foreground))
+        .role(gpui_kit::Role::Button)
+        .aria_label(pw_i18n::t_args(
+            "home.categories.toggle",
+            &[("category", &label)],
+        ))
+        .aria_expanded(!collapsed)
+        .on_click(move |_, _, cx| on_toggle(cx))
+        .child(
+            Icon::default()
+                .path(if collapsed {
+                    "icons/chevron-right.svg"
+                } else {
+                    "icons/chevron-down.svg"
+                })
+                .w(px(14.0))
+                .h(px(14.0))
+                .text_color(cx.theme().muted_foreground),
+        )
+        .child(
+            Icon::default()
+                .path(if folder.is_some() {
+                    "icons/folder.svg"
+                } else {
+                    "icons/layers.svg"
+                })
+                .w(px(15.0))
+                .h(px(15.0))
+                .text_color(cx.theme().muted_foreground),
+        )
+        .child(
+            div()
+                .text_size(px(13.0))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(cx.theme().foreground)
+                .child(label.clone()),
+        )
+        .child(
+            div()
+                .text_size(px(11.0))
+                .text_color(cx.theme().muted_foreground)
+                .child(count.to_string()),
+        )
+}
+
+/// One collapsible map group: the header and, unless folded, its cards. The
+/// empty line is the same "No maps in this category." on both surfaces.
+pub(crate) fn map_category_group(
+    header: gpui_kit::Stateful<Div>,
+    collapsed: bool,
+    cards: Vec<AnyElement>,
+    empty: AnyElement,
+) -> AnyElement {
+    let mut group = div()
+        .flex()
+        .flex_col()
+        .gap(px(0.0))
+        .debug_selector(|| "pw-map-category-group".into())
+        .child(header);
+    if !collapsed {
+        let has_cards = !cards.is_empty();
+        let mut grid = div()
+            .flex()
+            .flex_wrap()
+            .items_start()
+            .gap(px(14.0))
+            .pt(px(10.0));
+        for card in cards {
+            grid = grid.child(card);
+        }
+        if !has_cards {
+            grid = grid.child(empty);
+        }
+        group = group.child(grid);
+    }
+    group.into_any_element()
 }
 
 /// Where a menu opens: at the pointer when it has one, else at the anchor the
@@ -2998,13 +3247,28 @@ impl DmView {
             })
             .collect();
 
-        let header = category_header(
-            CategoryKind::Maps,
-            folder.map(str::to_string),
+        let header = map_category_header(
+            match folder {
+                Some(folder) => format!("pw-home-category-{folder}"),
+                None => "pw-home-category-all".to_string(),
+            },
             label.clone(),
+            folder,
             maps.len(),
             collapsed,
-            &self.model,
+            {
+                let toggle_model = self.model.clone();
+                let toggle_folder = folder.map(str::to_string);
+                std::rc::Rc::new(move |cx: &mut App| {
+                    toggle_model.update(cx, |model, cx| {
+                        let Some(home) = model.app.home_mut() else {
+                            return;
+                        };
+                        home.toggle_category(toggle_folder.as_deref());
+                        cx.notify();
+                    });
+                })
+            },
             cx,
         );
 
@@ -3084,34 +3348,17 @@ impl DmView {
             }
         }
 
-        let mut group = div()
-            .flex()
-            .flex_col()
-            .gap(px(0.0))
-            .debug_selector(|| "pw-home-category-group".into())
-            .child(header);
-        if !collapsed {
-            let mut grid = div()
-                .flex()
-                .flex_wrap()
-                .items_start()
-                .gap(px(14.0))
-                .pt(px(10.0));
-            for map in &maps {
-                grid = grid.child(self.home_map_card(map.index, map, snapshot, cx));
-            }
-            if maps.is_empty() {
-                grid = grid.child(
-                    div()
-                        .py(px(8.0))
-                        .text_size(px(11.0))
-                        .text_color(cx.theme().muted_foreground)
-                        .child(pw_i18n::t("home.categories.empty")),
-                );
-            }
-            group = group.child(grid);
-        }
-        group.into_any_element()
+        let cards: Vec<AnyElement> = maps
+            .iter()
+            .map(|map| self.home_map_card(map.index, map, snapshot, cx))
+            .collect();
+        let empty = div()
+            .py(px(8.0))
+            .text_size(px(11.0))
+            .text_color(cx.theme().muted_foreground)
+            .child(pw_i18n::t("home.categories.empty"))
+            .into_any_element();
+        map_category_group(header, collapsed, cards, empty)
     }
 
     /// The open campaign's trash: what a delete from this screen can undo.
@@ -3198,12 +3445,7 @@ impl DmView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let image = self.home_thumb(map.row, cx);
-        let has_image = image.is_some();
         let selected = snapshot.focus == HomeFocus::Cards && snapshot.map_selection == index;
-        let hover_border = cx.theme().muted_foreground;
-        let name_color = cx.theme().foreground;
-        let model = self.model.clone();
-        let right_model = self.model.clone();
         let menu_model = self.model.clone();
         let row = map.row;
         let more = Button::new(("pw-home-map-more", index))
@@ -3230,107 +3472,38 @@ impl DmView {
                 });
             })
             .into_any_element();
-        div()
-            .id(("pw-home-map-card", index))
-            .w(px(MAP_CARD_WIDTH))
-            .flex_shrink_0()
-            .flex()
-            .flex_col()
-            .rounded(px(12.0))
-            .bg(cx.theme().popover)
-            .border_1()
-            .border_color(if selected {
-                cx.theme().primary
-            } else {
-                cx.theme().border
-            })
-            .shadow_sm()
-            .cursor_pointer()
-            .hover(move |style| style.border_color(hover_border))
-            .role(gpui_kit::Role::Button)
-            .aria_label(pw_i18n::t_args(
-                "home.map.open_label",
-                &[("name", &map.name)],
-            ))
-            .aria_description(map.meta.clone())
-            .when(selected, |card| card.aria_active_descendant())
-            .on_click(move |_, _, cx| {
-                model.update(cx, |model, cx| {
-                    model.app.set_home_selection(index);
-                    model.home_open(cx);
-                });
-            })
-            .on_mouse_down(MouseButton::Right, move |event, _, cx| {
-                cx.stop_propagation();
-                let at = (event.position.x.as_f32(), event.position.y.as_f32());
-                right_model.update(cx, |model, cx| {
-                    model.app.home_open_map_menu_at(row, at);
-                    cx.notify();
-                });
-            })
-            .child(
-                div().p(px(8.0)).pb(px(0.0)).child(
-                    div()
-                        .w_full()
-                        .h(px(snapshot.preview_height))
-                        .rounded(px(6.0))
-                        .overflow_hidden()
-                        .bg(cx.theme().muted)
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .when_some(image, |preview, image| {
-                            preview.child(
-                                img(ImageSource::Render(image))
-                                    .object_fit(ObjectFit::Cover)
-                                    .size_full(),
-                            )
-                        })
-                        .when(!has_image, |preview| {
-                            preview.child(
-                                Icon::default()
-                                    .path("icons/file-image.svg")
-                                    .w(px(22.0))
-                                    .h(px(22.0))
-                                    .text_color(cx.theme().muted_foreground),
-                            )
-                        }),
-                ),
-            )
-            .child(
-                div()
-                    .px(px(10.0))
-                    .pt(px(8.0))
-                    .text_size(px(13.0))
-                    .font_weight(if selected {
-                        FontWeight::SEMIBOLD
-                    } else {
-                        FontWeight::NORMAL
-                    })
-                    .text_color(name_color)
-                    .truncate()
-                    .child(map.name.clone()),
-            )
-            .child(
-                div()
-                    .px(px(10.0))
-                    .pt(px(2.0))
-                    .pb(px(8.0))
-                    .flex()
-                    .items_center()
-                    .gap(px(4.0))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .text_size(px(11.0))
-                            .text_color(cx.theme().muted_foreground)
-                            .truncate()
-                            .child(map.meta.clone()),
-                    )
-                    .child(more),
-            )
-            .into_any_element()
+
+        let click_model = self.model.clone();
+        let context_model = self.model.clone();
+        let face = MapCardFace {
+            index,
+            name: map.name.clone(),
+            meta: map.meta.clone(),
+            accessible: pw_i18n::t_args("home.map.open_label", &[("name", &map.name)]),
+        };
+        map_card(
+            MapCardView {
+                face: &face,
+                image,
+                width: MAP_CARD_WIDTH,
+                preview_height: snapshot.preview_height,
+                selected,
+                trailing: Some(more),
+                on_click: std::rc::Rc::new(move |cx: &mut App| {
+                    click_model.update(cx, |model, cx| {
+                        model.app.set_home_selection(index);
+                        model.home_open(cx);
+                    });
+                }),
+                on_context: Some(std::rc::Rc::new(move |at, cx: &mut App| {
+                    context_model.update(cx, |model, cx| {
+                        model.app.home_open_map_menu_at(row, at);
+                        cx.notify();
+                    });
+                })),
+            },
+            cx,
+        )
     }
 
     /// The open campaign's characters, grouped by their real folders.

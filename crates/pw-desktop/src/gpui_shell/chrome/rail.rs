@@ -413,7 +413,7 @@ impl DmView {
             // of the row. The held one is the primary, as everywhere else.
             let mut button = Button::new(("pw-measure-mode", index))
                 .w_full()
-                .h(px(44.0))
+                .h(px(MEASURE_TILE_HEIGHT))
                 .flex_1()
                 .selected(selected)
                 .icon(
@@ -449,12 +449,14 @@ impl DmView {
 
         // Cone is its own row: three words plus their icons do not fit one
         // 216 px card, and a clipped mode name is worse than a second line.
-        // The full width leaves room for the longest label in any language.
+        // It is as tall as the Line and Circle tiles, so the row reads as
+        // the third member of one family rather than a short footer. The
+        // full width leaves room for the longest label in any language.
         let cone_selected = mode == MeasureMode::Cone;
         let cone_model = model.clone();
         let mut cone_button = Button::new(("pw-measure-mode", 2usize))
             .w_full()
-            .h(px(32.0))
+            .h(px(MEASURE_TILE_HEIGHT))
             .selected(cone_selected)
             .debug_selector(|| "pw-measure-cone".into())
             .icon(

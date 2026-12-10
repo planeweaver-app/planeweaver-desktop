@@ -421,11 +421,12 @@ fn the_brush_card_holds_its_shape_pair_and_actions() {
 
 #[test]
 fn the_notes_sheet_header_holds_the_heading_and_new_note() {
-    // The 380 point sheet, 16 point inset each side; the button spends 14
-    // icon + 8 gap + 2*10 padding = 42 before its word, and the heading grows.
+    // The 380 point sheet, 16 point inset each side plus the 2 point
+    // clearance for a centred view switch (346); the button spends 14 icon +
+    // 8 gap + 2*10 padding = 42 before its word, and the heading grows.
     row(
         "notes sheet header",
-        348.0,
+        346.0,
         12.0,
         REGULAR,
         42.0,
@@ -441,11 +442,12 @@ fn the_notes_sheet_header_holds_the_heading_and_new_note() {
 
 #[test]
 fn the_media_sheet_header_holds_import_and_new_folder() {
-    // 380 point sheet, 16 point inset each side; 14 icon + 8 gap + 2*10
-    // padding = 42 per button.
+    // 380 point sheet, 16 point inset each side plus the 2 point clearance
+    // for a centred view switch (346); 14 icon + 8 gap + 2*10 padding = 42
+    // per button.
     row(
         "media sheet header",
-        348.0,
+        346.0,
         12.0,
         REGULAR,
         42.0,

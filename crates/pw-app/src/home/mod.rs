@@ -56,6 +56,8 @@ mod notes_view;
 mod path;
 mod screen;
 
+pub use categories::ordered_folders;
+
 pub use icon::{
     campaign_icon_preset, clear_icon, has_icon, icon_path, set_icon, set_icon_from_bytes,
     CampaignIconPreset, CAMPAIGN_ICON_PRESETS,

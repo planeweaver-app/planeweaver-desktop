@@ -1,10 +1,11 @@
 //! The map library panel.
 //!
 //! When the open map belongs to a campaign, the panel manages that campaign:
-//! its maps as rows, an add that copies images in, a delete that moves a map
-//! to the campaign's trash, a restore, the display order and the folders a
-//! map can be filed in. It reads the campaign from the shared `App`, so the
-//! home page and the editor list the same maps in the same order.
+//! its maps as the start screen's own preview cards, grouped by category and
+//! foldable, an add that copies images in, a delete that moves a map to the
+//! campaign's trash, a restore, the display order and the folders a map can
+//! be filed in. It reads the campaign from the shared `App`, so the home page
+//! and the editor list the same maps in the same order.
 //!
 //! When no campaign owns the open map, the panel offers the way out (open
 //! another map) and keeps the maps this session has used, in order. The map
@@ -17,21 +18,16 @@
 
 use super::panel::*;
 use super::*;
+use crate::gpui_shell::home::panes::{
+    map_card, map_category_group, map_category_header, map_meta, MapCardFace, MapCardView,
+};
 
-/// The accessible name of a map row: what it is, whether it is filed in a
-/// folder, and whether it is the map on screen.
-///
-/// The open map is named in words because the row marks it with a hue as well
-/// as a tick; a listener hears the tick's meaning, not its colour.
-fn map_row_name(label: &str, filed: bool, open: bool) -> String {
-    let key = match (filed, open) {
-        (true, true) => "library.row.in_folder_open",
-        (true, false) => "library.row.in_folder",
-        (false, true) => "library.row.open",
-        (false, false) => "library.row.select",
-    };
-    pw_i18n::t_args(key, &[("name", label)])
-}
+/// One map card in the sheet: the panel body's own width and a preview a
+/// little taller than the tab's, because the sheet lays its maps in one
+/// column. The card itself is the tab's.
+const SHEET_MAP_CARD_WIDTH: f32 =
+    PANEL_WIDTH - 2.0 * PANEL_INSET - PANEL_SWITCH_CLEARANCE - PANEL_BODY_RIGHT_PAD;
+const SHEET_MAP_PREVIEW_HEIGHT: f32 = 150.0;
 
 /// Why the selected map's Delete does nothing, or nothing when it does.
 ///
@@ -40,6 +36,41 @@ fn map_row_name(label: &str, filed: bool, open: bool) -> String {
 /// dead end.
 fn delete_reason(is_open: bool) -> Option<&'static str> {
     is_open.then_some(pw_i18n::t("library.delete.open_reason"))
+}
+
+/// The Maps sheet's groups in display order: the top-level "All maps" group,
+/// then each category folder in the campaign's own order. Each group carries
+/// the indices of its maps in the campaign's flat order, so a card's index,
+/// its selection and its open state are the same numbers the tab uses.
+///
+/// The tab filters the same campaign by the same folder name; this function
+/// is the sheet's half of that one rule, and its test pins the grouping.
+pub(crate) fn campaign_groups(
+    campaign: &pw_store::library::Campaign,
+) -> Vec<(Option<String>, Vec<usize>)> {
+    let folders = pw_app::home::ordered_folders(campaign);
+    let mut groups = Vec::with_capacity(folders.len() + 1);
+    groups.push((
+        None,
+        campaign
+            .maps
+            .iter()
+            .enumerate()
+            .filter(|(_, map)| map.folder.is_none())
+            .map(|(index, _)| index)
+            .collect(),
+    ));
+    for folder in folders {
+        let indices = campaign
+            .maps
+            .iter()
+            .enumerate()
+            .filter(|(_, map)| map.folder.as_deref() == Some(folder.as_str()))
+            .map(|(index, _)| index)
+            .collect();
+        groups.push((Some(folder), indices));
+    }
+    groups
 }
 
 impl DmView {
@@ -76,6 +107,32 @@ impl DmView {
             None,
             cx,
         )
+    }
+
+    /// The map's 320 px preview, decoded once per path.
+    ///
+    /// The same cache, the same decoder and the same card as the start
+    /// screen's Maps tab, so a map's picture cannot differ between the two
+    /// surfaces.
+    fn library_thumb(
+        &mut self,
+        map: &pw_store::library::MapEntry,
+        cx: &App,
+    ) -> Option<Arc<RenderImage>> {
+        if let Some(cached) = self.home_thumbs.get(&map.path) {
+            return cached.clone();
+        }
+        let image = {
+            let model = self.model.read(cx);
+            model
+                .app
+                .campaign_library
+                .as_ref()
+                .and_then(|library| library.thumbnail(map).ok())
+                .and_then(|thumbnail| decode_preview(&thumbnail.path))
+        };
+        self.home_thumbs.insert(map.path.clone(), image.clone());
+        image
     }
 
     /// The panel for a campaign: its maps and the operations on them.
@@ -157,102 +214,88 @@ impl DmView {
 
         let selected_path = campaign.maps.get(selection).map(|map| map.path.clone());
 
-        // The campaign's maps as rows. The one on the map says so in words and
-        // carries a tick, so neither the selection nor the open map is a hue.
-        let maps_content = if campaign.maps.is_empty() {
-            panel_empty(
+        // The campaign's maps exactly as the start screen's Maps tab draws
+        // them: one "All maps" group and one per category, each folding
+        // away, with the same card. The card is the tab's card, not a second
+        // list; the sheet only supplies its one-column width.
+        if campaign.maps.is_empty() {
+            body = body.child(panel_empty(
                 "icons/map.svg",
                 pw_i18n::t("library.empty.title"),
                 pw_i18n::t("library.empty.description"),
                 cx,
-            )
+            ));
         } else {
-            let mut list = div().flex().flex_col().gap(px(2.0));
-            for (index, map) in campaign.maps.iter().enumerate() {
-                let is_open = open_path
-                    .as_ref()
-                    .is_some_and(|path| same_path(path, &map.path));
-                let label = match &map.folder {
-                    Some(folder) => format!("{folder} / {}", map.name),
-                    None => map.name.clone(),
+            for (folder, indices) in campaign_groups(campaign) {
+                let folder = folder.as_deref();
+                let label = match folder {
+                    Some(folder) => folder.to_string(),
+                    None => pw_i18n::t("home.categories.all").to_string(),
                 };
-                let row_model = model.clone();
-                let open_ink = cx.theme().primary;
-                let accessible = map_row_name(&label, map.folder.is_some(), is_open);
-                list = list.child(panel_row(
-                    index == selection,
-                    ListItem::new(("pw-library-row", index))
-                        .accessibility_label(accessible)
-                        .min_h(px(32.0))
-                        .child(
-                            Icon::default()
-                                .path("icons/file-image.svg")
-                                .w(px(16.0))
-                                .h(px(16.0))
-                                .text_color(cx.theme().muted_foreground),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .gap(px(1.0))
-                                .child(
-                                    div()
-                                        .text_size(px(13.0))
-                                        .text_color(cx.theme().foreground)
-                                        .child(label),
-                                )
-                                .when(map.folder.is_some(), |row| {
-                                    row.child(
-                                        div()
-                                            .text_size(px(10.0))
-                                            .text_color(cx.theme().muted_foreground)
-                                            .child(pw_i18n::t("library.row.in_a_folder")),
-                                    )
-                                }),
-                        )
-                        .suffix(move |_, _| {
-                            if !is_open {
-                                return div().into_any_element();
-                            }
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(px(4.0))
-                                .flex_shrink_0()
-                                .child(
-                                    Icon::default()
-                                        .path("icons/check.svg")
-                                        .w(px(12.0))
-                                        .h(px(12.0))
-                                        .text_color(open_ink),
-                                )
-                                .child(
-                                    div()
-                                        .text_size(px(10.0))
-                                        .text_color(open_ink)
-                                        .child(pw_i18n::t("library.row.open_badge")),
-                                )
-                                .into_any_element()
-                        })
-                        .on_click(move |_, _, cx| {
-                            row_model.update(cx, |model, cx| {
-                                model.app.library_selection = index;
+                let folded = model.read(cx).app.library_category_collapsed(folder);
+                let header = map_category_header(
+                    match folder {
+                        Some(folder) => format!("pw-library-category-{folder}"),
+                        None => "pw-library-category-all".to_string(),
+                    },
+                    label,
+                    folder,
+                    indices.len(),
+                    folded,
+                    {
+                        let toggle_model = model.clone();
+                        let toggle_folder = folder.map(str::to_string);
+                        std::rc::Rc::new(move |cx: &mut App| {
+                            toggle_model.update(cx, |model, cx| {
+                                model.app.library_toggle_category(toggle_folder.as_deref());
                                 cx.notify();
                             });
-                        }),
+                        })
+                    },
                     cx,
-                ));
+                );
+                let mut cards = Vec::with_capacity(indices.len());
+                for index in indices {
+                    let map = &campaign.maps[index];
+                    let image = self.library_thumb(map, cx);
+                    let click_model = model.clone();
+                    let target = map.path.clone();
+                    let face = MapCardFace {
+                        index,
+                        name: map.name.clone(),
+                        meta: map_meta(map),
+                        accessible: pw_i18n::t_args("home.map.open_label", &[("name", &map.name)]),
+                    };
+                    cards.push(map_card(
+                        MapCardView {
+                            face: &face,
+                            image,
+                            width: SHEET_MAP_CARD_WIDTH,
+                            preview_height: SHEET_MAP_PREVIEW_HEIGHT,
+                            selected: index == selection,
+                            trailing: None,
+                            on_click: std::rc::Rc::new(move |cx: &mut App| {
+                                click_model.update(cx, |model, cx| {
+                                    model.app.library_selection = index;
+                                    model.request_open_map(target.clone(), false, cx);
+                                });
+                            }),
+                            on_context: None,
+                        },
+                        cx,
+                    ));
+                }
+                let empty = div()
+                    .py(px(8.0))
+                    .text_size(px(11.0))
+                    .text_color(cx.theme().muted_foreground)
+                    .child(pw_i18n::t("home.categories.empty"))
+                    .into_any_element();
+                body = body.child(map_category_group(header, folded, cards, empty));
             }
-            list.into_any_element()
-        };
-        body = body.child(panel_section(
-            pw_i18n::t("chrome.nav.maps"),
-            maps_content,
-            cx,
-        ));
+        }
 
-        // The selected map's operations. Selecting a row never loads a map by
+        // The selected map's operations. Selecting a card never loads a map by
         // itself, so a row can be filed or deleted without opening it.
         let is_open = selected_path
             .as_ref()
@@ -802,25 +845,52 @@ impl Model {
 
 #[cfg(test)]
 mod tests {
-    use super::{delete_reason, map_row_name};
+    use super::{campaign_groups, delete_reason};
+    use pw_store::library::{Campaign, CampaignKind, MapEntry};
+    use std::path::PathBuf;
+
+    fn map(name: &str, folder: Option<&str>) -> MapEntry {
+        MapEntry {
+            name: name.to_string(),
+            path: PathBuf::from(format!("{name}.png")),
+            size: 0,
+            modified: None,
+            has_session: false,
+            has_fog: false,
+            folder: folder.map(str::to_string),
+            relative: PathBuf::from(format!("{name}.png")),
+        }
+    }
+
+    fn campaign() -> Campaign {
+        Campaign {
+            name: "Vault".to_string(),
+            path: PathBuf::from("/nonexistent/planeweaver-sheet-test/Vault"),
+            maps_dir: PathBuf::from("/nonexistent/planeweaver-sheet-test/Vault/maps"),
+            kind: CampaignKind::Campaign,
+            root: PathBuf::from("/nonexistent/planeweaver-sheet-test"),
+            folders: vec!["Ruins".to_string(), "Crypts".to_string()],
+            maps: vec![
+                map("Hall", None),
+                map("Altar", Some("Ruins")),
+                map("Deep", Some("Crypts")),
+                map("Yard", None),
+            ],
+        }
+    }
 
     #[::core::prelude::v1::test]
-    fn the_map_list_rows_carry_their_state_in_words() {
-        assert_eq!(map_row_name("crypt", false, false), "Select crypt");
-        assert_eq!(
-            map_row_name("crypt", false, true),
-            "Select crypt, open on the map",
-            "the open map says so in words, not only in the primary hue"
-        );
-        assert_eq!(
-            map_row_name("Ruins / altar", true, false),
-            "Select Ruins / altar, in a folder"
-        );
-        assert!(
-            map_row_name("Ruins / altar", true, true).contains("open on the map")
-                && map_row_name("Ruins / altar", true, true).contains("in a folder"),
-            "a filed, open map carries both facts"
-        );
+    fn the_sheet_groups_are_the_tabs_all_maps_and_its_categories() {
+        // "All maps" first with the unfiled maps, then every category in
+        // the campaign's own order, each map once and once only.
+        let groups = campaign_groups(&campaign());
+        assert_eq!(groups.len(), 3);
+        assert_eq!(groups[0].0, None);
+        assert_eq!(groups[0].1, vec![0, 3]);
+        assert_eq!(groups[1].0.as_deref(), Some("Ruins"));
+        assert_eq!(groups[1].1, vec![1]);
+        assert_eq!(groups[2].0.as_deref(), Some("Crypts"));
+        assert_eq!(groups[2].1, vec![2]);
     }
 
     #[::core::prelude::v1::test]

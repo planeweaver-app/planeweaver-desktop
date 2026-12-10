@@ -155,6 +155,14 @@ pub struct App {
     pub campaign_library: Option<pw_store::library::CampaignLibrary>,
     /// The campaign that owns the open map, when one does.
     pub library_campaign: Option<pw_store::library::Campaign>,
+    /// The Maps sheet's top-level "All maps" group is folded away.
+    ///
+    /// The start screen keeps its own fold state in [`crate::HomeState`];
+    /// the sheet is a second surface with the same grouping, so it keeps
+    /// its own. The two never share a window at once.
+    pub library_all_maps_collapsed: bool,
+    /// The Maps sheet's category folders folded away, by name.
+    pub library_collapsed: Vec<String>,
     /// Maps opened in this session, newest first.
     ///
     /// The panel keeps them when no campaign owns the open map: a DM who
@@ -537,6 +545,8 @@ impl App {
             library_error: None,
             campaign_library: library,
             library_campaign: None,
+            library_all_maps_collapsed: false,
+            library_collapsed: Vec::new(),
             library_recent: Vec::new(),
             library_notice: None,
             library_notice_action: None,

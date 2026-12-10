@@ -291,7 +291,6 @@ impl Render for DmView {
             .child(self.measure_panel(&model, cx))
             .child(self.hint_line(&model, cx))
             .child(self.navigation(&model, cx))
-            .child(self.view_switch(&model, cx))
             .child(self.share_control(&model, cx));
 
         if model.read(cx).opening.is_some() {
@@ -319,6 +318,14 @@ impl Render for DmView {
                 root = root.child(self.settings_panel(&model, window, cx));
             }
             None => {}
+        }
+        // The view switch is persistent chrome and is appended after the
+        // sheets so a centred switch stays whole beside an open one; the
+        // sheet's content keeps a two point clearance for it. It is hidden
+        // while a map is loading, because the opening overlay owns the
+        // window then.
+        if model.read(cx).opening.is_none() {
+            root = root.child(self.view_switch(&model, cx));
         }
         if model.read(cx).app.share.open {
             root = root.child(self.share_dropdown(&model, cx));

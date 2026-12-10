@@ -31,10 +31,10 @@
 //! The DM's control deck floats over the map in the lineage of Dungeon
 //! Revealer Desktop: an identity card with the map mark, a tool dock that
 //! starts as a narrow icon column, the save and publish pills with Share at
-//! the top right, and one bottom row with Maps / Tokens / Settings, the DM /
-//! Players switch and a compact shortcut hint sized to its contents. Every
-//! surface is opaque; nothing dims to a ghost while the DM is looking at the
-//! map.
+//! the top right, and one bottom row with the five sheet buttons, the DM /
+//! Players switch centred on the window and a compact shortcut hint sized to
+//! its contents. Every surface is opaque; nothing dims to a ghost while the
+//! DM is looking at the map.
 //!
 //! The deck wears gpui-kit's own light and dark themes, dark by default, and
 //! Settings offers the pair. Collapsed, the dock keeps all seven tools as

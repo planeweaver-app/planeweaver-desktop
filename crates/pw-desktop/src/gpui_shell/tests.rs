@@ -223,11 +223,21 @@ fn the_floating_surfaces_are_separate_targets() {
 
     // An open sheet narrows the map stage but never covers the rail, the
     // view switch or the share control, even at the window's minimum.
+    // The switch is persistent chrome drawn above the sheet: at 1000 x 620
+    // its right end reaches two points past the sheet's 16 point inset, so
+    // the sheet's content keeps a clearance and no line is ever covered.
     for (width, height) in [(1280.0, 720.0), (1000.0, 620.0)] {
         let layout = chrome_layout(width, height, sheet(Tool::Measure));
         let panel = layout.panel.expect("an open sheet");
         assert!(!overlaps(layout.rail, panel));
-        assert!(!overlaps(layout.view, panel), "view stays clear at {width}");
+        assert!(
+            layout.view.x + layout.view.width
+                <= panel.x
+                    + super::chrome::PANEL_INSET
+                    + super::chrome::PANEL_SWITCH_CLEARANCE
+                    + 1e-4,
+            "the centred view only reaches the sheet's inset at {width}"
+        );
         assert!(!overlaps(layout.share, panel));
         assert!(!overlaps(layout.nav, panel));
         assert!(
@@ -357,16 +367,128 @@ fn the_compact_tool_card_anchors_to_the_selected_tools_row() {
 
 #[test]
 fn the_measure_card_reserves_a_row_for_line_and_circle_and_a_full_row_for_cone() {
-    // 12 px padding, a 44 px Line/Circle row, 8 px, a 32 px full-width Cone
-    // row, 8 px, and the 32 px Show-to-players toggle.
+    // 12 px padding, a 44 px Line/Circle row, 8 px; a 44 px full-width Cone
+    // row (the same height as its neighbours), 8 px; and the 32 px
+    // Show-to-players toggle. Nothing is left over and nothing is clipped.
     for state in [state(Tool::Measure), collapsed(Tool::Measure)] {
         for (width, height) in [(1280.0, 720.0), (1000.0, 620.0)] {
             let layout = chrome_layout(width, height, state);
             let card = layout.rail_controls.expect("the Measure card");
             assert!(
-                (card.height - 136.0).abs() < 1e-4,
+                (card.height - 148.0).abs() < 1e-4,
                 "the Measure card is {} high at {width}x{height}",
                 card.height
+            );
+        }
+    }
+}
+
+#[test]
+fn the_view_switch_is_centred_on_the_window_not_on_the_stage() {
+    // The switch belongs to the window. Its centre is `width / 2` in both
+    // dock states, with no sheet and with one open. The old rule centred it
+    // on the space between the navigation and the sheet; at 1000 x 620 with
+    // a sheet open that space's centre is 65.5 points left of the window's,
+    // which is exactly the drift this pins against.
+    for (width, height) in [(1280.0, 720.0), (1000.0, 620.0)] {
+        for dock in [false, true] {
+            for open in [false, true] {
+                let mut input = state(Tool::Select);
+                input.rail_collapsed = dock;
+                input.panel_open = open;
+                let layout = chrome_layout(width, height, input);
+
+                let window_centre = width * 0.5;
+                let stage_left = layout.nav.x + layout.nav.width + 10.0;
+                let stage_right = match layout.panel {
+                    Some(panel) => panel.x - 10.0,
+                    None => match layout.hint {
+                        Some(hint) => hint.x - 10.0,
+                        None => width - 20.0,
+                    },
+                };
+                let stage_centre = (stage_left + stage_right) * 0.5;
+
+                assert!(
+                    (layout.view.x + layout.view.width * 0.5 - window_centre).abs() < 1e-4,
+                    "the switch is not centred on {width}x{height} \
+                     (dock collapsed: {dock}, sheet open: {open}): centre {} against {window_centre}",
+                    layout.view.x + layout.view.width * 0.5
+                );
+                assert!(
+                    layout.view.x >= layout.nav.x + layout.nav.width + 10.0 - 1e-4,
+                    "the switch cleared the navigation at {width}x{height}"
+                );
+                if open {
+                    let panel = layout.panel.expect("an open sheet");
+                    assert!(
+                        layout.view.x + layout.view.width
+                            <= panel.x
+                                + super::chrome::PANEL_INSET
+                                + super::chrome::PANEL_SWITCH_CLEARANCE
+                                + 1e-4,
+                        "the switch only reaches the sheet's inset at {width}x{height}"
+                    );
+                    assert!(
+                        (window_centre - stage_centre).abs() > 1e-4,
+                        "the fixture must not equate the window and the stage at {width}"
+                    );
+                }
+            }
+        }
+    }
+
+    // The two centres really differ in the case that used to drift: a sheet
+    // open at the minimum window.
+    let layout = chrome_layout(1000.0, 620.0, sheet(Tool::Select));
+    let stage_left = layout.nav.x + layout.nav.width + 10.0;
+    let stage_centre = (stage_left + layout.panel.expect("a sheet").x - 10.0) * 0.5;
+    assert!((layout.view.x + layout.view.width * 0.5 - 500.0).abs() < 1e-4);
+    assert!(
+        (stage_centre - 500.0).abs() > 1.0,
+        "the test must see a stage centre away from the window centre"
+    );
+}
+
+#[test]
+fn the_sheet_buttons_go_compact_before_they_reach_the_centred_switch() {
+    // The labelled strip ends at 20 + 565 = 585 and the centred switch
+    // starts at `width / 2 - 122`; with the scaffold's 10 points between
+    // neighbours, 1434 is the exact boundary and 1440 is the rounded one.
+    // One point under it the five buttons are icons; at it they keep their
+    // words and still clear the switch.
+    let compact = chrome_layout(1439.0, 720.0, state(Tool::Select));
+    assert!(
+        (compact.nav.width - 245.0).abs() < 1e-4,
+        "1439 is compact: {}",
+        compact.nav.width
+    );
+    let labelled = chrome_layout(1440.0, 720.0, state(Tool::Select));
+    assert!(
+        (labelled.nav.width - 565.0).abs() < 1e-4,
+        "1440 keeps the words: {}",
+        labelled.nav.width
+    );
+    assert!(
+        labelled.view.x >= labelled.nav.x + labelled.nav.width + 10.0,
+        "the labelled strip still clears the centred switch at 1440"
+    );
+
+    // At the minimum window the strip is icon-only on both sides of the
+    // sheet: closed and open. Its right edge never reaches the switch's.
+    for open in [false, true] {
+        for dock in [false, true] {
+            let mut input = state(Tool::Select);
+            input.panel_open = open;
+            input.rail_collapsed = dock;
+            let layout = chrome_layout(1000.0, 620.0, input);
+            assert!(
+                (layout.nav.width - 245.0).abs() < 1e-4,
+                "the 1000 x 620 strip is icon-only (sheet open: {open}, collapsed: {dock})"
+            );
+            assert!(
+                layout.nav.x + layout.nav.width + 10.0 <= layout.view.x,
+                "the icon strip clears the centred switch at 1000 x 620"
             );
         }
     }

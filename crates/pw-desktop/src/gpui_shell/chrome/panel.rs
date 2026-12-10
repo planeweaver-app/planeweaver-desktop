@@ -31,6 +31,16 @@ pub(crate) const PANEL_BODY_TAIL: f32 = 64.0;
 /// four in from its track) eight pixels from the edge.
 pub(crate) const PANEL_BAR_INSET: f32 = 4.0;
 
+/// The extra left clearance the sheet's content keeps for a view switch
+/// centred on the window.
+///
+/// At 1000 x 620 the centred 244 point switch ends at x = 622, while the
+/// sheet's surface starts at 604 and its 16 point inset puts content at
+/// 620. The switch is persistent chrome and stays above the sheet, so the
+/// content starts two points further in and no line is ever covered. At
+/// every wider window the clearance is invisible surplus.
+pub(crate) const PANEL_SWITCH_CLEARANCE: f32 = 2.0;
+
 /// The track width gpui-base's scrollbar reserves at the viewport's edge.
 ///
 /// It is the active thumb's eight pixels plus four of inset on each side.
@@ -481,6 +491,7 @@ pub(crate) fn panel_sheet(
                 .min_h_0()
                 .overflow_hidden()
                 .p(px(PANEL_INSET))
+                .pl(px(PANEL_INSET + PANEL_SWITCH_CLEARANCE))
                 .gap(px(12.0))
                 .child(header)
                 .child(

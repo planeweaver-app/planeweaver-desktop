@@ -36,17 +36,28 @@ const RAIL_HEIGHT: f32 = RAIL_PAD * 2.0
     + RAIL_TOGGLE;
 
 const NAV_WIDTH: f32 = 565.0;
-/// The four-button row at its icon-only width, when the window is too
-/// narrow to hold four labelled buttons beside the view switch and a sheet.
+/// The five-button row at its icon-only width: one icon per sheet, which is
+/// what the bottom-left card keeps whenever the labelled strip would run
+/// into a view switch centred on the window.
 const NAV_COMPACT_WIDTH: f32 = 245.0;
 const NAV_HEIGHT: f32 = 48.0;
 const NAV_GAP: f32 = 4.0;
 
+/// The smallest window that holds the five labelled sheet buttons beside a
+/// view switch centred on the window.
+///
+/// The labelled strip ends at 20 + 565 = 585, the switch's left edge is
+/// `width / 2 - 122`, and the scaffold leaves 10 points between neighbours,
+/// so 585 + 10 + 122 = 717 is the least half-width: 1434. Rounded up to a
+/// whole 1440 so the two ends never sit on the same pixel. Below it the
+/// strip is icon-only, earlier than the old 1240, because a labelled row
+/// would otherwise push the switch off the window's centre.
+const NAV_LABELLED_MIN_WIDTH: f32 = 1440.0;
+
 /// The DM/players switch: two buttons, each with an icon and its own word.
 /// 200 held the English pair and not "Vista del DM" beside "Jugadores":
-/// Spanish needed 229 points and the second label ran onto the map. 244
-/// reserves every language with a point or two of air and still fits the
-/// narrowest stage at 1000 x 620 with a sheet open.
+/// Spanish needs 229.7 points and the second label ran onto the map. 244
+/// reserves every language with a little air.
 const VIEW_WIDTH: f32 = 244.0;
 const VIEW_HEIGHT: f32 = 42.0;
 
@@ -67,12 +78,17 @@ pub(crate) const HINT_MAX_WIDTH: f32 = 360.0;
 
 /// The brush's preview row, shape pair and whole-map button.
 const BRUSH_HEIGHT: f32 = RAIL_PAD * 2.0 + 44.0 + 8.0 + 32.0 + 8.0 + 32.0;
+/// A mode tile in the Measure card. Line, Circle and Cone are the same
+/// height; only the first two share a row.
+const MEASURE_TILE_HEIGHT: f32 = 44.0;
 /// The Measure tool's Line/Circle row, its full-width Cone row and its
-/// show-to-players toggle.
-const MEASURE_HEIGHT: f32 = RAIL_PAD * 2.0 + 44.0 + 8.0 + 32.0 + 8.0 + 32.0;
+/// show-to-players toggle. The card is exactly its three rows, their gaps
+/// and its own padding, so the card's reserved height cannot clip a row.
+const MEASURE_HEIGHT: f32 =
+    RAIL_PAD * 2.0 + MEASURE_TILE_HEIGHT + 8.0 + MEASURE_TILE_HEIGHT + 8.0 + 32.0;
 
 const PANEL_WIDTH: f32 = 380.0;
-const PANEL_INSET: f32 = 16.0;
+pub(crate) const PANEL_INSET: f32 = 16.0;
 
 const TOKEN_TILE: f32 = 96.0;
 
@@ -330,11 +346,11 @@ pub(crate) fn chrome_layout(view_width: f32, view_height: f32, state: ChromeInpu
     };
     let rail_height = RAIL_HEIGHT;
     let rail_top = HUD_EDGE + IDENTITY_HEIGHT + HUD_GAP;
-    // Five labelled buttons take 565 points. At the minimum window that
-    // would push the view switch under an open sheet, so the row keeps its
-    // five targets and drops the words; every button keeps its icon, its
+    // Five labelled buttons take 565 points. Beside a switch centred on
+    // the window they only fit from 1440 up; below that the row keeps its
+    // five targets and drops the words, every button keeping its icon, its
     // tooltip and its accessible name.
-    let nav_width = if width < 1240.0 {
+    let nav_width = if width < NAV_LABELLED_MIN_WIDTH {
         NAV_COMPACT_WIDTH
     } else {
         NAV_WIDTH
@@ -383,31 +399,23 @@ pub(crate) fn chrome_layout(view_width: f32, view_height: f32, state: ChromeInpu
     };
 
     // The bottom row reads left to right: navigation, the view switch, the
-    // hint. The switch centres on the space between the navigation and the
-    // sheet, so opening a sheet does not bury it, and the hint yields its
-    // place when that space is too narrow for both. The hint's width is its
-    // own content, measured at the last frame, so it does not claim a fixed
-    // 360 points for four short items.
+    // hint. The switch belongs to the window, not to the space left over:
+    // its centre is `width / 2` in both dock states, with or without a
+    // sheet, so opening a panel never moves it. The hint's width is its own
+    // content, measured at the last frame, so it does not claim a fixed 360
+    // points for four short items; it is the first surface to yield.
     let view_top = height - HUD_EDGE - NAV_HEIGHT + (NAV_HEIGHT - VIEW_HEIGHT) * 0.5;
-    let stage_left = HUD_EDGE + nav_width + HUD_GAP;
+    let view_x = ((width - VIEW_WIDTH) * 0.5).max(HUD_EDGE);
     let hint_width = state.hint_width.max(1.0);
     let hint_x = width - right_margin - hint_width;
-    // The hint keeps its place only when the row can hold navigation, the
-    // view switch and the hint with real gaps between them.
-    let hint = (!panel_open && hint_x >= stage_left + VIEW_WIDTH + HUD_GAP).then_some(HudRect {
+    // The hint keeps its place only when it clears both the centred switch
+    // and the sheet.
+    let hint = (!panel_open && hint_x >= view_x + VIEW_WIDTH + HUD_GAP).then_some(HudRect {
         x: hint_x,
         y: height - HUD_EDGE - HINT_HEIGHT - (NAV_HEIGHT - HINT_HEIGHT) * 0.5,
         width: hint_width,
         height: HINT_HEIGHT,
     });
-    let stage_right = if panel_open {
-        width - PANEL_INSET - PANEL_WIDTH - HUD_GAP
-    } else if hint.is_some() {
-        hint_x - HUD_GAP
-    } else {
-        width - HUD_EDGE
-    };
-    let view_x = ((stage_left + stage_right - VIEW_WIDTH) * 0.5).max(stage_left);
 
     ChromeLayout {
         identity: HudRect {
@@ -573,6 +581,8 @@ mod panel;
 
 pub(crate) use accent::{apply_accent, fit_accent, hex_from_hsla, hsla_from_hex, ACCENT_PRESETS};
 
+#[cfg(test)]
+pub(crate) use panel::PANEL_SWITCH_CLEARANCE;
 pub(crate) use panel::{
     panel_empty, panel_footer, panel_hint, panel_row, panel_section, panel_status, StatusTone,
     PANEL_SECTION_GAP,

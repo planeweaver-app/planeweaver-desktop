@@ -176,7 +176,8 @@ tests.
   rest are ghost rows on the same white card. Under Reveal and Shroud the
   **brush card** appears: a true-scale disc, the radius, `−`/`+` steps, a
   Circle/Square pair and a whole-map action. Under Measure the card is the
-  Line/Circle pair and a **Show to players** toggle. With Select, Token or
+  Line/Circle pair, **Cone** on its own full-width row at the same height,
+  and a **Show to players** toggle. With Select, Token or
   the viewport in hand the card is not there and its pixels belong to the
   map.
 * The top-right **status pill** is one combined fact, not two: the published
@@ -210,7 +211,9 @@ purpose and a close button. The global Settings screen on the start screen is
 a full-window mode. Share is a popover under its own control, not a sheet:
 any of those sheets can stay open beside it, and closing either surface
 leaves the other where it was. The corner chrome moves left of a sheet rather
-than being buried, and the view switch centres on the remaining map stage.
+than being buried, and the view switch stays centred on the window in both
+dock states and beside an open sheet; the sheet's content keeps a 2 px
+clearance for the switch at the 1000 × 620 minimum.
 
 `PLANEWEAVER_DUMP_SIZE=1280x720` is honoured **only with `--dump`**: it sizes
 the offscreen picture instead of using 1280x720. Without `--dump` the variable
@@ -645,12 +648,13 @@ because there is no map to show yet.
 | `up` / `down` | move the selection, wrapping at both ends |
 | `enter` | open the selected map |
 | `escape` | close the library and keep the map |
-| left click | pick the row under the pointer |
+| left click | select the card and open its map, as on the start screen |
 
-A click only picks a row; `enter` opens it, so a DM can look around the
-collection without loading a map by accident. While the panel is open it
-owns the keyboard and the pointer: arrows do not pan the map and a drag
-does not paint the fog behind the panel.
+The campaign's maps are the start screen's Maps tab in the sheet: the same
+preview cards, the same "All maps" and category groups (foldable), the same
+selection and the same press-to-open. `enter` opens the selected card too.
+While the panel is open it owns the keyboard and the pointer: arrows do not
+pan the map and a drag does not paint the fog behind the panel.
 
 Opening a map decodes the image, builds its document with the current grid
 size, loads the session saved beside it, publishes the fog for the player

@@ -208,6 +208,34 @@ impl App {
         self.library_campaign.as_ref()
     }
 
+    /// Whether the Maps sheet has folded a category away. `None` is its
+    /// top-level "All maps" group, the same grouping the start screen's
+    /// Maps tab shows.
+    pub fn library_category_collapsed(&self, folder: Option<&str>) -> bool {
+        match folder {
+            Some(folder) => self.library_collapsed.iter().any(|name| name == folder),
+            None => self.library_all_maps_collapsed,
+        }
+    }
+
+    /// Fold or unfold one Maps sheet category.
+    pub fn library_toggle_category(&mut self, folder: Option<&str>) {
+        match folder {
+            Some(folder) => {
+                if let Some(index) = self
+                    .library_collapsed
+                    .iter()
+                    .position(|name| name == folder)
+                {
+                    self.library_collapsed.remove(index);
+                } else {
+                    self.library_collapsed.push(folder.to_string());
+                }
+            }
+            None => self.library_all_maps_collapsed = !self.library_all_maps_collapsed,
+        }
+    }
+
     /// The maps opened in this session, newest first.
     pub fn library_recent(&self) -> &[std::path::PathBuf] {
         &self.library_recent
@@ -838,6 +866,39 @@ mod management_tests {
             .as_ref()
             .map(|campaign| campaign.maps.iter().map(|map| map.name.clone()).collect())
             .unwrap_or_default()
+    }
+
+    #[test]
+    fn the_maps_sheet_folds_its_groups_without_moving_the_selection() {
+        let temp = Temp::new("fold");
+        let root = temp.path().join("campaigns");
+        let map = root.join("Tomb/maps/crypt.png");
+        write_image(&map);
+        write_image(&root.join("Tomb/maps/Ruins/altar.png"));
+        let mut app = app(&map, &root, &temp.path().join("thumbs"));
+        let selection = app.library_selection;
+
+        assert!(!app.library_category_collapsed(None));
+        app.library_toggle_category(None);
+        assert!(app.library_category_collapsed(None));
+        app.library_toggle_category(None);
+        assert!(
+            !app.library_category_collapsed(None),
+            "a second press unfolds"
+        );
+
+        app.library_toggle_category(Some("Ruins"));
+        assert!(app.library_category_collapsed(Some("Ruins")));
+        assert!(
+            !app.library_category_collapsed(Some("Crypts")),
+            "one category folds alone"
+        );
+        app.library_toggle_category(Some("Ruins"));
+        assert!(!app.library_category_collapsed(Some("Ruins")));
+        assert_eq!(
+            app.library_selection, selection,
+            "folding a group moves no selection"
+        );
     }
 
     #[test]
