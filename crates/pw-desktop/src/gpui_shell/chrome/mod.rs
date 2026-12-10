@@ -579,7 +579,9 @@ mod notes;
 mod overlay;
 mod panel;
 
-pub(crate) use accent::{apply_accent, fit_accent, hex_from_hsla, hsla_from_hex, ACCENT_PRESETS};
+pub(crate) use accent::{
+    apply_accent, fit_accent, hex_from_hsla, hsla_from_hex, AccentFit, ACCENT_PRESETS,
+};
 
 #[cfg(test)]
 pub(crate) use panel::PANEL_SWITCH_CLEARANCE;
@@ -596,7 +598,9 @@ mod tokens;
 
 pub(crate) use menu::ContextMenu;
 pub(crate) use navigation::apply_view_segment_press;
-pub(crate) use settings::{apply_appearance_to_theme, load_shipped_themes, SettingsField};
+pub(crate) use settings::{
+    apply_appearance_to_theme, effective_accent, load_shipped_themes, SettingsField,
+};
 pub(crate) use tokens::{cells_text, hsla_from_token_color, token_color_from_hsla};
 
 #[cfg(test)]

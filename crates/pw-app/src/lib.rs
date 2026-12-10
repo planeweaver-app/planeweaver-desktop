@@ -62,7 +62,7 @@ pub mod tokens;
 pub mod tools;
 
 pub use app::{App, PlayersFrameKey, HEIGHT, WIDTH};
-pub use appearance::{AccentColor, Appearance, DEFAULT_THEME};
+pub use appearance::{AccentChoice, AccentColor, Appearance, DEFAULT_THEME};
 pub use args::{Args, USAGE};
 pub use assets::Assets;
 pub(crate) use camera::ViewportDrag;

@@ -1145,4 +1145,65 @@ mod tests {
         assert_eq!(MediaView::parse("GRID"), MediaView::Grid);
         assert_eq!(MediaView::parse(""), MediaView::List);
     }
+
+    #[test]
+    fn choosing_several_files_adds_them_to_the_campaign_not_the_open_folder() {
+        let directory = std::env::temp_dir().join(format!(
+            "planeweaver-media-add-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|duration| duration.as_nanos())
+                .unwrap_or(0)
+        ));
+        let _ = std::fs::remove_dir_all(&directory);
+        let campaign_path = directory.join("Campaign");
+        let media_path = campaign_path.join("media");
+        std::fs::create_dir_all(media_path.join("Chapter 1")).unwrap();
+        let picture = directory.join("still.png");
+        image::RgbaImage::from_pixel(8, 6, image::Rgba([11, 22, 33, 255]))
+            .save(&picture)
+            .unwrap();
+        let video = directory.join("intro.mp4");
+        std::fs::write(&video, b"pretend video").unwrap();
+
+        let campaign = pw_store::library::Campaign {
+            name: "Campaign".to_string(),
+            path: campaign_path.clone(),
+            maps_dir: campaign_path.join("maps"),
+            kind: pw_store::library::CampaignKind::Campaign,
+            root: directory.clone(),
+            folders: Vec::new(),
+            maps: Vec::new(),
+        };
+        let mut app = editor();
+        app.media = MediaState::for_campaign(&campaign, None);
+        app.media.go_to(Some("Chapter 1"));
+        assert_eq!(app.media.folder.as_deref(), Some("Chapter 1"));
+
+        let notice = app
+            .media_import_sources(&[picture.clone(), video.clone()])
+            .expect("two chosen files are added");
+
+        assert!(
+            media_path.join("still.webp").is_file(),
+            "a still becomes WebP in the campaign's own media folder"
+        );
+        assert!(
+            media_path.join("intro.mp4").is_file(),
+            "the video is copied unchanged"
+        );
+        assert!(
+            !media_path.join("Chapter 1/still.webp").exists(),
+            "Add media imports into the campaign, not the folder being browsed"
+        );
+        assert_eq!(
+            app.media.folder.as_deref(),
+            Some("Chapter 1"),
+            "the open folder stays where the person left it"
+        );
+        assert_eq!(app.media.notice.as_deref(), Some(notice.as_str()));
+        assert!(app.media.error.is_none());
+        let _ = std::fs::remove_dir_all(&directory);
+    }
 }

@@ -441,6 +441,55 @@ fn characters_and_notes_are_read_for_the_open_campaign_only() {
 }
 
 #[test]
+fn add_media_takes_several_chosen_files_into_the_campaigns_own_media_folder() {
+    let directory = TempDir::new("add-media");
+    let root = directory.path().join("campaigns");
+    write_image(&root.join("Tomb/maps/crypt.png"), 700, 500, 90);
+    std::fs::create_dir_all(root.join("Tomb/media/Chapter 1")).unwrap();
+    let still = directory.path().join("shared/still.png");
+    write_image(&still, 120, 90, 100);
+    let clip = directory.path().join("shared/intro.mp4");
+    std::fs::write(&clip, b"pretend video").unwrap();
+
+    let library = CampaignLibrary::new(vec![root.clone()], directory.path().join("thumbs"));
+    let mut app = home_app(library);
+    assert!(app.home_open_campaign(0));
+    let id = app
+        .home_request_path(PathTarget::ImportMedia)
+        .expect("the screen takes the media request");
+    assert!(
+        app.home_pending_path()
+            .is_some_and(|request| request.kind == pw_app::PathKind::MediaFiles),
+        "Add media asks the picker for files, not a folder"
+    );
+
+    app.home_paths_chosen(id, &[still.clone(), clip.clone()])
+        .expect("the chosen files are added");
+
+    assert!(
+        root.join("Tomb/media/still.webp").is_file(),
+        "a still is converted to WebP in the campaign's media folder"
+    );
+    assert!(
+        root.join("Tomb/media/intro.mp4").is_file(),
+        "the video is copied unchanged"
+    );
+    assert!(
+        !root.join("Tomb/media/Chapter 1/still.webp").exists(),
+        "the open folder is not the destination"
+    );
+    assert!(still.is_file() && clip.is_file(), "nothing is moved");
+    assert!(
+        app.media
+            .notice
+            .as_deref()
+            .is_some_and(|notice| notice.contains("Added 2")),
+        "the Media tab's own status line says what happened: {:?}",
+        app.media.notice
+    );
+}
+
+#[test]
 fn an_image_imports_into_the_open_campaign_by_copying_and_never_overwriting() {
     let directory = TempDir::new("import-image");
     let root = directory.path().join("campaigns");

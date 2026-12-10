@@ -808,6 +808,16 @@ impl Model {
                             model.app.library_error = Some(error);
                         }
                     }
+                    // A folder dialog never offers several paths; if a
+                    // platform ever answers with a list, the first is the
+                    // folder that was asked for.
+                    super::super::dialog::DialogOutcome::ChosenMany(paths) => {
+                        if let Some(path) = paths.first() {
+                            if let Err(error) = model.app.library_import_from(path) {
+                                model.app.library_error = Some(error);
+                            }
+                        }
+                    }
                     super::super::dialog::DialogOutcome::Cancelled => {}
                     super::super::dialog::DialogOutcome::Unavailable(reason) => {
                         model.app.library_error = Some(reason);
@@ -831,6 +841,13 @@ impl Model {
             model.update(cx, |model, cx| match outcome {
                 super::super::dialog::DialogOutcome::Chosen(path) => {
                     model.request_open_map(path, false, cx);
+                }
+                // A file dialog never offers several paths; the first is the
+                // map that was asked for if one ever does.
+                super::super::dialog::DialogOutcome::ChosenMany(paths) => {
+                    if let Some(path) = paths.into_iter().next() {
+                        model.request_open_map(path, false, cx);
+                    }
                 }
                 super::super::dialog::DialogOutcome::Cancelled => {}
                 super::super::dialog::DialogOutcome::Unavailable(reason) => {

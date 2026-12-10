@@ -17,6 +17,13 @@
 //! and an accent. Both must load, with the fields they did not know about
 //! taking their defaults, because a preference file is a convenience and a
 //! bad one must never stop the application.
+//!
+//! The accent is stored as a *choice*, not as the colour it happened to
+//! resolve to. `theme` means "wear the theme's own accent", which is what a
+//! fresh install shows and what makes the accent follow a theme change;
+//! `custom` keeps the colour the person picked, fitted to whatever theme is
+//! in front of it. An older file wrote only `"accent": "#rrggbb"`, which can
+//! only mean a custom colour.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -73,6 +80,36 @@ impl AccentColor {
     }
 }
 
+/// Where the accent comes from: the theme, or a colour the person picked.
+///
+/// The distinction is the choice, not the colour it resolves to today. A
+/// theme's own accent moves when the theme does; a custom one stays exactly
+/// as chosen (fitted for contrast on each theme) until the person picks
+/// another or resets to the theme's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum AccentChoice {
+    /// The theme's own primary, which follows every theme change.
+    #[default]
+    Theme,
+    /// A colour the person chose.
+    Custom(AccentColor),
+}
+
+impl AccentChoice {
+    /// The chosen colour, or `None` when the theme's own accent is in use.
+    pub fn custom(self) -> Option<AccentColor> {
+        match self {
+            Self::Theme => None,
+            Self::Custom(accent) => Some(accent),
+        }
+    }
+
+    /// Whether the accent follows the theme rather than a picked colour.
+    pub fn is_theme(self) -> bool {
+        matches!(self, Self::Theme)
+    }
+}
+
 /// How many recently used accents the settings screen remembers.
 ///
 /// The row wraps, so the count is also what keeps it from growing without
@@ -86,9 +123,8 @@ pub struct Appearance {
     /// The gpui-kit theme's registered name, so a named theme survives a
     /// restart as well as the Dark / Light pair does.
     pub theme: String,
-    /// `None` means the theme's own accent, which is what a fresh install
-    /// shows.
-    pub accent: Option<AccentColor>,
+    /// Whether the accent is the theme's own or a picked colour.
+    pub accent: AccentChoice,
     /// The accents last put into effect, newest first. Reset to the theme's
     /// own accent is not a colour and does not enter the list.
     pub recent_accents: Vec<AccentColor>,
@@ -103,7 +139,7 @@ impl Default for Appearance {
     fn default() -> Self {
         Self {
             theme: DEFAULT_THEME.to_string(),
-            accent: None,
+            accent: AccentChoice::Theme,
             recent_accents: Vec::new(),
             language: None,
         }
@@ -120,6 +156,12 @@ impl Appearance {
         self.recent_accents.insert(0, accent);
         self.recent_accents.truncate(RECENT_ACCENTS_MAX);
     }
+
+    /// The picked colour, or `None` while the theme's own accent is in use.
+    pub fn accent_color(&self) -> Option<AccentColor> {
+        self.accent.custom()
+    }
+
     /// The language the app should draw in: an explicit choice, else the
     /// system locale when it is one of the three, else English.
     pub fn resolved_language(&self) -> pw_i18n::Language {
@@ -139,10 +181,12 @@ impl Appearance {
 
     /// Parse a file that may be older, newer or damaged.
     ///
-    /// Unknown fields are ignored, a missing accent or language is `None`,
-    /// and a theme that is not a string falls back to the default. A file
-    /// from an older version therefore loads with the defaults it never
-    /// wrote.
+    /// Unknown fields are ignored, a missing accent or language is the
+    /// default, and a theme that is not a string falls back to the default. A
+    /// file from an older version therefore loads with the defaults it never
+    /// wrote. An `accent` string is the old writer's custom colour; an
+    /// `accent` object says which choice it is; anything else is the theme's
+    /// own.
     pub fn from_json(body: &str) -> Self {
         let Ok(value) = serde_json::from_str::<Value>(body) else {
             return Self::default();
@@ -157,8 +201,8 @@ impl Appearance {
             .to_string();
         let accent = object
             .and_then(|object| object.get("accent"))
-            .and_then(Value::as_str)
-            .and_then(AccentColor::parse);
+            .and_then(parse_accent)
+            .unwrap_or(AccentChoice::Theme);
         let recent_accents = object
             .and_then(|object| object.get("recent_accents"))
             .and_then(Value::as_array)
@@ -189,9 +233,7 @@ impl Appearance {
     pub fn to_json(&self) -> String {
         let mut object = serde_json::Map::new();
         object.insert("theme".to_string(), Value::String(self.theme.clone()));
-        if let Some(accent) = self.accent {
-            object.insert("accent".to_string(), Value::String(accent.to_hex()));
-        }
+        object.insert("accent".to_string(), accent_to_json(self.accent));
         if !self.recent_accents.is_empty() {
             object.insert(
                 "recent_accents".to_string(),
@@ -211,6 +253,46 @@ impl Appearance {
             "{}\n",
             serde_json::to_string_pretty(&body).expect("appearance is serialisable")
         )
+    }
+}
+
+/// The stored form of the accent choice.
+///
+/// An object rather than a bare string, because the hex alone cannot say
+/// whether it was a pick or the theme's own accent at the time.
+fn accent_to_json(choice: AccentChoice) -> Value {
+    let mut object = serde_json::Map::new();
+    match choice {
+        AccentChoice::Theme => {
+            object.insert("mode".to_string(), Value::String("theme".to_string()));
+        }
+        AccentChoice::Custom(accent) => {
+            object.insert("mode".to_string(), Value::String("custom".to_string()));
+            object.insert("hex".to_string(), Value::String(accent.to_hex()));
+        }
+    }
+    Value::Object(object)
+}
+
+/// Read either form: the object this writer writes, or the old bare hex.
+fn parse_accent(value: &Value) -> Option<AccentChoice> {
+    if let Some(text) = value.as_str() {
+        // The writer before the choice existed stored only the colour it
+        // resolved, so the only honest reading is "a custom colour".
+        return AccentColor::parse(text).map(AccentChoice::Custom);
+    }
+    let object = value.as_object()?;
+    let mode = object.get("mode")?.as_str()?.trim();
+    if mode.eq_ignore_ascii_case("custom") {
+        object
+            .get("hex")
+            .and_then(Value::as_str)
+            .and_then(AccentColor::parse)
+            .map(AccentChoice::Custom)
+    } else if mode.eq_ignore_ascii_case("theme") {
+        Some(AccentChoice::Theme)
+    } else {
+        None
     }
 }
 
@@ -277,11 +359,23 @@ impl crate::App {
     /// A chosen colour is remembered for the recent row; resetting to the
     /// theme's own accent is not a colour and leaves the row alone.
     pub fn set_accent(&mut self, accent: Option<AccentColor>) -> bool {
-        if self.appearance.accent == accent {
+        self.set_accent_choice(match accent {
+            Some(accent) => AccentChoice::Custom(accent),
+            None => AccentChoice::Theme,
+        })
+    }
+
+    /// Choose where the accent comes from: the theme, or a picked colour.
+    ///
+    /// The choice is what is stored, so "the theme's own" survives a restart
+    /// as itself and keeps following theme changes instead of freezing the
+    /// colour it resolved to once.
+    pub fn set_accent_choice(&mut self, choice: AccentChoice) -> bool {
+        if self.appearance.accent == choice {
             return false;
         }
-        self.appearance.accent = accent;
-        if let Some(accent) = accent {
+        self.appearance.accent = choice;
+        if let AccentChoice::Custom(accent) = choice {
             self.appearance.remember_accent(accent);
         }
         true
@@ -347,7 +441,7 @@ mod tests {
         let path = temporary("restart");
         let chosen = Appearance {
             theme: "Default Light".to_string(),
-            accent: Some(AccentColor::parse("#3B82F6").unwrap()),
+            accent: AccentChoice::Custom(AccentColor::parse("#3B82F6").unwrap()),
             recent_accents: vec![AccentColor::parse("#3B82F6").unwrap()],
             language: Some("es".to_string()),
         };
@@ -357,14 +451,57 @@ mod tests {
         // application uses on start, with no in-memory state carried over.
         let restored = load_appearance(&path);
         assert_eq!(restored.theme, "Default Light");
-        assert_eq!(restored.accent, Some(AccentColor::new(0x3b, 0x82, 0xf6)));
-        assert_eq!(restored.accent.unwrap().to_hex(), "#3b82f6");
+        assert_eq!(
+            restored.accent,
+            AccentChoice::Custom(AccentColor::new(0x3b, 0x82, 0xf6)),
+            "the custom choice survives, not just the colour"
+        );
         assert_eq!(restored.language.as_deref(), Some("es"));
         assert_eq!(
             restored.recent_accents,
             vec![AccentColor::new(0x3b, 0x82, 0xf6)],
             "the recent row survives too"
         );
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn the_theme_choice_survives_a_restart_as_following_the_theme() {
+        let path = temporary("follow");
+        let chosen = Appearance::default();
+        save_appearance(&path, &chosen).unwrap();
+
+        let restored = load_appearance(&path);
+        assert_eq!(
+            restored.accent,
+            AccentChoice::Theme,
+            "a restart keeps following the theme; it does not freeze today's colour"
+        );
+
+        // And the choice comes back from a picked colour to the theme's own.
+        let mut app = crate::App::new(crate::Args {
+            image: None,
+            grid: 70,
+            maps: Vec::new(),
+            player_view: false,
+            player_window: false,
+            token_image: None,
+            list_displays: false,
+            capture: None,
+            dump: None,
+            list_extensions: None,
+        });
+        app.appearance = restored;
+        assert!(app.set_accent_choice(AccentChoice::Custom(AccentColor::new(0x14, 0xb8, 0xa6))));
+        save_appearance(&path, &app.appearance).unwrap();
+        let picked = load_appearance(&path);
+        assert_eq!(
+            picked.accent,
+            AccentChoice::Custom(AccentColor::new(0x14, 0xb8, 0xa6))
+        );
+        assert!(app.set_accent(None));
+        save_appearance(&path, &app.appearance).unwrap();
+        assert_eq!(load_appearance(&path).accent, AccentChoice::Theme);
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 
@@ -416,16 +553,32 @@ mod tests {
     }
 
     #[test]
-    fn a_config_written_before_the_accent_existed_loads_with_the_default() {
+    fn a_config_written_before_the_choice_existed_loads_as_a_custom_colour() {
         let path = temporary("older");
         // The older writer knew a theme and nothing else.
         std::fs::write(&path, "{\"theme\":\"Default Light\"}\n").unwrap();
         let restored = load_appearance(&path);
         assert_eq!(restored.theme, "Default Light");
-        assert_eq!(restored.accent, None, "an absent accent is the theme's own");
+        assert_eq!(
+            restored.accent,
+            AccentChoice::Theme,
+            "an absent accent is the theme's own"
+        );
         assert_eq!(
             restored.language, None,
             "an absent language follows the system"
+        );
+
+        // The accent-era writer stored the resolved hex as a bare string.
+        std::fs::write(
+            &path,
+            "{\"theme\":\"Default Light\",\"accent\":\"#3B82F6\"}\n",
+        )
+        .unwrap();
+        assert_eq!(
+            load_appearance(&path).accent,
+            AccentChoice::Custom(AccentColor::new(0x3b, 0x82, 0xf6)),
+            "a bare hex from an older build can only have been a picked colour"
         );
 
         // Even a file from before the theme field existed is not fatal.
@@ -443,32 +596,55 @@ mod tests {
             r##"{"accent":"#12345"}"##,
             r#"{"accent":42}"#,
             r#"{"accent":""}"#,
+            r#"{"accent":{"mode":"custom"}}"#,
+            r#"{"accent":{"mode":"solar"}}"#,
+            r#"{"accent":{}}"#,
         ] {
             let parsed = Appearance::from_json(body);
-            assert_eq!(parsed.accent, None, "{body}");
+            assert_eq!(parsed.accent, AccentChoice::Theme, "{body}");
         }
         assert_eq!(
             Appearance::from_json(r##"{"accent":"#f80"}"##).accent,
-            Some(AccentColor::new(0xff, 0x88, 0x00))
+            AccentChoice::Custom(AccentColor::new(0xff, 0x88, 0x00))
+        );
+        assert_eq!(
+            Appearance::from_json(r##"{"accent":{"mode":"custom","hex":"#10b981"}}"##).accent,
+            AccentChoice::Custom(AccentColor::new(0x10, 0xb9, 0x81))
+        );
+        assert_eq!(
+            Appearance::from_json(r##"{"accent":{"mode":"theme"}}"##).accent,
+            AccentChoice::Theme
         );
     }
 
     #[test]
-    fn the_file_is_readable_json_with_the_accent_as_hex() {
+    fn the_file_is_readable_json_with_the_choice_and_its_colour() {
         let text = Appearance {
             theme: "Default Dark".to_string(),
-            accent: Some(AccentColor::new(0x10, 0xb9, 0x81)),
+            accent: AccentChoice::Custom(AccentColor::new(0x10, 0xb9, 0x81)),
             recent_accents: vec![AccentColor::new(0x10, 0xb9, 0x81)],
             language: None,
         }
         .to_json();
         assert!(text.contains("\"theme\": \"Default Dark\""));
-        assert!(text.contains("\"accent\": \"#10b981\""));
+        assert!(text.contains("\"mode\": \"custom\""));
+        assert!(text.contains("\"hex\": \"#10b981\""));
         assert!(!text.contains("language"));
         assert!(text.ends_with('\n'));
         assert_eq!(
             Appearance::from_json(&text).accent,
-            Some(AccentColor::new(0x10, 0xb9, 0x81))
+            AccentChoice::Custom(AccentColor::new(0x10, 0xb9, 0x81))
+        );
+
+        let theme_text = Appearance::default().to_json();
+        assert!(
+            theme_text.contains("\"mode\": \"theme\""),
+            "the theme's own accent is written as a choice, not omitted"
+        );
+        assert!(!theme_text.contains("hex"));
+        assert_eq!(
+            Appearance::from_json(&theme_text).accent,
+            AccentChoice::Theme
         );
     }
 }

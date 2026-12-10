@@ -3,9 +3,9 @@
 //! Folders come first, then the pictures, animations and video. The layout is
 //! rows or preview cards; the breadcrumb walks back up; a drag files an item
 //! into a folder; the right-click menu acts on the row under the pointer.
-//! Import copies a folder's media into the campaign without moving or
-//! overwriting anything (the store's rule), and a still becomes a lossless
-//! WebP on the way in.
+//! Add media copies the files the person chooses into the campaign without
+//! moving or overwriting anything (the store's rule), and a still becomes a
+//! lossless WebP on the way in.
 //!
 //! Nothing here scans or writes a file: the state and the rules are
 //! [`crate::MediaState`] and `pw_store::media`; this module draws them.
@@ -120,7 +120,7 @@ impl DmView {
         list.into_any_element()
     }
 
-    /// Import, new folder and the layout pair.
+    /// Add media, new folder and the layout pair.
     fn home_media_header(
         &self,
         model: &Entity<Model>,

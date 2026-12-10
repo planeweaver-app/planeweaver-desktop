@@ -271,6 +271,11 @@ impl Model {
                             }
                         }
                     }
+                    super::dialog::DialogOutcome::ChosenMany(paths) => {
+                        if let Err(error) = model.app.home_paths_chosen(id, &paths) {
+                            eprintln!("planeweaver: the chosen media was not added: {error}");
+                        }
+                    }
                     super::dialog::DialogOutcome::Cancelled => model.app.home_path_cancelled(id),
                     super::dialog::DialogOutcome::Unavailable(reason) => {
                         model.app.home_path_unavailable(id, &reason)

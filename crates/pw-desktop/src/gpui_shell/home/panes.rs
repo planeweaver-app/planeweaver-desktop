@@ -25,6 +25,74 @@ struct CampaignLine {
     icon: Option<PathBuf>,
 }
 
+/// The surfaces and inks of one rail row.
+///
+/// Selection and hover are two different facts and must read as two
+/// different rows: the selected row is a filled, bordered slot with the
+/// open dot; the hovered row is a lighter tint with raised ink and no
+/// border. Both are tinted from the theme's own primary over the rail's
+/// background, so the pair works on every shipped theme rather than on the
+/// two decks that happen to have a visible `muted` difference.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct CampaignRowStyle {
+    pub surface: Hsla,
+    pub border: Hsla,
+    pub ink: Hsla,
+    pub meta_ink: Hsla,
+}
+
+/// Blend `accent` over `surface`, so a tint is a real colour in both decks.
+fn tint(surface: Hsla, accent: Hsla, amount: f32) -> Hsla {
+    let from = Rgba::from(surface);
+    let to = Rgba::from(accent);
+    Hsla::from(Rgba {
+        r: from.r + (to.r - from.r) * amount,
+        g: from.g + (to.g - from.g) * amount,
+        b: from.b + (to.b - from.b) * amount,
+        a: 1.0,
+    })
+}
+
+/// The style of a rail row in its selection, hover and focus states.
+pub(crate) fn campaign_row_style(
+    theme: &Theme,
+    selected: bool,
+    hovered: bool,
+    focused: bool,
+) -> CampaignRowStyle {
+    // Selection is the strongest tint and the only one with an edge; hover
+    // is a lighter tint with raised ink. Resting rows are the rail's own
+    // ground with the quiet meta ink. The row the keyboard is on deepens the
+    // selection tint, so focus is visible without moving a single pixel.
+    let amount = if focused {
+        0.24
+    } else if selected {
+        0.18
+    } else if hovered {
+        0.08
+    } else {
+        0.0
+    };
+    let surface = tint(theme.background, theme.primary, amount);
+    let lit = selected || hovered;
+    CampaignRowStyle {
+        surface,
+        // The 1 px border is always there so focus or selection never moves
+        // the list's rhythm; resting, it is the row's own ground.
+        border: if focused || selected {
+            theme.primary
+        } else {
+            theme.background
+        },
+        ink: theme.foreground,
+        meta_ink: if lit {
+            theme.foreground
+        } else {
+            theme.muted_foreground
+        },
+    }
+}
+
 /// One map card of the open campaign.
 struct MapLine {
     /// The map's place in the flat, ordered list the keyboard moves through.
@@ -1987,46 +2055,48 @@ impl DmView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let model = self.model.clone();
-        let hover_model = self.model.clone();
         let row_focus = self.focus.clone();
         let open = snapshot.opened == Some(index) && !campaign.missing;
         let selected = !campaign.missing && snapshot.selection == index;
         let focused = selected && snapshot.focus == HomeFocus::Campaigns;
-        // Selection is a fact about which campaign the rail points at, so it
-        // is drawn whether or not the rail has the keyboard. Hover lifts the
-        // edge to the primary border, the same edge focus uses.
-        let hover_border = cx.theme().primary;
-        // The border is always one pixel so a focused row does not change
-        // the list's rhythm; unfocused, it is the row's own ground. Hover
-        // lifts the edge rather than the fill, because the muted fill under
-        // 11 px secondary ink is below 4.5:1 in the light theme.
-        let resting_border = if selected {
-            cx.theme().primary
+        let hovered = !campaign.missing && self.campaign_hover == Some(index) && !selected;
+        // Selection and hover are two different facts, so they are two
+        // different surfaces and inks: the selected row is the filled,
+        // bordered slot (with the open dot as its marker); the hovered row
+        // is a lighter tint with raised ink and no edge. The pointer does
+        // not move the selection any more, or the row under it would always
+        // be wearing the selected treatment.
+        let style = campaign_row_style(cx.theme(), selected, hovered, focused);
+        let resting_border = if open && !selected {
+            cx.theme().muted
+        } else {
+            style.border
+        };
+        let resting_surface = if selected || hovered {
+            style.surface
         } else if open {
             cx.theme().muted
         } else {
-            cx.theme().background
+            style.surface
+        };
+        let icon_ink = if open || selected {
+            cx.theme().primary
+        } else {
+            cx.theme().muted_foreground
+        };
+        // The open row keeps its second line readable on the quiet fill it
+        // wears when the rail points somewhere else.
+        let meta_ink = if open {
+            cx.theme().foreground
+        } else {
+            style.meta_ink
         };
         let (icon, icon_color) = if campaign.missing {
             ("icons/triangle-alert.svg", cx.theme().warning)
         } else {
             match campaign.kind {
-                pw_store::library::CampaignKind::Campaign => (
-                    "icons/book-open.svg",
-                    if open {
-                        cx.theme().primary
-                    } else {
-                        cx.theme().muted_foreground
-                    },
-                ),
-                pw_store::library::CampaignKind::LooseFolder => (
-                    "icons/folder.svg",
-                    if open {
-                        cx.theme().primary
-                    } else {
-                        cx.theme().muted_foreground
-                    },
-                ),
+                pw_store::library::CampaignKind::Campaign => ("icons/book-open.svg", icon_ink),
+                pw_store::library::CampaignKind::LooseFolder => ("icons/folder.svg", icon_ink),
             }
         };
         let icon_image = campaign
@@ -2086,17 +2156,9 @@ impl DmView {
             .gap(px(10.0))
             .px(px(10.0))
             .rounded(px(8.0))
-            .bg(if open || selected {
-                cx.theme().muted
-            } else {
-                cx.theme().background
-            })
+            .bg(resting_surface)
             .border_1()
-            .border_color(if focused {
-                cx.theme().primary
-            } else {
-                resting_border
-            })
+            .border_color(resting_border)
             .role(gpui_kit::Role::Button)
             .aria_label(label)
             .aria_description(description)
@@ -2116,7 +2178,7 @@ impl DmView {
                             .text_color(if campaign.missing {
                                 cx.theme().muted_foreground
                             } else {
-                                cx.theme().foreground
+                                style.ink
                             })
                             .truncate()
                             .child(campaign.name.clone()),
@@ -2144,11 +2206,7 @@ impl DmView {
                                     .id(("pw-home-campaign-meta", index))
                                     .min_w_0()
                                     .text_size(px(11.0))
-                                    .text_color(if open {
-                                        cx.theme().foreground
-                                    } else {
-                                        cx.theme().muted_foreground
-                                    })
+                                    .text_color(meta_ink)
                                     .truncate()
                                     .tooltip(text_tooltip(campaign.meta.clone()))
                                     .child(campaign.meta.clone()),
@@ -2212,7 +2270,6 @@ impl DmView {
             row = row
                 .child(more)
                 .cursor_pointer()
-                .hover(move |style| style.border_color(hover_border))
                 // A right-click on the row is the row's own menu, at the
                 // pointer, and never the campaign's press.
                 .on_mouse_down(MouseButton::Right, move |event, _, cx| {
@@ -2223,16 +2280,22 @@ impl DmView {
                         cx.notify();
                     });
                 });
-            // The pointer previews the campaign in the pane beside the list;
-            // only a press opens it.
+            // The pointer marks the row it is over; only a press opens it.
+            // It does not move the selection, because then the selected and
+            // hovered treatments could never be told apart.
+            let hover_view = cx.entity();
             row = row
-                .on_hover(move |hovered, _, cx| {
-                    if *hovered {
-                        hover_model.update(cx, |model, cx| {
-                            model.app.home_select_campaign(index);
-                            cx.notify();
-                        });
+                .on_hover(move |is_over, _, cx| {
+                    if !is_over && hover_view.read(cx).campaign_hover != Some(index) {
+                        return;
                     }
+                    hover_view.update(cx, |view, cx| {
+                        let next = is_over.then_some(index);
+                        if view.campaign_hover != next {
+                            view.campaign_hover = next;
+                            cx.notify();
+                        }
+                    });
                 })
                 .on_click(move |_, window, cx| {
                     model.update(cx, |model, cx| {
@@ -5099,6 +5162,76 @@ mod formatting_tests {
         assert_eq!(initials("Rowan"), "R");
         assert_eq!(initials("The Hollow King"), "TK");
         assert_eq!(initials("  "), "");
+    }
+}
+
+#[cfg(test)]
+mod rail_tests {
+    use super::*;
+    use gpui_kit::TestAppContext;
+
+    #[::core::prelude::v1::test]
+    fn selected_and_hovered_are_two_visible_states_on_both_decks() {
+        let app_cx = TestAppContext::single();
+        app_cx.update(gpui_kit::init);
+        app_cx.update(|cx| {
+            let _ = crate::gpui_shell::chrome::load_shipped_themes(cx);
+            for name in ["Default Dark", "Default Light"] {
+                let config = ThemeRegistry::global(cx)
+                    .themes()
+                    .get(name)
+                    .cloned()
+                    .unwrap_or_else(|| panic!("{name} is registered"));
+                Theme::update(cx, |theme| theme.apply_config(&config));
+                Theme::update(cx, crate::gpui_shell::chrome::apply_product_theme_style);
+                let theme = cx.theme().clone();
+
+                let selected = campaign_row_style(&theme, true, false, false);
+                let hovered = campaign_row_style(&theme, false, true, false);
+                let focused = campaign_row_style(&theme, true, false, true);
+                let resting = campaign_row_style(&theme, false, false, false);
+
+                // Selected and hovered are two different surfaces, not one
+                // fill and one border: the eye can tell which row the rail
+                // points at while the pointer is over another.
+                assert!(
+                    contrast_ratio(selected.surface, hovered.surface) >= 1.15,
+                    "{name}: selected {:?} and hovered {:?} are too close",
+                    selected.surface,
+                    hovered.surface
+                );
+                assert!(
+                    contrast_ratio(selected.surface, resting.surface) >= 1.2,
+                    "{name}: the selected row has no visible fill"
+                );
+                assert!(
+                    contrast_ratio(focused.surface, selected.surface) >= 1.05,
+                    "{name}: focus must deepen the selection, not repeat it"
+                );
+                assert_eq!(selected.border, theme.primary, "{name}: the marker");
+                assert_eq!(focused.border, theme.primary);
+                assert_ne!(
+                    selected.border, hovered.border,
+                    "{name}: only the selected row carries the edge"
+                );
+
+                // The ink on both surfaces keeps 4.5:1; the old muted fill
+                // was the reason hover never lifted it.
+                for (state, style) in [
+                    ("selected", selected),
+                    ("hovered", hovered),
+                    ("resting", resting),
+                ] {
+                    for (line, ink) in [("name", style.ink), ("meta", style.meta_ink)] {
+                        let ratio = contrast_ratio(ink, style.surface);
+                        assert!(
+                            ratio >= 4.5,
+                            "{name} {state} {line}: {ratio:.2}:1 on its surface"
+                        );
+                    }
+                }
+            }
+        });
     }
 }
 

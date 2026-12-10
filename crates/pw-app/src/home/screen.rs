@@ -948,7 +948,7 @@ impl App {
                     .clone()
                     .ok_or_else(|| pw_i18n::t("media.error.no_campaign").to_string())
                     .and_then(|_| self.media_import_from(path));
-                self.finish_home_action(result)
+                self.finish_media_import(result)
             }
             PathTarget::OpenMap => self.home_open_path(path),
             PathTarget::CampaignIcon(index) => {
@@ -964,6 +964,47 @@ impl App {
                 self.finish_home_action(result)
             }
         }
+    }
+
+    /// Finish the request with the files the media picker returned.
+    ///
+    /// This is the "Add media" half of the same dialog machinery: the picker
+    /// offers several media files at once, each is validated with the same
+    /// rule the typed fallback uses, and the store copies them (stills
+    /// become WebP) into the campaign's media folder. An empty answer is a
+    /// cancellation, not a notice about zero files.
+    pub fn home_paths_chosen(&mut self, id: u64, paths: &[PathBuf]) -> Result<(), String> {
+        let request = {
+            let Some(home) = self.home.as_mut() else {
+                return Err("the start screen is not showing".to_string());
+            };
+            let Some(request) = home.take_path(id) else {
+                return Ok(());
+            };
+            request
+        };
+        if request.target != PathTarget::ImportMedia {
+            return Err(pw_i18n::t("home.error.path_unusable").to_string());
+        }
+        if paths.is_empty() {
+            return Ok(());
+        }
+        for path in paths {
+            if let Err(error) = path::check_path(request.kind, path) {
+                if let Some(home) = self.home.as_mut() {
+                    home.reject_path(request, path, error.clone());
+                }
+                return Err(error);
+            }
+        }
+        let sources: Vec<PathBuf> = paths.to_vec();
+        let result = self
+            .media
+            .campaign
+            .clone()
+            .ok_or_else(|| pw_i18n::t("media.error.no_campaign").to_string())
+            .and_then(|_| self.media_import_sources(&sources));
+        self.finish_media_import(result)
     }
 
     /// Take an OpenMap dialog result for the shell to load in the
@@ -1092,6 +1133,18 @@ impl App {
         if let Some(home) = self.home.as_mut() {
             home.error = Some(error);
         }
+    }
+
+    /// Report an Add media result where the Media tab draws it.
+    ///
+    /// The tab reads the media state's own notice and error, not the start
+    /// screen's: an import that fails must say so in the tab the person is
+    /// looking at, and one that works must show the store's counts.
+    fn finish_media_import(&mut self, result: Result<String, String>) -> Result<(), String> {
+        if let Err(error) = &result {
+            self.media.error = Some(error.clone());
+        }
+        self.finish_home_action(result)
     }
 
     /// Open a map by path and become the editor; a failure stays on the

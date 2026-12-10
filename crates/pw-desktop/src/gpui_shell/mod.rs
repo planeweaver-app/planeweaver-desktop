@@ -116,6 +116,9 @@
 //!   its brush controls.
 //! * `PLANEWEAVER_GPUI_RAIL=open` expands the tool dock before the first
 //!   frame, for its screenshot; the product default is collapsed.
+//! * `PLANEWEAVER_GPUI_HOME_HOVER=N` marks the Nth campaign row as the one
+//!   under the pointer before the first frame, so a picture can show the
+//!   rail's selected and hovered states side by side.
 //! * `PLANEWEAVER_GPUI_THEME=light` starts on the light theme; the product
 //!   default is dark.
 //! * `PLANEWEAVER_DUMP_SIZE=WxH` with `--dump` sets the size of the
@@ -349,7 +352,7 @@ fn install_theme(cx: &mut App) {
         .and_then(|hex| chrome::hsla_from_hex(&hex))
         .or_else(|| {
             appearance
-                .accent
+                .accent_color()
                 .and_then(|accent| chrome::hsla_from_hex(&accent.to_hex()))
         });
     if let Some(accent) = accent {

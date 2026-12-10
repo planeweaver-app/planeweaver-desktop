@@ -271,7 +271,7 @@ impl DmView {
         row.into_any_element()
     }
 
-    /// Import and new folder, beside the folder being shown.
+    /// Add media and new folder, beside the folder being shown.
     fn media_actions(&self, model: &Entity<Model>, _cx: &mut Context<Self>) -> AnyElement {
         let import_model = model.clone();
         let import = Button::new("pw-media-import")
@@ -566,12 +566,14 @@ pub(crate) fn media_kind_label(kind: MediaKind) -> String {
 }
 
 impl Model {
-    /// Open the system folder dialog and copy its media into the campaign.
+    /// Open the system file picker and add the media it returns.
     ///
-    /// The dialog runs off the frame thread; the store does the copy and the
-    /// conversion on this thread afterwards, and the panel's status row says
-    /// what happened. A folder that is not the DM's choice to make is never
-    /// walked recursively.
+    /// The action is about the files the person chooses, not about whatever
+    /// folder is on screen: the picker offers several pictures, GIFs or
+    /// video files, and the store copies each one into the campaign's media
+    /// library (a still becomes WebP; nothing is moved or overwritten). The
+    /// dialog runs off the frame thread; the copy and the conversion run on
+    /// this thread afterwards, and the panel's status row says what happened.
     pub(crate) fn open_media_add_dialog(&mut self, cx: &mut Context<Self>) {
         let start = self
             .app
@@ -588,6 +590,13 @@ impl Model {
                 .await;
             model.update(cx, |model, cx| {
                 match outcome {
+                    super::super::dialog::DialogOutcome::ChosenMany(paths) => {
+                        if let Err(error) = model.app.media_import_sources(&paths) {
+                            model.app.media.error = Some(error);
+                        }
+                    }
+                    // The typed fallback and the older single-file answer
+                    // still name one path at a time.
                     super::super::dialog::DialogOutcome::Chosen(path) => {
                         if let Err(error) = model.app.media_import_from(&path) {
                             model.app.media.error = Some(error);

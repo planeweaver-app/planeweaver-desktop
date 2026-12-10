@@ -94,6 +94,13 @@ pub(crate) struct DmView {
     pub(crate) home_scroll: ScrollHandle,
     /// The start screen's campaign list scroll, for the same reason.
     pub(crate) home_campaign_scroll: ScrollHandle,
+    /// The campaign row the pointer is over, if any.
+    ///
+    /// Hover is a drawing state of its own: the pointer marks the row it is
+    /// over without moving the selection, so a DM can see the difference
+    /// between "this is the campaign the rail points at" and "the pointer is
+    /// on this one".
+    pub(crate) campaign_hover: Option<usize>,
     /// The no-campaign pane's scroll, when the recent sections make it taller
     /// than the window.
     pub(crate) home_welcome_scroll: ScrollHandle,
@@ -297,13 +304,10 @@ impl DmView {
             ColorPickerState::new(window, cx)
                 .default_value(hsla_from_token_color(TokenColor::LIGHT))
         });
-        let initial_accent = model
-            .read(cx)
-            .app
-            .appearance
-            .accent
-            .and_then(|accent| hsla_from_hex(&accent.to_hex()))
-            .unwrap_or_else(|| cx.theme().primary);
+        let initial_accent = {
+            let model = model.read(cx);
+            effective_accent(cx.theme(), model.app.appearance.accent).0
+        };
         let accent_picker =
             cx.new(|cx| ColorPickerState::new(window, cx).default_value(initial_accent));
         let initial_ping = model
@@ -822,6 +826,9 @@ impl DmView {
             home_modal_shown: None,
             home_scroll: ScrollHandle::new(),
             home_campaign_scroll: ScrollHandle::new(),
+            campaign_hover: std::env::var("PLANEWEAVER_GPUI_HOME_HOVER")
+                .ok()
+                .and_then(|value| value.parse().ok()),
             home_welcome_scroll: ScrollHandle::new(),
             panel_scroll: ScrollHandle::new(),
             notes_map_scroll: ScrollHandle::new(),
@@ -986,17 +993,6 @@ impl DmView {
             };
             let picker = self.ping_color_picker.clone();
             picker.update(cx, |state, cx| state.set_value(ping, window, cx));
-            let accent = {
-                let model = self.model.read(cx);
-                model
-                    .app
-                    .appearance
-                    .accent
-                    .and_then(|accent| hsla_from_hex(&accent.to_hex()))
-                    .unwrap_or_else(|| cx.theme().primary)
-            };
-            let picker = self.accent_picker.clone();
-            picker.update(cx, |state, cx| state.set_value(accent, window, cx));
             // Proof hook: a screenshot of a field being edited. It puts the
             // text in and focuses the field, once, as the panel opens. Off
             // unless asked for, like the other hooks.
@@ -1009,6 +1005,27 @@ impl DmView {
                 self.set_input_value(&input, text, window, cx);
                 let handle = input.read(cx).focus_handle(cx);
                 window.focus(&handle, cx);
+            }
+        }
+        if panel == Some(Panel::Settings) {
+            // The accent is the theme's own unless a colour was picked, so a
+            // theme change moves it. The picker and its hex must show the
+            // colour the deck is actually wearing; `set_value` emits no
+            // change (the picker did not cause it) and the comparison keeps
+            // this from asking for a frame every frame. An open picker is
+            // left alone so a slider under the pointer is not rewritten
+            // mid-drag.
+            let effective = {
+                let model = self.model.read(cx);
+                effective_accent(cx.theme(), model.app.appearance.accent).0
+            };
+            let picker = self.accent_picker.clone();
+            let needs_sync = {
+                let state = picker.read(cx);
+                !state.is_open() && state.value() != Some(effective)
+            };
+            if needs_sync {
+                picker.update(cx, |state, cx| state.set_value(effective, window, cx));
             }
         }
         // Proof hook: a screenshot of a long panel can start below the first

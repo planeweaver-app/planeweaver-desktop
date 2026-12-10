@@ -24,10 +24,23 @@ use crate::{PathKind, PathRequest};
 pub(crate) enum DialogOutcome {
     /// A path was chosen.
     Chosen(PathBuf),
+    /// Several media files were chosen at once. The picker offers multiple
+    /// selection where the platform supports it; a platform that only offers
+    /// one file answers with a single path in this list.
+    ChosenMany(Vec<PathBuf>),
     /// The person dismissed the dialog.
     Cancelled,
     /// No dialog could be opened; the reason is shown in the UI.
     Unavailable(String),
+}
+
+/// Every extension the media library reads, for the add-media filter.
+fn media_extensions() -> Vec<&'static str> {
+    let mut extensions = Vec::new();
+    extensions.extend_from_slice(pw_store::media::IMAGE_EXTENSIONS);
+    extensions.extend_from_slice(pw_store::media::ANIMATION_EXTENSIONS);
+    extensions.extend_from_slice(pw_store::media::VIDEO_EXTENSIONS);
+    extensions
 }
 
 /// Open the system dialog for `request` and wait for its answer.
@@ -42,19 +55,31 @@ pub(crate) fn choose(request: &PathRequest) -> DialogOutcome {
     let mut dialog = rfd::FileDialog::new()
         .set_title(request.title())
         .set_directory(&request.start);
-    if request.kind == PathKind::MapFile {
-        dialog = dialog.add_filter(
-            pw_i18n::t("dialog.filter.map_images"),
-            pw_store::library::IMAGE_EXTENSIONS,
-        );
-    }
-    let picked = match request.kind {
-        PathKind::Folder => dialog.pick_folder(),
-        PathKind::MapFile => dialog.pick_file(),
-    };
-    match picked {
-        Some(path) => DialogOutcome::Chosen(path),
-        None => DialogOutcome::Cancelled,
+    match request.kind {
+        PathKind::Folder => match dialog.pick_folder() {
+            Some(path) => DialogOutcome::Chosen(path),
+            None => DialogOutcome::Cancelled,
+        },
+        PathKind::MapFile => {
+            dialog = dialog.add_filter(
+                pw_i18n::t("dialog.filter.map_images"),
+                pw_store::library::IMAGE_EXTENSIONS,
+            );
+            match dialog.pick_file() {
+                Some(path) => DialogOutcome::Chosen(path),
+                None => DialogOutcome::Cancelled,
+            }
+        }
+        PathKind::MediaFiles => {
+            // One dialog, many files: the add-media action is about the
+            // pictures and clips the person chooses, not about a folder.
+            let extensions = media_extensions();
+            dialog = dialog.add_filter(pw_i18n::t("dialog.filter.media"), &extensions);
+            match dialog.pick_files() {
+                Some(paths) if !paths.is_empty() => DialogOutcome::ChosenMany(paths),
+                _ => DialogOutcome::Cancelled,
+            }
+        }
     }
 }
 

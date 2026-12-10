@@ -78,6 +78,10 @@ pub(crate) fn theme_failures() -> &'static [(String, String)] {
 /// the accent is applied again after every theme change as well as after an
 /// accent change. The boundary pass runs last and may leave the ring alone,
 /// because the fitted accent already clears 3:1.
+///
+/// While the accent follows the theme, nothing is painted over the config:
+/// its own primary is the accent, and it changes with the theme by
+/// construction.
 pub(crate) fn apply_appearance_to_theme(cx: &mut App, appearance: &pw_app::Appearance) {
     let named = ThemeRegistry::global(cx)
         .themes()
@@ -88,12 +92,34 @@ pub(crate) fn apply_appearance_to_theme(cx: &mut App, appearance: &pw_app::Appea
     }
     Theme::update(cx, apply_product_theme_style);
     let accent = appearance
-        .accent
+        .accent_color()
         .and_then(|accent| hsla_from_hex(&accent.to_hex()));
     Theme::update(cx, |theme| {
         apply_accent(theme, accent);
     });
     Theme::update(cx, apply_boundary_tokens);
+}
+
+/// The accent the theme is wearing, and the fit that produced it.
+///
+/// The theme's own accent is used exactly as the theme defines it. A picked
+/// colour is fitted in the theme's own space; when no lightness can satisfy
+/// the contrast rules the theme's own accent stays, which is what Settings
+/// reports as a refusal.
+pub(crate) fn effective_accent(
+    theme: &Theme,
+    choice: pw_app::AccentChoice,
+) -> (Hsla, Option<AccentFit>) {
+    match choice {
+        pw_app::AccentChoice::Theme => (theme.primary, None),
+        pw_app::AccentChoice::Custom(accent) => {
+            let requested = hsla_from_hex(&accent.to_hex()).unwrap_or(theme.primary);
+            match fit_accent(theme, requested) {
+                Some(fit) => (fit.accent, Some(fit)),
+                None => (theme.primary, None),
+            }
+        }
+    }
 }
 
 /// Persist the appearance and repaint the chrome from it.
@@ -333,6 +359,8 @@ fn language_menu(
                 let name = pw_i18n::t_for(language, language_name_key(language)).to_string();
                 let model = model.clone();
                 let open = content_open.clone();
+                // The row is the language's own name and the menu's active
+                // marker (the selected fill); there is no icon per item.
                 let mut row = Button::new(("pw-language-option", index))
                     .w_full()
                     .h(px(30.0))
@@ -343,18 +371,6 @@ fn language_menu(
                             .w_full()
                             .flex()
                             .items_center()
-                            .gap(px(8.0))
-                            .child(
-                                Icon::default()
-                                    .path("icons/check.svg")
-                                    .w(px(13.0))
-                                    .h(px(13.0))
-                                    .text_color(if selected {
-                                        cx.theme().primary_foreground
-                                    } else {
-                                        cx.theme().muted_foreground
-                                    }),
-                            )
                             .child(chrome_text(name.clone())),
                     )
                     .tooltip(pw_i18n::t_args(
@@ -453,22 +469,20 @@ impl DmView {
     /// The accent: the picker, its hex value, the way back to the theme's
     /// own, and the colours that were used recently.
     ///
-    /// The hex label and the swatches show the colour after fitting, not the
-    /// raw pick, so what a person reads is what the deck will wear. The line
-    /// under the control says which happened: used exactly, moved for
+    /// The picker and the hex label show the colour the deck is wearing now.
+    /// While the accent follows the theme that is the theme's own primary,
+    /// so both move with a theme change; a picked colour is fitted for
+    /// contrast and the hex reads the fitted value. The line under the
+    /// control says which happened: the theme's own, used exactly, moved for
     /// contrast, or refused. With no history yet, the row offers the
     /// theme-tested suggestions instead of pretending they were used.
     fn accent_selector(&self, model: &Entity<Model>, cx: &mut Context<Self>) -> AnyElement {
-        let current = model.read(cx).app.appearance.accent;
+        let choice = model.read(cx).app.appearance.accent;
         let theme = cx.theme().clone();
-        let requested = current
-            .and_then(|accent| hsla_from_hex(&accent.to_hex()))
-            .unwrap_or(theme.primary);
-        let fit = fit_accent(&theme, requested);
-        let effective = fit.map(|fit| fit.accent).unwrap_or(requested);
+        let (effective, fit) = effective_accent(&theme, choice);
         let hex = hex_from_hsla(effective);
 
-        let custom = ColorPicker::new(&self.accent_picker)
+        let picker = ColorPicker::new(&self.accent_picker)
             .w(px(36.0))
             .accessibility_label(pw_i18n::t("settings.accent.custom.label"))
             .into_any_element();
@@ -489,7 +503,7 @@ impl DmView {
         let reset = Button::new("pw-accent-reset")
             .ghost()
             .h(px(30.0))
-            .disabled(current.is_none())
+            .disabled(choice.is_theme())
             .icon(
                 Icon::default()
                     .path("icons/rotate-ccw.svg")
@@ -502,7 +516,7 @@ impl DmView {
             .accessibility_label(pw_i18n::t("settings.accent.reset.label"))
             .on_click(move |_, window, cx| {
                 commit_appearance(cx, &model_for_reset, |app| {
-                    app.set_accent(None);
+                    app.set_accent_choice(pw_app::AccentChoice::Theme);
                 });
                 let base = cx.theme().primary;
                 picker_for_reset.update(cx, |state, cx| state.set_value(base, window, cx));
@@ -531,7 +545,7 @@ impl DmView {
             let label_colour = accent_fit
                 .map(|fit| fit.foreground)
                 .unwrap_or(theme.primary_foreground);
-            let selected = current == Some(accent);
+            let selected = choice == pw_app::AccentChoice::Custom(accent);
             let name = accent.to_hex();
             let model_for_swatch = model.clone();
             let picker_for_swatch = self.accent_picker.clone();
@@ -594,9 +608,11 @@ impl DmView {
             )
             .child(swatches);
 
-        let note = match (current, fit) {
-            (None, _) => pw_i18n::t("settings.accent.using_theme").to_string(),
-            (Some(_), Some(fit)) if !fit.adjusted => pw_i18n::t_args(
+        let note = match (choice, fit) {
+            (pw_app::AccentChoice::Theme, _) => {
+                pw_i18n::t("settings.accent.using_theme").to_string()
+            }
+            (pw_app::AccentChoice::Custom(_), Some(fit)) if !fit.adjusted => pw_i18n::t_args(
                 "settings.accent.used",
                 &[
                     ("colour", &hex_from_hsla(fit.accent)),
@@ -610,14 +626,14 @@ impl DmView {
                     ),
                 ],
             ),
-            (Some(_), Some(fit)) => pw_i18n::t_args(
+            (pw_app::AccentChoice::Custom(_), Some(fit)) => pw_i18n::t_args(
                 "settings.accent.adjusted",
                 &[
                     ("applied", &hex_from_hsla(fit.accent)),
                     ("requested", &hex_from_hsla(fit.requested)),
                 ],
             ),
-            (Some(accent), None) => {
+            (pw_app::AccentChoice::Custom(accent), None) => {
                 pw_i18n::t_args("settings.accent.refused", &[("colour", &accent.to_hex())])
             }
         };
@@ -632,7 +648,7 @@ impl DmView {
                     .flex_wrap()
                     .items_center()
                     .gap(px(10.0))
-                    .child(custom)
+                    .child(picker)
                     .child(hex_label)
                     .child(reset),
             )
@@ -1607,6 +1623,76 @@ mod tests {
         draw(cx);
         assert!(open.get(), "Enter on the focused trigger opens the menu");
         assert!(cx.debug_bounds("pw-theme-menu").is_some());
+    }
+
+    #[::core::prelude::v1::test]
+    fn the_accent_follows_the_theme_unless_a_colour_was_picked() {
+        let app_cx = TestAppContext::single();
+        app_cx.update(gpui_kit::init);
+        app_cx.update(|cx| {
+            let _ = load_shipped_themes(cx);
+
+            // The default choice is the theme's own: the accent is the
+            // config's primary and it moves when the theme does.
+            let mut appearance = pw_app::Appearance::default();
+            apply_appearance_to_theme(cx, &appearance);
+            let dark = effective_accent(cx.theme(), appearance.accent).0;
+            assert_eq!(dark, cx.theme().primary, "the theme's own accent is used");
+            assert_eq!(Theme::global(cx).theme_name().as_ref(), "Default Dark");
+
+            appearance.theme = "Default Light".to_string();
+            apply_appearance_to_theme(cx, &appearance);
+            let light = effective_accent(cx.theme(), appearance.accent).0;
+            assert_eq!(light, cx.theme().primary);
+            assert_ne!(
+                hex_from_hsla(light),
+                hex_from_hsla(dark),
+                "the accent followed the theme change"
+            );
+            assert_eq!(Theme::global(cx).theme_name().as_ref(), "Default Light");
+
+            // A picked colour is the choice and stays it; each theme wears
+            // its own fitting of the same hue.
+            let accent = pw_app::AccentColor::parse("#8b5cf6").unwrap();
+            appearance.accent = pw_app::AccentChoice::Custom(accent);
+            appearance.theme = "Default Dark".to_string();
+            apply_appearance_to_theme(cx, &appearance);
+            let (dark_pick, dark_fit) = effective_accent(cx.theme(), appearance.accent);
+            assert!(dark_fit.is_some(), "a preset fits the dark deck");
+            assert_eq!(cx.theme().primary, dark_pick, "the pick is worn");
+
+            appearance.theme = "Default Light".to_string();
+            apply_appearance_to_theme(cx, &appearance);
+            let (light_pick, light_fit) = effective_accent(cx.theme(), appearance.accent);
+            assert!(light_fit.is_some());
+            assert_eq!(cx.theme().primary, light_pick);
+            assert_eq!(
+                appearance.accent,
+                pw_app::AccentChoice::Custom(accent),
+                "the choice survives the theme change, not a resolved colour"
+            );
+            assert!(
+                (light_pick.h - dark_pick.h).abs() < 0.001,
+                "the same hue is fitted on both decks"
+            );
+
+            // Reset returns to following the theme, not to the colour it
+            // happened to show before the reset.
+            appearance.accent = pw_app::AccentChoice::Theme;
+            apply_appearance_to_theme(cx, &appearance);
+            let reset = effective_accent(cx.theme(), appearance.accent).0;
+            assert_eq!(reset, cx.theme().primary);
+            let fresh = pw_app::Appearance {
+                theme: "Default Light".to_string(),
+                ..pw_app::Appearance::default()
+            };
+            apply_appearance_to_theme(cx, &fresh);
+            assert_eq!(
+                hex_from_hsla(reset),
+                hex_from_hsla(effective_accent(cx.theme(), fresh.accent).0),
+                "the reset accent is the light theme's own"
+            );
+        });
     }
 
     #[::core::prelude::v1::test]

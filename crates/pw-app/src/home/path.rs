@@ -17,6 +17,9 @@ pub enum PathKind {
     Folder,
     /// One image file, filtered to the formats the application reads.
     MapFile,
+    /// One or more media files: pictures, GIFs and video for the campaign's
+    /// media library.
+    MediaFiles,
 }
 
 impl PathKind {
@@ -25,6 +28,7 @@ impl PathKind {
         match self {
             Self::Folder => pw_i18n::t("path.title.folder"),
             Self::MapFile => pw_i18n::t("path.title.map_image"),
+            Self::MediaFiles => pw_i18n::t("path.title.media_files"),
         }
     }
 }
@@ -40,8 +44,8 @@ pub enum PathTarget {
     ImportImageNewCampaign,
     /// Copy one chosen image into the open campaign's maps folder.
     ImportImageIntoOpened,
-    /// Copy a chosen folder's pictures, animations and video into the open
-    /// campaign's media folder.
+    /// Copy the media files the person chooses into the open campaign's
+    /// media folder.
     ImportMedia,
     /// Remember the chosen folder in the new-campaign form.
     CampaignFormMaps,
@@ -64,6 +68,7 @@ impl PathTarget {
             | Self::ImportImageIntoOpened
             | Self::CampaignIcon(_)
             | Self::CharacterAvatar => PathKind::MapFile,
+            Self::ImportMedia => PathKind::MediaFiles,
             _ => PathKind::Folder,
         }
     }
@@ -75,7 +80,7 @@ impl PathTarget {
             Self::ImportIntoCampaign(_) => pw_i18n::t("path.title.maps_folder"),
             Self::ImportImageNewCampaign => pw_i18n::t("path.title.start_campaign"),
             Self::ImportImageIntoOpened => pw_i18n::t("path.title.copy_in"),
-            Self::ImportMedia => pw_i18n::t("path.title.media_folder"),
+            Self::ImportMedia => pw_i18n::t("path.title.media_files"),
             Self::CampaignFormMaps => pw_i18n::t("path.title.campaign_maps"),
             Self::LibraryRoot => pw_i18n::t("path.title.library_root"),
             Self::OpenMap => pw_i18n::t("path.title.map_image"),
@@ -214,6 +219,15 @@ pub(crate) fn check_path(kind: PathKind, path: &Path) -> Result<(), String> {
             "path.error.not_image",
             &[("path", &path.display().to_string())],
         )),
+        // The dialog picks individual files, but the typed fallback may name
+        // a folder: a DM pasting a path should not have to list every file
+        // in it.
+        PathKind::MediaFiles if path.is_file() && pw_store::media::is_media_path(path) => Ok(()),
+        PathKind::MediaFiles if path.is_dir() => Ok(()),
+        PathKind::MediaFiles => Err(pw_i18n::t_args(
+            "path.error.not_media",
+            &[("path", &path.display().to_string())],
+        )),
     }
 }
 
@@ -275,6 +289,35 @@ mod tests {
         assert!(check_path(PathKind::Folder, &directory.path().join("gone"))
             .unwrap_err()
             .contains("does not exist"));
+    }
+
+    #[test]
+    fn a_media_target_takes_several_files_or_the_typed_folder() {
+        assert_eq!(PathTarget::ImportMedia.kind(), PathKind::MediaFiles);
+        assert!(!PathTarget::ImportMedia.title().is_empty());
+
+        let directory = TempDir::new("media");
+        let picture = directory.path().join("tavern.png");
+        std::fs::write(&picture, b"not decoded by this test").unwrap();
+        let clip = directory.path().join("intro.mp4");
+        std::fs::write(&clip, b"not decoded by this test").unwrap();
+        let notes = directory.path().join("notes.txt");
+        std::fs::write(&notes, b"not media").unwrap();
+        let folder = directory.path().join("Chapter 1");
+        std::fs::create_dir_all(&folder).unwrap();
+
+        assert!(check_path(PathKind::MediaFiles, &picture).is_ok());
+        assert!(
+            check_path(PathKind::MediaFiles, &clip).is_ok(),
+            "video is media too"
+        );
+        assert!(
+            check_path(PathKind::MediaFiles, &folder).is_ok(),
+            "the typed fallback may name a folder"
+        );
+        assert!(check_path(PathKind::MediaFiles, &notes)
+            .unwrap_err()
+            .contains("not an image, GIF or video"));
     }
 
     #[test]
