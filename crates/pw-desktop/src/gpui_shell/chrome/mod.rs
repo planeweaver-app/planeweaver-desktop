@@ -194,6 +194,25 @@ pub(crate) fn contrast_ratio(a: Hsla, b: Hsla) -> f32 {
     (lighter + 0.05) / (darker + 0.05)
 }
 
+/// The highest-contrast candidate against `background`.
+///
+/// Used where a control's fill is a theme token that is not guaranteed to
+/// keep the token's matching foreground legible: the Share control's danger
+/// fill is a translucent red, so its icon is measured against the composited
+/// fill instead of the raw colour.
+pub(crate) fn readable_ink(background: Hsla, candidates: [Hsla; 4]) -> Hsla {
+    let mut best = candidates[0];
+    let mut best_ratio = contrast_ratio(best, background);
+    for candidate in candidates.into_iter().skip(1) {
+        let ratio = contrast_ratio(candidate, background);
+        if ratio > best_ratio {
+            best = candidate;
+            best_ratio = ratio;
+        }
+    }
+    best
+}
+
 /// The lightest boundary ink the theme's own foreground can give: the first
 /// blend of it into the popover that clears 3:1.
 ///

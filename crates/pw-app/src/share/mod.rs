@@ -198,10 +198,6 @@ pub struct ShareState {
     pub screens_note: Option<String>,
     /// The background receiver search.
     pub discovery: Discovery,
-    /// The address field's text.
-    pub cast_address: String,
-    /// Addresses that have worked before, most recent first.
-    pub recent_addresses: Vec<String>,
     /// A sentence the picker shows about the last action.
     pub notice: Option<String>,
     /// The kind of share the shell last observed. Derived from liveness.
@@ -225,8 +221,6 @@ impl Default for ShareState {
             screens: Vec::new(),
             screens_note: None,
             discovery: Discovery::NotStarted,
-            cast_address: String::new(),
-            recent_addresses: Vec::new(),
             notice: None,
             active: None,
             screen_alive: false,
@@ -299,19 +293,6 @@ impl ShareState {
         true
     }
 
-    /// Add an address that worked, most recent first, without duplicates.
-    pub fn remember_address(&mut self, address: &str) -> bool {
-        let address = address.trim();
-        if address.is_empty() {
-            return false;
-        }
-        let before = self.recent_addresses.clone();
-        self.recent_addresses.retain(|seen| seen != address);
-        self.recent_addresses.insert(0, address.to_string());
-        self.recent_addresses.truncate(6);
-        self.recent_addresses != before
-    }
-
     /// Install the platform's policy and its screen list.
     pub fn configure(
         &mut self,
@@ -336,8 +317,6 @@ pub struct DestinationList {
     pub last: Option<ShareDestination>,
     pub screens: Vec<ScreenTarget>,
     pub receivers: Vec<CastTarget>,
-    /// Addresses that worked before and discovery does not list now.
-    pub recent: Vec<CastTarget>,
 }
 
 /// Build the picker's rows from the state, without touching the network.
@@ -364,32 +343,10 @@ pub fn destination_list(state: &ShareState) -> DestinationList {
         .filter(|target| Some(target.address.as_str()) != last_cast)
         .cloned()
         .collect();
-    let mut recent = Vec::new();
-    for address in &state.recent_addresses {
-        if Some(address.as_str()) == last_cast {
-            continue;
-        }
-        if state
-            .discovery
-            .receivers()
-            .iter()
-            .any(|target| &target.address == address)
-        {
-            continue;
-        }
-        if recent
-            .iter()
-            .any(|target: &CastTarget| &target.address == address)
-        {
-            continue;
-        }
-        recent.push(CastTarget::at_address(address));
-    }
     DestinationList {
         last,
         screens,
         receivers,
-        recent,
     }
 }
 
@@ -440,20 +397,6 @@ mod tests {
     }
 
     #[test]
-    fn an_address_is_remembered_once_at_the_front() {
-        let mut share = ShareState::default();
-        assert!(share.remember_address("192.168.1.51"));
-        assert!(share.remember_address("192.168.1.60"));
-        assert!(share.remember_address("192.168.1.51"));
-        assert_eq!(
-            share.recent_addresses,
-            vec!["192.168.1.51".to_string(), "192.168.1.60".to_string()]
-        );
-        assert!(!share.remember_address("192.168.1.51"));
-        assert!(!share.remember_address("  "));
-    }
-
-    #[test]
     fn the_picker_lists_screens_and_receivers_together_and_last_used_first() {
         let mut share = ShareState::default();
         share.configure(
@@ -468,18 +411,11 @@ mod tests {
             CastTarget::new("Smart Projector", "192.168.1.51", CastKind::Cast),
             CastTarget::new("Salón", "192.168.1.12", CastKind::Cast),
         ]);
-        share.recent_addresses = vec!["192.168.1.51".to_string(), "192.168.1.60".to_string()];
-
         // With no last destination, every destination appears once.
         let all = destination_list(&share);
         assert_eq!(all.last, None);
         assert_eq!(all.screens.len(), 2);
         assert_eq!(all.receivers.len(), 2);
-        assert_eq!(
-            all.recent,
-            vec![CastTarget::at_address("192.168.1.60")],
-            "an address discovery already lists is not repeated"
-        );
 
         // A remembered receiver comes first and is not repeated below.
         share.last_destination = Some(ShareDestination::Cast(CastTarget::new(
@@ -495,11 +431,6 @@ mod tests {
         assert_eq!(remembered.screens.len(), 2, "screens are still listed");
         assert_eq!(remembered.receivers.len(), 1);
         assert_eq!(remembered.receivers[0].address, "192.168.1.12");
-        assert_eq!(
-            remembered.recent,
-            vec![CastTarget::at_address("192.168.1.60")],
-            "the remembered address is not repeated; the other saved one still is"
-        );
     }
 
     #[test]

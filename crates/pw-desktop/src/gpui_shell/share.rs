@@ -15,8 +15,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use pw_app::share::{
-    parse_discovery, share_policy, validate_address, CastTarget, Discovery, Placement, Platform,
-    ScreenTarget, ShareDestination, ShareEnded,
+    parse_discovery, share_policy, CastTarget, Discovery, Placement, Platform, ScreenTarget,
+    ShareDestination, ShareEnded,
 };
 
 /// The shell's share state: what the panel does not need to know.
@@ -429,7 +429,6 @@ impl Model {
                 ));
                 self.app
                     .share_remember_destination(ShareDestination::Cast(target.clone()));
-                self.app.share_remember_address(&target.address);
                 self.watch_cast(cx);
             }
             Err(error) => {
@@ -446,17 +445,6 @@ impl Model {
         }
         self.refresh_liveness(cx);
         cx.notify();
-    }
-
-    /// Cast to a typed address.
-    pub(crate) fn share_cast_address(&mut self, text: &str, cx: &mut Context<Self>) {
-        match validate_address(text) {
-            Ok(address) => self.share_cast(CastTarget::at_address(&address), cx),
-            Err(error) => {
-                self.app.share.notice = Some(error.to_string());
-                cx.notify();
-            }
-        }
     }
 
     /// Stop the players' window and/or the cast, then close the panel.

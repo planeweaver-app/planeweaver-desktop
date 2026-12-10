@@ -203,14 +203,14 @@ stay out of the way; otherwise the keys below still work. A drag that started
 on the map and ended over the chrome still finishes there, so the stroke is
 published and saved.
 
-Maps and Tokens are right-hand sheets: 380 px wide, 16 px in from the window
-edge, 14 px radius, fully opaque, because no text sits on translucency. Their
-header is an icon, a sentence-case title, a one-line purpose and a close
-button. Settings is a full-window screen of its own, and Share is a popover
-under its own control, not a sheet: Maps or Tokens can stay open beside it,
-and closing either surface leaves the other where it was. The corner chrome moves left of
-a sheet rather than being buried, and the view switch centres on the remaining
-map stage.
+Maps, Tokens and document Settings are right-hand sheets: 380 px wide, 16 px
+in from the window edge, 14 px radius, fully opaque, because no text sits on
+translucency. Their header is an icon, a sentence-case title, a one-line
+purpose and a close button. The global Settings screen on the start screen is
+a full-window mode. Share is a popover under its own control, not a sheet:
+any of those sheets can stay open beside it, and closing either surface
+leaves the other where it was. The corner chrome moves left of a sheet rather
+than being buried, and the view switch centres on the remaining map stage.
 
 `PLANEWEAVER_DUMP_SIZE=1280x720` is honoured **only with `--dump`**: it sizes
 the offscreen picture instead of using 1280x720. Without `--dump` the variable
@@ -320,6 +320,8 @@ never written into a map or a session.
 
 The control is truthful. It reads **Sharing** exactly while the players'
 window exists or the casting child process is alive, and **Share** otherwise.
+Its cast mark and word take the highest-contrast foreground token against the
+button's composited fill, so the sharing tint stays legible in both themes.
 A window the compositor closed, or a cast whose process ended, changes the
 word without anyone pressing Stop. The control always opens the picker; while
 a share is live the picker shows the live destination and a fixed danger
@@ -327,10 +329,10 @@ a share is live the picker shows the live destination and a fixed danger
 There is one share at a time: choosing any destination stops the current one
 first, and the picker says which one it stopped.
 
-Share is a floating card, not a mode. Opening it does not close Maps or
-Tokens, and closing a sheet does not close the picker. Settings is a
-full-window screen, so opening it closes the picker instead of hiding it
-behind the screen. While a share is live, a press on the map paints without
+Share is a floating card, not a mode. Opening it does not close Maps, Tokens
+or document Settings, and closing a sheet does not close the picker. The
+global Settings screen on the start screen is a full-window mode, so opening
+it closes the picker instead of hiding it behind the screen. While a share is live, a press on the map paints without
 dismissing the card, so the DM can keep working with the cast's progress in
 view. Without a live share, a press
 on the map dismisses the picker and reaches the map in the same gesture.
@@ -364,9 +366,11 @@ the background, whether or not a screen is also listed. The picker shows
 is explained as a normal state — on many networks mDNS/SSDP multicast is
 blocked — and never raised as a dialog.
 
-Because that is the common case, the picker always offers an address field and
-lists addresses that have connected before. A receiver named by address is the
-path that works. Starting a cast spawns
+There is no typed-address fallback in the picker and no list of addresses that
+worked before: discovery is the only way it lists a receiver. On a network
+that blocks multicast the picker explains the empty result and offers **Search
+again**; the cast tool's own by-address path is unchanged. Starting a cast
+spawns
 
 ```
 planeweaver-cast --map <map path> --session <session path> --cast <address-or-name>
@@ -386,7 +390,7 @@ writes the session once first, so the first frame is current.
 
 #### Where the Share preferences live
 
-The last destination and the remembered addresses are one small JSON file:
+The last destination is one small JSON file:
 
 | Platform | Path |
 | --- | --- |
@@ -396,7 +400,8 @@ The last destination and the remembered addresses are one small JSON file:
 
 `PLANEWEAVER_PREFERENCES` overrides the whole path. A missing or damaged file
 falls back to the defaults; it never stops the application. A file written
-before the picker (with a `tab`) still keeps its remembered addresses.
+before the picker (with a `tab` or remembered addresses) still opens; those
+fields are ignored.
 
 The **Viewport** tool (key `5`) draws the players' frame on the DM's map as a
 rectangle in the `PlayerView`'s own rotation. Drag inside it to move it, drag a
@@ -569,7 +574,7 @@ or a `tokens/` directory with no images.
 ## Settings
 
 `,`, or the **Settings** button in the bottom-right navigation, opens the
-full-window Settings screen:
+document's Settings sheet:
 
 * every theme gpui-kit ships, listed by name (the default pair and all 36
   themes from gpui-kit's `themes/` directory), not just the registered pair;

@@ -23,19 +23,14 @@ use super::{CastKind, CastTarget, ScreenTarget, ShareDestination};
 pub struct SharePreferences {
     /// The destination last used: a screen or a receiver.
     pub last_destination: Option<ShareDestination>,
-    /// Addresses that have connected before, most recent first.
-    pub recent_addresses: Vec<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
 struct Wire {
     #[serde(default)]
     last_destination: Option<WireDestination>,
-    #[serde(default)]
-    recent_addresses: Option<Vec<String>>,
     /// The tab an older build wrote. It is read and ignored, so a file from
-    /// before the picker keeps its remembered addresses instead of being
-    /// thrown away.
+    /// before the picker still opens.
     #[serde(default)]
     #[allow(dead_code)]
     tab: Option<String>,
@@ -102,17 +97,7 @@ impl SharePreferences {
                     Some(ShareDestination::Cast(CastTarget::new(name, address, kind)))
                 }
             });
-        let recent_addresses = wire
-            .recent_addresses
-            .unwrap_or_default()
-            .into_iter()
-            .map(|address| address.trim().to_string())
-            .filter(|address| !address.is_empty())
-            .collect();
-        Self {
-            last_destination,
-            recent_addresses,
-        }
+        Self { last_destination }
     }
 
     /// The exact bytes written to disk.
@@ -138,7 +123,6 @@ impl SharePreferences {
                 });
         let body = serde_json::json!({
             "last_destination": last_destination,
-            "recent_addresses": self.recent_addresses,
         });
         format!(
             "{}\n",
@@ -235,7 +219,6 @@ mod tests {
                 "192.168.1.51",
                 CastKind::Cast,
             ))),
-            recent_addresses: vec!["192.168.1.51".to_string()],
         };
         save_preferences(&path, &preferences).unwrap();
         let restored = load_preferences(&path);
@@ -248,7 +231,6 @@ mod tests {
         let path = temporary("screen");
         let preferences = SharePreferences {
             last_destination: Some(ShareDestination::Screen(ScreenTarget::new("DP-3", "DP-3"))),
-            recent_addresses: Vec::new(),
         };
         save_preferences(&path, &preferences).unwrap();
         assert_eq!(load_preferences(&path), preferences);
@@ -263,17 +245,16 @@ mod tests {
         assert_eq!(load_preferences(&path), SharePreferences::default());
         std::fs::write(
             &path,
-            r#"{"last_destination":{"type":"screen","id":"  ","label":"x"},"recent_addresses":[" 1.2.3.4 ",""]}"#,
+            r#"{"last_destination":{"type":"screen","id":"  ","label":"x"}}"#,
         )
         .unwrap();
         let parsed = load_preferences(&path);
         assert_eq!(parsed.last_destination, None);
-        assert_eq!(parsed.recent_addresses, vec!["1.2.3.4".to_string()]);
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 
     #[test]
-    fn an_older_file_keeps_its_addresses_and_ignores_its_tab() {
+    fn an_older_file_with_addresses_still_opens() {
         let path = temporary("older");
         std::fs::write(
             &path,
@@ -282,7 +263,6 @@ mod tests {
         .unwrap();
         let parsed = load_preferences(&path);
         assert_eq!(parsed.last_destination, None);
-        assert_eq!(parsed.recent_addresses, vec!["192.168.1.51".to_string()]);
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 
@@ -294,7 +274,6 @@ mod tests {
                 "192.168.1.12",
                 CastKind::Cast,
             ))),
-            recent_addresses: vec![],
         }
         .to_json();
         assert!(text.contains("\"last_destination\""));

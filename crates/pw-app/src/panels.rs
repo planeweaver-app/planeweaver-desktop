@@ -485,15 +485,7 @@ impl App {
         }
     }
 
-    /// Remember an address that connected, so the picker can offer it again.
-    pub fn share_remember_address(&mut self, address: &str) {
-        if self.share.remember_address(address) {
-            self.save_share_preferences();
-        }
-    }
-
-    /// Write the last destination and the remembered addresses to the
-    /// preferences file.
+    /// Write the last destination to the preferences file.
     ///
     /// This is a per-user convenience, not document state: nothing here
     /// touches the map or its session. A failure is a line in the log, not
@@ -504,7 +496,6 @@ impl App {
         };
         let preferences = SharePreferences {
             last_destination: self.share.last_destination.clone(),
-            recent_addresses: self.share.recent_addresses.clone(),
         };
         if let Err(error) = crate::share::preferences::save_preferences(&path, &preferences) {
             eprintln!(

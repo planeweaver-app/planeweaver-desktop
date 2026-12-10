@@ -354,7 +354,7 @@ impl DmView {
         row.into_any_element()
     }
 
-    /// The Share / Stop sharing control, under the glance pill.
+    /// The Share / Sharing control, under the glance pill.
     pub(crate) fn share_control(&self, model: &Entity<Model>, cx: &App) -> AnyElement {
         let layout = self.hud_layout(cx);
         let (sharing, open, label) = {
@@ -365,24 +365,13 @@ impl DmView {
                 model.app.share.button_label(),
             )
         };
-        let icon_color = if sharing {
-            cx.theme().danger_foreground
-        } else if open {
-            cx.theme().secondary_foreground
-        } else {
-            cx.theme().primary_foreground
-        };
+        let ink = share_control_ink(cx.theme(), sharing, open);
         let model = model.clone();
         let mut button = Button::new("pw-share-control")
             .w(px(layout.share.width))
             .h(px(layout.share.height))
-            .selected(sharing || open)
-            .icon(
-                Icon::default()
-                    .path("icons/cast.svg")
-                    .text_color(icon_color),
-            )
-            .child(chrome_text(label))
+            .icon(Icon::default().path("icons/cast.svg").text_color(ink))
+            .child(chrome_text(label).text_color(ink))
             .tooltip(if sharing {
                 pw_i18n::t("chrome.share.live_tooltip")
             } else if open {
@@ -406,14 +395,64 @@ impl DmView {
             .top(px(layout.share.y))
             .w(px(layout.share.width))
             .h(px(layout.share.height))
+            .rounded(px(8.0))
+            .overflow_hidden()
+            .bg(cx.theme().background)
             .child(button.w_full().h_full())
             .into_any_element()
     }
 }
 
+/// The ink the Share control's icon and word wear on the button's own fill.
+///
+/// The theme's matching foreground is not always legible on its own button
+/// fill: Default Dark's danger foreground is a dark red on a light red, and
+/// Default Light's danger foreground is white on red. This picks the
+/// highest-contrast token from the theme's own foreground family against the
+/// fill the button will paint, so every theme gets a legible cast mark
+/// without a hand-kept colour.
+fn share_control_ink(theme: &Theme, sharing: bool, open: bool) -> Hsla {
+    let (fill, candidates): (Hsla, [Hsla; 4]) = if sharing {
+        (
+            theme.button_danger,
+            [
+                theme.button_danger_foreground,
+                theme.foreground,
+                theme.primary_foreground,
+                theme.background,
+            ],
+        )
+    } else if open {
+        (
+            theme.button_secondary,
+            [
+                theme.button_secondary_foreground,
+                theme.foreground,
+                theme.background,
+                theme.primary_foreground,
+            ],
+        )
+    } else {
+        (
+            theme.button_primary,
+            [
+                theme.button_primary_foreground,
+                theme.foreground,
+                theme.background,
+                theme.primary_foreground,
+            ],
+        )
+    };
+    // The button's danger and secondary fills are translucent by design. The
+    // control sits on an opaque background strip, so this is the colour the
+    // icon actually sits on, whatever the map underneath is.
+    readable_ink(theme.background.blend(fill), candidates)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gpui_kit::component::ThemeMode;
     use gpui_kit::{size, TestAppContext};
 
     struct TextProbe;
@@ -590,6 +629,34 @@ mod tests {
                 "a second press on active DM view did not fall through to Players"
             );
         }
+    }
+
+    #[::core::prelude::v1::test]
+    fn the_share_control_ink_is_legible_in_every_state_and_theme() {
+        let app_cx = TestAppContext::single();
+        app_cx.update(gpui_kit::init);
+        app_cx.update(|cx| {
+            for mode in [ThemeMode::Dark, ThemeMode::Light] {
+                Theme::change(mode, None, cx);
+                for (sharing, open) in [(false, false), (false, true), (true, false)] {
+                    let theme = cx.theme();
+                    let ink = share_control_ink(theme, sharing, open);
+                    let fill = if sharing {
+                        theme.button_danger
+                    } else if open {
+                        theme.button_secondary
+                    } else {
+                        theme.button_primary
+                    };
+                    let background = theme.background.blend(fill);
+                    let ratio = contrast_ratio(ink, background);
+                    assert!(
+                        ratio >= 4.5,
+                        "{mode:?} sharing={sharing} open={open}: {ratio:.2}:1"
+                    );
+                }
+            }
+        });
     }
 
     #[::core::prelude::v1::test]

@@ -451,7 +451,6 @@ impl App {
             players_revision: 0,
             share: ShareState {
                 last_destination: saved.last_destination.clone(),
-                recent_addresses: saved.recent_addresses.clone(),
                 ..ShareState::default()
             },
             preferences,
@@ -621,17 +620,12 @@ mod tests {
             let mut first = App::new_with_preferences(args(), Some(path.clone()));
             assert_eq!(first.share.last_destination, None);
             first.share_remember_destination(destination.clone());
-            first.share_remember_address("192.168.1.51");
         }
 
-        // A second construction is a restart: the destination and the address
-        // come from the small per-user file, not from the map or the session.
+        // A second construction is a restart: the destination comes from the
+        // small per-user file, not from the map or the session.
         let second = App::new_with_preferences(args(), Some(path.clone()));
         assert_eq!(second.share.last_destination, Some(destination));
-        assert_eq!(
-            second.share.recent_addresses,
-            vec!["192.168.1.51".to_string()]
-        );
         let _ = std::fs::remove_dir_all(&directory);
     }
 }

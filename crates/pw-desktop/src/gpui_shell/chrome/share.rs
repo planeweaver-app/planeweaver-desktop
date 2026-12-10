@@ -116,7 +116,6 @@ impl DmView {
         body = body.child(self.destination_group(model, &list, sharing, cx));
         body = body.child(self.screens_group(model, &list, cx));
         body = body.child(self.network_group(model, &list, cx));
-        body = body.child(self.address_group(model, cx));
 
         div()
             .absolute()
@@ -157,6 +156,16 @@ impl DmView {
                     // long scroll: a live share is always one press from
                     // stopping, at every height.
                     let stop_model = model.clone();
+                    let theme = cx.theme();
+                    let stop_ink = readable_ink(
+                        theme.popover.blend(theme.button_danger),
+                        [
+                            theme.button_danger_foreground,
+                            theme.foreground,
+                            theme.background,
+                            theme.primary_foreground,
+                        ],
+                    );
                     let stop = Button::new("pw-share-stop")
                         .danger()
                         .w_full()
@@ -164,9 +173,10 @@ impl DmView {
                             Icon::default()
                                 .path("icons/square.svg")
                                 .w(px(13.0))
-                                .h(px(13.0)),
+                                .h(px(13.0))
+                                .text_color(stop_ink),
                         )
-                        .child(chrome_text(pw_i18n::t("share.button.stop")))
+                        .child(chrome_text(pw_i18n::t("share.button.stop")).text_color(stop_ink))
                         .tooltip(pw_i18n::t("chrome.share.stop_tooltip"))
                         .accessibility_label(pw_i18n::t("share.button.stop"))
                         .on_click(move |_, _, cx| {
@@ -276,7 +286,7 @@ impl DmView {
         )
     }
 
-    /// The receivers on the network, and the addresses that worked before.
+    /// The receivers discovery found on the network.
     fn network_group(&self, model: &Entity<Model>, list: &DestinationList, cx: &App) -> AnyElement {
         let (tool, discovery) = {
             let model = model.read(cx);
@@ -340,22 +350,6 @@ impl DmView {
                 content = content.child(hint(&discovery.summary(), cx));
             }
         }
-        if !list.recent.is_empty() {
-            content = content.child(
-                div()
-                    .pt(px(4.0))
-                    .child(section_label(pw_i18n::t("chrome.share.recent"), cx)),
-            );
-            content = content.child(destination_rows(
-                model,
-                list.recent
-                    .iter()
-                    .cloned()
-                    .map(|target| (ShareDestination::Cast(target), false, true, None)),
-                "pw-share-recent",
-                cx,
-            ));
-        }
         content = content.child(hint(pw_i18n::t("chrome.share.tool_reads_disk"), cx));
         div()
             .flex()
@@ -366,47 +360,6 @@ impl DmView {
             .child(header)
             .child(content)
             .into_any_element()
-    }
-
-    /// A receiver named by address: the path that works when multicast does
-    /// not.
-    fn address_group(&self, model: &Entity<Model>, cx: &App) -> AnyElement {
-        let has_tool = model.read(cx).share.tool.is_some();
-        if !has_tool {
-            return div().into_any_element();
-        }
-        let address_model = model.clone();
-        let content = div()
-            .flex()
-            .flex_col()
-            .w_full()
-            .min_w_0()
-            .gap(px(8.0))
-            .child(
-                Field::new()
-                    .label(pw_i18n::t("chrome.share.receiver_address"))
-                    .description(pw_i18n::t("chrome.share.receiver_example"))
-                    .child(Input::new(&self.cast_address_input))
-                    .w_full(),
-            )
-            .child(
-                Button::new("pw-share-cast-address")
-                    .outline()
-                    .w_full()
-                    .child(chrome_text(pw_i18n::t("chrome.share.cast_address")))
-                    .on_click(move |_, _, cx| {
-                        address_model.update(cx, |model, cx| {
-                            let address = model.app.share.cast_address.clone();
-                            model.share_cast_address(&address, cx);
-                        });
-                    }),
-            )
-            .child(hint(pw_i18n::t("chrome.share.multicast_hint"), cx));
-        panel_section(
-            pw_i18n::t("chrome.share.by_address"),
-            content.into_any_element(),
-            cx,
-        )
     }
 }
 
