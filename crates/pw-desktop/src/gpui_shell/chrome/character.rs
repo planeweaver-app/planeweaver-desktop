@@ -481,6 +481,7 @@ impl DmView {
             .flex_col()
             .gap(px(2.0))
             .id("pw-character-rail")
+            .overflow_y_scroll()
             .role(gpui_kit::Role::List)
             .aria_label(pw_i18n::t("character.rail.aria"));
 
