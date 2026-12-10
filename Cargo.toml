@@ -22,13 +22,13 @@ homepage = "https://github.com/planeweaver-app/planeweaver-desktop"
 # tools/dev/gitconfig rewrites this URL to ../core; nothing in this file
 # changes.
 [workspace.dependencies]
-pw-core = { package = "planeweaver-core", git = "https://github.com/planeweaver-app/planeweaver-core", rev = "7c8a4863115fc19a244f7e93e10f55e8419faa92" }
-pw-viewer = { package = "planeweaver-viewer", git = "https://github.com/planeweaver-app/planeweaver-core", rev = "7c8a4863115fc19a244f7e93e10f55e8419faa92" }
-pw-render = { package = "planeweaver-render", git = "https://github.com/planeweaver-app/planeweaver-core", rev = "7c8a4863115fc19a244f7e93e10f55e8419faa92" }
-pw-store = { package = "planeweaver-store", git = "https://github.com/planeweaver-app/planeweaver-core", rev = "7c8a4863115fc19a244f7e93e10f55e8419faa92" }
-pw-extension-api = { package = "planeweaver-extension-api", git = "https://github.com/planeweaver-app/planeweaver-core", rev = "7c8a4863115fc19a244f7e93e10f55e8419faa92" }
-pw-extension-host = { package = "planeweaver-extension-host", git = "https://github.com/planeweaver-app/planeweaver-core", rev = "7c8a4863115fc19a244f7e93e10f55e8419faa92" }
-pw-backend-client = { package = "planeweaver-backend-client", git = "https://github.com/planeweaver-app/planeweaver-core", rev = "7c8a4863115fc19a244f7e93e10f55e8419faa92" }
+pw-core = { package = "planeweaver-core", git = "https://github.com/planeweaver-app/planeweaver-core", rev = "7c2c26ba655dd0ebbffb9ce481515c29addff90c" }
+pw-viewer = { package = "planeweaver-viewer", git = "https://github.com/planeweaver-app/planeweaver-core", rev = "7c2c26ba655dd0ebbffb9ce481515c29addff90c" }
+pw-render = { package = "planeweaver-render", git = "https://github.com/planeweaver-app/planeweaver-core", rev = "7c2c26ba655dd0ebbffb9ce481515c29addff90c" }
+pw-store = { package = "planeweaver-store", git = "https://github.com/planeweaver-app/planeweaver-core", rev = "7c2c26ba655dd0ebbffb9ce481515c29addff90c" }
+pw-extension-api = { package = "planeweaver-extension-api", git = "https://github.com/planeweaver-app/planeweaver-core", rev = "7c2c26ba655dd0ebbffb9ce481515c29addff90c" }
+pw-extension-host = { package = "planeweaver-extension-host", git = "https://github.com/planeweaver-app/planeweaver-core", rev = "7c2c26ba655dd0ebbffb9ce481515c29addff90c" }
+pw-backend-client = { package = "planeweaver-backend-client", git = "https://github.com/planeweaver-app/planeweaver-core", rev = "7c2c26ba655dd0ebbffb9ce481515c29addff90c" }
 
 pw-app = { path = "crates/pw-app" }
 pw-capture = { path = "crates/pw-capture" }
