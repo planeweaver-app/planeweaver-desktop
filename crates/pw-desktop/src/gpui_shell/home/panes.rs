@@ -2004,7 +2004,6 @@ impl DmView {
                         .border_color(cx.theme().primary)
                         .debug_selector(|| "pw-home-campaign-more-selected".into())
                 })
-                .hover(|style| style.bg(cx.theme().muted))
                 .tooltip(pw_i18n::t_args(
                     "home.more_actions",
                     &[("name", &campaign.name)],
