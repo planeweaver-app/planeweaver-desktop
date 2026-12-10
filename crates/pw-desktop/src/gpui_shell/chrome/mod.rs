@@ -22,6 +22,7 @@ const RAIL_EXPANDED_WIDTH: f32 = 216.0;
 /// carries both.
 const RAIL_ICON_WIDTH: f32 = 56.0;
 const RAIL_PAD: f32 = 6.0;
+const RAIL_BORDER: f32 = 1.0;
 const RAIL_BUTTON: f32 = 44.0;
 const RAIL_GAP: f32 = 2.0;
 const RAIL_TOGGLE: f32 = 32.0;
@@ -60,8 +61,9 @@ pub(crate) const HINT_MAX_WIDTH: f32 = 360.0;
 
 /// The brush's preview row, shape pair and whole-map button.
 const BRUSH_HEIGHT: f32 = RAIL_PAD * 2.0 + 44.0 + 8.0 + 32.0 + 8.0 + 32.0;
-/// The Measure tool's line/circle/cone tiles and its show-to-players toggle.
-const MEASURE_HEIGHT: f32 = RAIL_PAD * 2.0 + 44.0 + 8.0 + 32.0;
+/// The Measure tool's Line/Circle row, its full-width Cone row and its
+/// show-to-players toggle.
+const MEASURE_HEIGHT: f32 = RAIL_PAD * 2.0 + 44.0 + 8.0 + 32.0 + 8.0 + 32.0;
 
 const PANEL_WIDTH: f32 = 380.0;
 const PANEL_INSET: f32 = 16.0;
@@ -141,6 +143,27 @@ pub(crate) struct ChromeLayout {
 }
 
 impl ChromeLayout {
+    /// The drawn rectangle of one tool's row in the dock.
+    ///
+    /// The rail's border and padding come before the first button, and every
+    /// row is [`RAIL_BUTTON`] tall with [`RAIL_GAP`] between neighbours, in
+    /// both dock states. The compact dock's tool card is anchored to this
+    /// top, so the card follows the tool it belongs to. Tests and the layout
+    /// both read the same arithmetic.
+    #[cfg(test)]
+    pub(crate) fn tool_row(&self, tool: Tool) -> HudRect {
+        let index = Tool::ALL
+            .iter()
+            .position(|candidate| *candidate == tool)
+            .unwrap_or(0) as f32;
+        HudRect {
+            x: self.rail.x + RAIL_BORDER + RAIL_PAD,
+            y: self.rail.y + RAIL_BORDER + RAIL_PAD + index * (RAIL_BUTTON + RAIL_GAP),
+            width: (self.rail.width - 2.0 * (RAIL_BORDER + RAIL_PAD)).max(1.0),
+            height: RAIL_BUTTON,
+        }
+    }
+
     pub(crate) fn over_chrome(&self, x: f32, y: f32) -> bool {
         if self.panel.is_some_and(|panel| panel.contains(x, y)) {
             return true;
@@ -330,10 +353,22 @@ pub(crate) fn chrome_layout(view_width: f32, view_height: f32, state: ChromeInpu
     // fallback is the same side placement for both states.
     let controls_below = !state.rail_collapsed
         && rail_top + rail_height + HUD_GAP + controls_height <= nav_top - HUD_GAP;
+    // A compact dock's card belongs to the selected tool: its top is the top
+    // of that tool's row, not the top of the dock. An expanded dock keeps the
+    // old under-the-rows (or beside-at-the-top) placement.
+    let selected_row_top = if state.rail_collapsed {
+        let index = Tool::ALL
+            .iter()
+            .position(|candidate| *candidate == tool)
+            .unwrap_or(0) as f32;
+        rail_top + RAIL_BORDER + RAIL_PAD + index * (RAIL_BUTTON + RAIL_GAP)
+    } else {
+        rail_top
+    };
     let controls_top = if controls_below {
         rail_top + rail_height + HUD_GAP
     } else {
-        rail_top
+        selected_row_top
     };
     let controls_left = if controls_below {
         RAIL_X

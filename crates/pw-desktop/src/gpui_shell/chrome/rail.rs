@@ -387,7 +387,11 @@ impl DmView {
             return div().into_any_element();
         };
 
-        let mut modes = div().w_full().flex().gap(px(6.0));
+        let mut modes = div()
+            .w_full()
+            .flex()
+            .gap(px(6.0))
+            .debug_selector(|| "pw-measure-modes".into());
         for (index, candidate, label, icon) in [
             (
                 0usize,
@@ -400,12 +404,6 @@ impl DmView {
                 MeasureMode::Circle,
                 pw_i18n::t("chrome.measure.circle"),
                 "icons/circle-dashed.svg",
-            ),
-            (
-                2,
-                MeasureMode::Cone,
-                pw_i18n::t("chrome.measure.cone"),
-                "icons/cone.svg",
             ),
         ] {
             let selected = mode == candidate;
@@ -448,6 +446,40 @@ impl DmView {
             };
             modes = modes.child(button);
         }
+
+        // Cone is its own row: three words plus their icons do not fit one
+        // 216 px card, and a clipped mode name is worse than a second line.
+        // The full width leaves room for the longest label in any language.
+        let cone_selected = mode == MeasureMode::Cone;
+        let cone_model = model.clone();
+        let mut cone_button = Button::new(("pw-measure-mode", 2usize))
+            .w_full()
+            .h(px(32.0))
+            .selected(cone_selected)
+            .debug_selector(|| "pw-measure-cone".into())
+            .icon(
+                Icon::default()
+                    .path("icons/cone.svg")
+                    .w(px(15.0))
+                    .h(px(15.0))
+                    .text_color(if cone_selected {
+                        cx.theme().primary_foreground
+                    } else {
+                        cx.theme().muted_foreground
+                    }),
+            )
+            .child(chrome_text(pw_i18n::t("chrome.measure.cone")))
+            .on_click(move |_, _, cx| {
+                cone_model.update(cx, |model, cx| {
+                    model.app.set_measure_mode(MeasureMode::Cone);
+                    cx.notify();
+                });
+            });
+        cone_button = if cone_selected {
+            cone_button.primary()
+        } else {
+            cone_button.outline()
+        };
 
         // The option the original does not have: the DM may show the same
         // line or circle on the players' window. It is a view option, not a
@@ -493,6 +525,7 @@ impl DmView {
             .border_color(cx.theme().border)
             .shadow_md()
             .child(modes)
+            .child(cone_button)
             .child(share_button)
             .into_any_element()
     }

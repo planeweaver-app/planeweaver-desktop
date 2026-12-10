@@ -23,6 +23,23 @@ pub(crate) const PANEL_SECTION_GAP: f32 = 16.0;
 /// quite reach it.
 pub(crate) const PANEL_BODY_TAIL: f32 = 64.0;
 
+/// How far the scrollbar's track sits from the sheet's right edge.
+///
+/// The sheet's content inset is [`PANEL_INSET`]; the bar is allowed into
+/// that inset so it reads as part of the sheet's edge instead of floating a
+/// finger-width inside it. Four pixels leaves the active thumb (eight wide,
+/// four in from its track) eight pixels from the edge.
+pub(crate) const PANEL_BAR_INSET: f32 = 4.0;
+
+/// The track width gpui-base's scrollbar reserves at the viewport's edge.
+///
+/// It is the active thumb's eight pixels plus four of inset on each side.
+/// The body reserves this much plus [`PANEL_BAR_CLEARANCE`], so the bar can
+/// never sit over a line of text.
+pub(crate) const PANEL_BAR_WIDTH: f32 = 16.0;
+pub(crate) const PANEL_BAR_CLEARANCE: f32 = 2.0;
+pub(crate) const PANEL_BODY_RIGHT_PAD: f32 = PANEL_BAR_WIDTH + PANEL_BAR_CLEARANCE;
+
 /// The tone of a panel-level status row.
 ///
 /// The tone names the icon's *shape* only. It never names the icon's ink or
@@ -435,9 +452,10 @@ pub(crate) fn panel_sheet(
 ) -> AnyElement {
     // gpui-kit's `GroupBox` is a content-sized group, not a fixed-height
     // sheet, so the panel's surface is a card built from a div with the
-    // theme's popover colour, border, radius and shadow. The body's 8 px
-    // right padding lets the scrollbar's 8 px track sit clear of the content
-    // instead of over its last characters.
+    // theme's popover colour, border, radius and shadow. The viewport reaches
+    // into the sheet's right inset so the scrollbar sits near the edge, and
+    // the body reserves the track's full width plus a clearance so no line
+    // runs under it.
     div()
         .absolute()
         .left(px(rect.x))
@@ -471,13 +489,16 @@ pub(crate) fn panel_sheet(
                         .flex_1()
                         .min_h_0()
                         .min_w_0()
+                        // Reach from the content inset out to the bar's own
+                        // 4 px inset: 12 px to the right for a 16 px inset.
+                        .mr(px(-(PANEL_INSET - PANEL_BAR_INSET)))
                         .debug_selector(|| "pw-panel-viewport".into())
                         .child(
                             div()
                                 .size_full()
                                 .min_h_0()
                                 .id(format!("pw-panel-body-{panel:?}"))
-                                .pr(px(8.0))
+                                .pr(px(PANEL_BODY_RIGHT_PAD))
                                 .track_scroll(scroll)
                                 .overflow_y_scroll()
                                 // The body keeps its natural height. Without
@@ -490,7 +511,12 @@ pub(crate) fn panel_sheet(
                                         .flex_shrink_0()
                                         .w_full()
                                         .pb(px(PANEL_BODY_TAIL))
-                                        .child(body),
+                                        .child(
+                                            div()
+                                                .w_full()
+                                                .debug_selector(|| "pw-panel-content".into())
+                                                .child(body),
+                                        ),
                                 ),
                         )
                         // The bar is a sibling of the scrolling area, not a
@@ -693,6 +719,57 @@ mod tests {
         assert!(
             content_top(true) < -1.0,
             "long content did not scroll; the panel has no scrollbar"
+        );
+    }
+
+    #[::core::prelude::v1::test]
+    fn a_panel_bar_sits_near_the_edge_and_clear_of_its_content() {
+        let mut app_cx = TestAppContext::single();
+        app_cx.update(gpui_kit::init);
+        let (_view, cx) = app_cx.add_window_view(|_window, _cx| AnatomyProbe {
+            scroll: ScrollHandle::new(),
+        });
+        cx.simulate_resize(size(px(420.0), px(620.0)));
+        draw(cx);
+
+        let sheet = cx.debug_bounds("pw-panel-sheet").expect("the sheet");
+        let viewport = cx
+            .debug_bounds("pw-panel-viewport")
+            .expect("the scroll viewport");
+        let content = cx
+            .debug_bounds("pw-panel-content")
+            .expect("the panel content");
+
+        // The bar track ends at the viewport's right edge. The sheet's own
+        // inset is 16 inside its 1 px border, and the viewport reaches 12 px
+        // into it.
+        let inner_right = sheet.right() - px(1.0);
+        let bar_inset = inner_right - viewport.right();
+        assert!(
+            (bar_inset - px(PANEL_BAR_INSET)).abs() <= px(0.5),
+            "the scrollbar viewport ends {bar_inset:?} from the sheet edge, not {}",
+            PANEL_BAR_INSET
+        );
+        // The active thumb is eight wide with four of inset, so its outer
+        // edge is another four pixels in: eight from the sheet's inner edge.
+        let thumb_inset = bar_inset + px(4.0);
+        assert!(
+            (thumb_inset - px(8.0)).abs() <= px(0.5),
+            "the thumb sits {thumb_inset:?} from the sheet edge"
+        );
+        let content_pad = viewport.right() - content.right();
+        assert!(
+            (content_pad - px(PANEL_BODY_RIGHT_PAD)).abs() <= px(0.5),
+            "the content keeps {content_pad:?} from the bar's edge, not {}",
+            PANEL_BODY_RIGHT_PAD
+        );
+        // The track starts at viewport.right - 16; the content must end
+        // before it, with the two-pixel clearance.
+        let track_left = viewport.right() - px(PANEL_BAR_WIDTH);
+        assert!(
+            content.right() <= track_left - px(PANEL_BAR_CLEARANCE) + px(0.5),
+            "content {:?} reaches under the track at {track_left:?}",
+            content
         );
     }
 

@@ -259,8 +259,8 @@ fn the_dock_starts_collapsed_and_its_controls_wait_for_it() {
         "the compact dock's card sits beside it"
     );
     assert!(
-        (closed_controls.y - closed.rail.y).abs() < 1e-4,
-        "the compact dock's card starts level with the dock"
+        (closed_controls.y - closed.tool_row(Tool::Reveal).y).abs() < 1e-4,
+        "the compact dock's card starts at the Reveal row"
     );
     let controls = open.rail_controls.expect("the open dock's brush controls");
     assert!((controls.y - (open.rail.y + open.rail.height + 10.0)).abs() < 1e-4);
@@ -287,33 +287,48 @@ fn the_dock_starts_collapsed_and_its_controls_wait_for_it() {
 }
 
 #[test]
-fn the_compact_tool_card_anchors_beside_the_dock_and_clears_the_map_centre() {
-    // The tool card belongs to the tool in hand: a compact dock keeps it
-    // level with the dock's top, beside the icon column; an expanded dock
-    // keeps its old place under the rows. The anchors are pinned at both
-    // window sizes so a future layout change cannot quietly move one.
+fn the_compact_tool_card_anchors_to_the_selected_tools_row() {
+    // The card belongs to the tool in hand. In the compact dock its top is
+    // the top of that tool's row, so choosing Reveal, Shroud or Measure
+    // moves the card with the selection; an expanded dock keeps its old
+    // place under the rows. Pinned at both window sizes.
     for (width, height) in [(1280.0, 720.0), (1000.0, 620.0)] {
-        let compact = chrome_layout(width, height, collapsed(Tool::Measure));
-        let card = compact.rail_controls.expect("the compact Measure card");
-        assert!(
-            (card.x - (compact.rail.x + compact.rail.width + 10.0)).abs() < 1e-4,
-            "compact card x at {width}x{height}: {}",
-            card.x
-        );
-        assert!(
-            (card.y - compact.rail.y).abs() < 1e-4,
-            "compact card y at {width}x{height}: {}",
-            card.y
-        );
-        assert!((card.width - 216.0).abs() < 1e-4);
-        assert!(card.height > 0.0);
-        assert!(
-            !(card.x <= width * 0.5
-                && width * 0.5 <= card.x + card.width
-                && card.y <= height * 0.5
-                && height * 0.5 <= card.y + card.height),
-            "the compact card leaves the map's centre visible at {width}x{height}"
-        );
+        for tool in [Tool::Reveal, Tool::Shroud, Tool::Measure] {
+            let compact = chrome_layout(width, height, collapsed(tool));
+            let card = compact.rail_controls.expect("the compact tool's card");
+            let row = compact.tool_row(tool);
+            assert!(
+                (card.x - (compact.rail.x + compact.rail.width + 10.0)).abs() < 1e-4,
+                "compact card x at {width}x{height}: {}",
+                card.x
+            );
+            assert!(
+                (card.y - row.y).abs() < 1e-4,
+                "{} card top {} against its row top {} at {width}x{height}",
+                tool.title(),
+                card.y,
+                row.y
+            );
+            assert_eq!(
+                row.width,
+                compact.rail.width - 2.0 * 7.0,
+                "the row spans the column inside its border and padding"
+            );
+            assert!((card.width - 216.0).abs() < 1e-4);
+            assert!(card.height > 0.0);
+            assert!(
+                card.y + card.height <= compact.nav.y,
+                "{} card stays above the navigation",
+                tool.title()
+            );
+            assert!(
+                !(card.x <= width * 0.5
+                    && width * 0.5 <= card.x + card.width
+                    && card.y <= height * 0.5
+                    && height * 0.5 <= card.y + card.height),
+                "the compact card leaves the map's centre visible at {width}x{height}"
+            );
+        }
 
         let expanded = chrome_layout(width, height, state(Tool::Measure));
         let card = expanded.rail_controls.expect("the expanded Measure card");
@@ -337,6 +352,23 @@ fn the_compact_tool_card_anchors_beside_the_dock_and_clears_the_map_centre() {
                 && height * 0.5 <= card.y + card.height),
             "the expanded card leaves the map's centre visible at {width}x{height}"
         );
+    }
+}
+
+#[test]
+fn the_measure_card_reserves_a_row_for_line_and_circle_and_a_full_row_for_cone() {
+    // 12 px padding, a 44 px Line/Circle row, 8 px, a 32 px full-width Cone
+    // row, 8 px, and the 32 px Show-to-players toggle.
+    for state in [state(Tool::Measure), collapsed(Tool::Measure)] {
+        for (width, height) in [(1280.0, 720.0), (1000.0, 620.0)] {
+            let layout = chrome_layout(width, height, state);
+            let card = layout.rail_controls.expect("the Measure card");
+            assert!(
+                (card.height - 136.0).abs() < 1e-4,
+                "the Measure card is {} high at {width}x{height}",
+                card.height
+            );
+        }
     }
 }
 
