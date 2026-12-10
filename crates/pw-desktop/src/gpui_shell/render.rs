@@ -283,7 +283,7 @@ impl Render for DmView {
 
         root = root
             .child(self.viewport_overlay(&model, cx))
-            .child(self.measure_overlay(&model, cx))
+            .child(self.measure_overlay(&model, window, cx))
             .child(self.identity_chip(&model, cx))
             .child(self.glance(&model, cx))
             .child(self.tool_rail(&model, cx))

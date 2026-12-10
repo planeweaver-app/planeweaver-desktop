@@ -80,6 +80,9 @@
 //!   dialog. `picker` is accepted as the old name for `path`. `open`,
 //!   `open:1` and `open:1:notes` open a campaign (by list position and
 //!   section) for the start screen's proof pictures.
+//!   `PLANEWEAVER_GPUI_HOME_MAP=Hall.png` then opens that campaign's map
+//!   through the same home path the map card uses, so the editor keeps the
+//!   campaign and its Notes and Media sheets have a tree to show.
 //! * `PLANEWEAVER_GPUI_PANEL=library|tokens|settings|share` opens one panel
 //!   or the Share picker before the first frame, for its screenshot. Share
 //!   is a popover, so it can be opened together with a sheet. With

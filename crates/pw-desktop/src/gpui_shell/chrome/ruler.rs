@@ -26,7 +26,12 @@ const TAU: f32 = std::f32::consts::TAU;
 
 impl DmView {
     /// The Measure tool's drawing, in the DM's own view.
-    pub(crate) fn measure_overlay(&self, model: &Entity<Model>, cx: &App) -> AnyElement {
+    pub(crate) fn measure_overlay(
+        &self,
+        model: &Entity<Model>,
+        window: &Window,
+        cx: &App,
+    ) -> AnyElement {
         let model = model.read(cx);
         let Some(measurement) = model.app.measurement_overlay() else {
             return div().into_any_element();
@@ -50,6 +55,27 @@ impl DmView {
         } else {
             distance
         };
+        // The label is measured in the window's own text system: a cone's
+        // "20480.0 ft · 4096.0 sq" is wider than the line's "5.0 ft", and a
+        // fixed 150 point box clipped it. The halo copies the same box, so
+        // growing it never lets the glyphs run under the map.
+        const LABEL_TEXT_SIZE: f32 = 15.0;
+        let label_width = {
+            let run = TextRun {
+                len: text.len(),
+                font: window.text_style().font(),
+                color: Hsla::default(),
+                background_color: None,
+                underline: None,
+                strikethrough: None,
+            };
+            let measured = window
+                .text_system()
+                .shape_line(text.clone().into(), px(LABEL_TEXT_SIZE), &[run], None)
+                .width()
+                .as_f32();
+            (measured + 20.0).max(150.0)
+        };
 
         // A cone's two far corners and its sampled arc, in the overlay's
         // logical pixels. The map points are projected first so the shape
@@ -72,7 +98,7 @@ impl DmView {
                 .collect();
         }
 
-        let (label_width, label_height) = (150.0, 24.0);
+        let label_height = 24.0;
         let (logical_width, logical_height) = model.last_logical;
         // The line's label sits beside its midpoint, the circle's at the
         // rim, and the cone's along its axis; every one is kept inside the
@@ -148,7 +174,7 @@ impl DmView {
                     .top(px(label_y + dy))
                     .w(px(label_width))
                     .h(px(label_height))
-                    .text_size(px(15.0))
+                    .text_size(px(LABEL_TEXT_SIZE))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_center()
                     .text_color(rgb(0x000000))
@@ -162,7 +188,7 @@ impl DmView {
                 .top(px(label_y))
                 .w(px(label_width))
                 .h(px(label_height))
-                .text_size(px(15.0))
+                .text_size(px(LABEL_TEXT_SIZE))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_center()
                 .text_color(rgb(0xf2f2f2))

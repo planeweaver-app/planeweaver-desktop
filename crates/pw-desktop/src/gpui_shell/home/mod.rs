@@ -34,6 +34,39 @@ pub(crate) mod note_surface;
 pub(crate) mod note_tree;
 pub(crate) mod panes;
 
+/// A plain-text tooltip for a line whose own words can be truncated.
+///
+/// A row's second line and a path in the sidebar's foot are the row's only
+/// places: a clipped "Carpeta de mapas · 2 mapas" loses the count, and a
+/// clipped search root loses the folder. The tooltip repeats the whole line,
+/// so truncation stays a layout decision and never loses what the person
+/// needs to read.
+pub(crate) fn text_tooltip(
+    text: impl Into<SharedString>,
+) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+    struct TooltipText(SharedString);
+
+    impl Render for TooltipText {
+        fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .max_w(px(360.0))
+                .px(px(8.0))
+                .py(px(5.0))
+                .rounded(px(6.0))
+                .bg(cx.theme().popover)
+                .border_1()
+                .border_color(cx.theme().border)
+                .shadow_md()
+                .text_size(px(11.0))
+                .text_color(cx.theme().foreground)
+                .child(self.0.clone())
+        }
+    }
+
+    let text = text.into();
+    move |_window, cx| cx.new(|_| TooltipText(text.clone())).into()
+}
+
 /// A folder path with the home directory written as `~`.
 pub(crate) fn folder_label(path: &std::path::Path) -> String {
     if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {

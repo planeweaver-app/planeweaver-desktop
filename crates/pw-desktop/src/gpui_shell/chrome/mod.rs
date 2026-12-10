@@ -42,12 +42,18 @@ const NAV_COMPACT_WIDTH: f32 = 245.0;
 const NAV_HEIGHT: f32 = 48.0;
 const NAV_GAP: f32 = 4.0;
 
-const VIEW_WIDTH: f32 = 200.0;
+/// The DM/players switch: two buttons, each with an icon and its own word.
+/// 200 held the English pair and not "Vista del DM" beside "Jugadores":
+/// Spanish needed 229 points and the second label ran onto the map. 244
+/// reserves every language with a point or two of air and still fits the
+/// narrowest stage at 1000 x 620 with a sheet open.
+const VIEW_WIDTH: f32 = 244.0;
 const VIEW_HEIGHT: f32 = 42.0;
 
-/// One combined glance pill: the longest label, "Stale · save failed", plus
-/// its icon and padding. The rect is the pill's own hit area, not the old pair's.
-const GLANCE_WIDTH: f32 = 190.0;
+/// One combined glance pill: the longest label, "Desactualizado · error al
+/// guardar" in Spanish, plus its icon and padding. The rect is the pill's own
+/// hit area, not the old pair's.
+const GLANCE_WIDTH: f32 = 240.0;
 const GLANCE_HEIGHT: f32 = 28.0;
 
 const SHARE_WIDTH: f32 = 148.0;

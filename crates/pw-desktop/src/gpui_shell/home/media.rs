@@ -15,6 +15,7 @@ use crate::gpui_shell::home::panes::{
     home_status_line, menu_item, menu_origin, menu_panel, relative_time, HomeSnapshot, HOME_SIDEBAR,
 };
 use crate::{HomeFocus, MediaRow, MediaView, PathTarget};
+use gpui_kit::StatefulInteractiveElement as _;
 
 use pw_store::media::{MediaEntry, MediaKind};
 
@@ -636,12 +637,14 @@ impl DmView {
             .child(lead)
             .child(
                 div()
+                    .id(("pw-home-media-name", index))
                     .flex_1()
                     .min_w_0()
                     .text_size(px(13.0))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(cx.theme().foreground)
                     .truncate()
+                    .tooltip(text_tooltip(label.clone()))
                     .child(label),
             )
             .child(
@@ -855,10 +858,12 @@ impl DmView {
             .child(preview)
             .child(
                 div()
+                    .id(("pw-home-media-card-name", index))
                     .text_size(px(12.0))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(cx.theme().foreground)
                     .truncate()
+                    .tooltip(text_tooltip(label.clone()))
                     .child(label),
             )
             .child(

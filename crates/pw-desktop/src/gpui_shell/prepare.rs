@@ -254,6 +254,31 @@ pub(crate) fn prepare_app(args: Args) -> crate::App {
             _ => {}
         }
     }
+    // A campaign's map for the document sheets' proof pictures: the campaign
+    // is opened above, then one of its maps is taken through the same
+    // `home_open_path` the map card runs, so the editor keeps the campaign
+    // and its Notes and Media sheets have a tree to show.
+    if let Ok(name) = std::env::var("PLANEWEAVER_GPUI_HOME_MAP") {
+        let path = app.home().and_then(|home| {
+            home.opened_campaign().and_then(|campaign| {
+                campaign
+                    .maps
+                    .iter()
+                    .find(|entry| {
+                        entry.name == name
+                            || entry
+                                .path
+                                .file_name()
+                                .is_some_and(|file| file == std::ffi::OsStr::new(&name))
+                    })
+                    .map(|entry| entry.path.clone())
+            })
+        });
+        if let Some(path) = path {
+            let _ = app.home_open_path(&path);
+        }
+    }
+
     // Proof hooks for the Maps tab's categories: edit mode, the open
     // new-category form, and a folded category, so the captures do not
     // depend on a pointer.

@@ -11,6 +11,7 @@ use super::note_surface::note_updated;
 use super::note_tree::{note_excerpt, NoteLine, NoteTreeSnapshot, NoteTreeSurface};
 use super::*;
 use crate::{CampaignForm, HomeFocus, HomeSection, PathRequest, PathTarget};
+use gpui_kit::StatefulInteractiveElement as _;
 use std::path::PathBuf;
 
 /// One campaign as the list on the left draws it.
@@ -184,8 +185,14 @@ pub(crate) struct HomeSnapshot {
     note_folders: Vec<String>,
 }
 
-/// The sidebar's width, the page's padding and the corner gap.
-pub(crate) const HOME_SIDEBAR: f32 = 248.0;
+/// The sidebar's width, the page's padding and the corner gap. The width is
+/// set by the campaign row's second line: "Carpeta de mapas · 2 mapas" is the
+/// longest of the three languages, and the row's tile and options button
+/// leave 128 of 248 for it, which truncates the count. The open row also
+/// spends 15 on its indicator, so 296 is what gives that line its whole
+/// sentence in every language without narrowing the main column below three
+/// map cards.
+pub(crate) const HOME_SIDEBAR: f32 = 296.0;
 const HOME_PAD: f32 = 24.0;
 const HOME_GAP: f32 = 16.0;
 /// One map card: the library's preview in a 200-wide card.
@@ -465,6 +472,7 @@ fn section_header(
     }
     div()
         .flex()
+        .flex_wrap()
         .items_center()
         .justify_between()
         .gap(px(8.0))
@@ -623,11 +631,13 @@ pub(crate) fn home_status_line(id: &'static str, message: &str, ok: bool, cx: &A
         )
         .child(
             div()
+                .id((id, 0u32))
                 .flex_1()
                 .min_w_0()
                 .text_size(px(12.0))
                 .text_color(cx.theme().foreground)
                 .truncate()
+                .tooltip(text_tooltip(message.to_string()))
                 .child(message.to_string()),
         )
         .into_any_element()
@@ -1646,11 +1656,13 @@ impl DmView {
                     .gap(px(8.0))
                     .child(
                         div()
+                            .id("pw-home-roots-path")
                             .flex_1()
                             .min_w_0()
                             .text_size(px(11.0))
                             .text_color(cx.theme().muted_foreground)
                             .truncate()
+                            .tooltip(text_tooltip(roots.clone()))
                             .child(roots),
                     )
                     .child(change),
@@ -1671,10 +1683,18 @@ impl DmView {
                     )
                     .child(
                         div()
+                            .id(("pw-home-scan-error-text", index))
                             .min_w_0()
                             .text_size(px(11.0))
                             .text_color(cx.theme().foreground)
                             .truncate()
+                            .tooltip(text_tooltip(pw_i18n::t_args(
+                                "home.scan.failed.reason",
+                                &[
+                                    ("folder", &folder_label(&failure.root)),
+                                    ("reason", &failure.reason),
+                                ],
+                            )))
                             .child(pw_i18n::t_args(
                                 "home.scan.failed",
                                 &[("folder", &folder_label(&failure.root))],
@@ -1869,6 +1889,7 @@ impl DmView {
                             })
                             .child(
                                 div()
+                                    .id(("pw-home-campaign-meta", index))
                                     .min_w_0()
                                     .text_size(px(11.0))
                                     .text_color(if open {
@@ -1877,6 +1898,7 @@ impl DmView {
                                         cx.theme().muted_foreground
                                     })
                                     .truncate()
+                                    .tooltip(text_tooltip(campaign.meta.clone()))
                                     .child(campaign.meta.clone()),
                             ),
                     ),
