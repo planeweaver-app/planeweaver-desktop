@@ -528,10 +528,12 @@ fn decode_presentation(
     kind: pw_store::media::MediaKind,
 ) -> Option<Arc<RenderImage>> {
     use pw_store::media::MediaKind;
-    if kind == MediaKind::Animation {
-        let file = std::fs::File::open(path).ok()?;
-        let decoder = image::codecs::gif::GifDecoder::new(std::io::BufReader::new(file)).ok()?;
-        let frames = image::AnimationDecoder::into_frames(decoder)
+
+    /// Swap an animation's frames to BGRA, keeping their own delays.
+    fn animation_frames(
+        frames: impl Iterator<Item = image::ImageResult<image::Frame>>,
+    ) -> Option<Arc<RenderImage>> {
+        let frames = frames
             .flatten()
             .map(|mut frame| {
                 for pixel in frame.buffer_mut().pixels_mut() {
@@ -541,10 +543,27 @@ fn decode_presentation(
                 frame
             })
             .collect::<Vec<_>>();
-        if frames.is_empty() {
-            return None;
+        (!frames.is_empty()).then(|| Arc::new(RenderImage::new(frames)))
+    }
+
+    if kind == MediaKind::Animation {
+        let file = std::fs::File::open(path).ok()?;
+        let decoder = image::codecs::gif::GifDecoder::new(std::io::BufReader::new(file)).ok()?;
+        return animation_frames(image::AnimationDecoder::into_frames(decoder));
+    }
+    // A WebP may animate, and an animated one is imported unchanged like a
+    // GIF. The scan cannot tell without decoding, so the presentation asks
+    // the decoder; a still WebP falls through to the single-frame path.
+    if path
+        .extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("webp"))
+    {
+        let file = std::fs::File::open(path).ok()?;
+        if let Ok(decoder) = image::codecs::webp::WebPDecoder::new(std::io::BufReader::new(file)) {
+            if decoder.has_animation() {
+                return animation_frames(image::AnimationDecoder::into_frames(decoder));
+            }
         }
-        return Some(Arc::new(RenderImage::new(frames)));
     }
     let image = image::open(path).ok()?.to_rgba8();
     let (width, height) = image.dimensions();
