@@ -15,7 +15,7 @@
 use super::*;
 use uuid::Uuid;
 
-use pw_store::notes::{Note, NoteEntry, NoteError, NoteIndex, NoteStamp};
+use pw_store::notes::{LoadedNote, Note, NoteEntry, NoteError, NoteIndex, NoteStamp};
 
 /// The reader's render source, as the app sees it.
 ///
@@ -92,6 +92,101 @@ pub struct OpenNote {
 }
 
 impl OpenNote {
+    /// A session opened from a file.
+    pub fn from_loaded(loaded: LoadedNote) -> Self {
+        Self {
+            note: loaded.note,
+            relative_path: loaded.relative_path,
+            path: loaded.path,
+            mode: NoteMode::Reader,
+            save: NoteSave::Saved,
+            stamp: loaded.stamp,
+            dirty: false,
+        }
+    }
+
+    /// Write the session through the store's checked save.
+    ///
+    /// This is the one save path: the start screen's tab, its floating
+    /// window and a note's own OS window all call it, so the `(mtime, len)`
+    /// check is the only arbiter between two writers.
+    pub fn save_checked(&mut self, store: &NoteStore, force: bool) -> bool {
+        if !self.dirty {
+            self.save = NoteSave::Saved;
+            return true;
+        }
+        if !store.campaign_root().is_dir() {
+            self.save = NoteSave::FolderGone;
+            return false;
+        }
+        // A note deleted while it was open is not overwritten back into
+        // existence; every window says it is gone.
+        if !self.path.is_file() {
+            self.save = NoteSave::Deleted;
+            return false;
+        }
+        self.save = NoteSave::Saving;
+        let result = if force {
+            store.save(&self.relative_path, &self.note)
+        } else {
+            store.save_checked(&self.relative_path, &self.note, self.stamp)
+        };
+        match result {
+            Ok(path) => {
+                self.path = path;
+                self.dirty = false;
+                self.save = NoteSave::Saved;
+                if let Ok(stamp) = store.stamp(&self.relative_path) {
+                    self.stamp = stamp;
+                }
+                true
+            }
+            Err(NoteError::ChangedOnDisk { .. }) => {
+                self.save = NoteSave::ChangedOnDisk;
+                false
+            }
+            Err(NoteError::FolderGone { .. }) => {
+                self.save = NoteSave::FolderGone;
+                false
+            }
+            Err(NoteError::Write { reason, .. })
+                if reason.contains("Permission denied")
+                    || reason.contains("Read-only")
+                    || reason.contains("read-only") =>
+            {
+                self.save = NoteSave::ReadOnly;
+                false
+            }
+            Err(error) => {
+                self.save = NoteSave::Failed(error.to_string());
+                false
+            }
+        }
+    }
+
+    /// Read the note back from disk, discarding the buffer.
+    pub fn reload(&mut self, store: &NoteStore) -> bool {
+        match store.load(&self.relative_path) {
+            Ok(loaded) => {
+                self.note = loaded.note;
+                self.path = loaded.path;
+                self.stamp = loaded.stamp;
+                self.dirty = false;
+                self.save = NoteSave::Saved;
+                self.mode = NoteMode::Reader;
+                true
+            }
+            Err(NoteError::FolderGone { .. }) => {
+                self.save = NoteSave::FolderGone;
+                false
+            }
+            Err(error) => {
+                self.save = NoteSave::Failed(error.to_string());
+                false
+            }
+        }
+    }
+
     /// Mark the note dirty: the buffer is ahead of the disk.
     fn touch(&mut self) {
         self.dirty = true;
@@ -204,18 +299,10 @@ impl HomeState {
         let store = self
             .note_store()
             .ok_or_else(|| pw_i18n::t("home.error.open_campaign").to_string())?;
-        let stamp = store
-            .stamp(&entry.relative_path)
+        let loaded = store
+            .load(&entry.relative_path)
             .map_err(|error| error.to_string())?;
-        self.open_note = Some(OpenNote {
-            note: entry.note,
-            relative_path: entry.relative_path,
-            path: entry.path,
-            mode: NoteMode::Reader,
-            save: NoteSave::Saved,
-            stamp,
-            dirty: false,
-        });
+        self.open_note = Some(OpenNote::from_loaded(loaded));
         self.error = None;
         Ok(())
     }
@@ -499,62 +586,15 @@ impl HomeState {
         let Some(open) = self.open_note.as_mut() else {
             return false;
         };
-        if !open.dirty {
-            open.save = NoteSave::Saved;
-            return true;
-        }
         let Some(store) = store else {
             open.save = NoteSave::FolderGone;
             return false;
         };
-        if !store.campaign_root().is_dir() {
-            open.save = NoteSave::FolderGone;
-            return false;
+        let saved = open.save_checked(&store, force);
+        if saved {
+            self.refresh_note_index();
         }
-        // A note deleted while it was open is not overwritten back into
-        // existence; the window and the tab both say it is gone.
-        if !open.path.is_file() {
-            open.save = NoteSave::Deleted;
-            return false;
-        }
-        open.save = NoteSave::Saving;
-        let result = if force {
-            store.save(&open.relative_path, &open.note)
-        } else {
-            store.save_checked(&open.relative_path, &open.note, open.stamp)
-        };
-        match result {
-            Ok(path) => {
-                open.path = path;
-                open.dirty = false;
-                open.save = NoteSave::Saved;
-                if let Ok(stamp) = store.stamp(&open.relative_path) {
-                    open.stamp = stamp;
-                }
-                self.refresh_note_index();
-                true
-            }
-            Err(NoteError::ChangedOnDisk { .. }) => {
-                open.save = NoteSave::ChangedOnDisk;
-                false
-            }
-            Err(NoteError::FolderGone { .. }) => {
-                open.save = NoteSave::FolderGone;
-                false
-            }
-            Err(NoteError::Write { reason, .. })
-                if reason.contains("Permission denied")
-                    || reason.contains("Read-only")
-                    || reason.contains("read-only") =>
-            {
-                open.save = NoteSave::ReadOnly;
-                false
-            }
-            Err(error) => {
-                open.save = NoteSave::Failed(error.to_string());
-                false
-            }
-        }
+        saved
     }
 
     /// Reload the note from disk, discarding the buffer.
@@ -567,26 +607,11 @@ impl HomeState {
             open.save = NoteSave::FolderGone;
             return false;
         };
-        match store.load(&open.relative_path) {
-            Ok(loaded) => {
-                open.note = loaded.note;
-                open.path = loaded.path;
-                open.stamp = loaded.stamp;
-                open.dirty = false;
-                open.save = NoteSave::Saved;
-                open.mode = NoteMode::Reader;
-                self.refresh_note_index();
-                true
-            }
-            Err(NoteError::FolderGone { .. }) => {
-                open.save = NoteSave::FolderGone;
-                false
-            }
-            Err(error) => {
-                open.save = NoteSave::Failed(error.to_string());
-                false
-            }
+        let reloaded = open.reload(&store);
+        if reloaded {
+            self.refresh_note_index();
         }
+        reloaded
     }
 
     /// Try the save again after a read-only or folder-gone failure.
@@ -709,6 +734,36 @@ mod tests {
 
     fn refresh(app: &mut crate::App) {
         app.refresh_home();
+    }
+
+    #[test]
+    fn two_sessions_on_one_note_the_second_is_told_and_keeps_its_buffer() {
+        let (_app, temp) = home("two-windows");
+        write_note(&temp, "Keep.md", "# Keep\n\noriginal\n");
+        let store = NoteStore::new(temp.path().join("Tomb"));
+        let first = OpenNote::from_loaded(store.load("Keep.md").unwrap());
+        let second = OpenNote::from_loaded(store.load("Keep.md").unwrap());
+        let mut a = first;
+        let mut b = second;
+
+        a.note.body = "written by the first window\n".to_string();
+        a.dirty = true;
+        assert!(a.save_checked(&store, false), "the first write lands");
+
+        b.note.body = "written by the second window\n".to_string();
+        b.dirty = true;
+        assert!(!b.save_checked(&store, false), "the second is refused");
+        assert_eq!(b.save, NoteSave::ChangedOnDisk);
+        assert_eq!(
+            b.note.body, "written by the second window\n",
+            "the loser keeps its buffer"
+        );
+        let disk = std::fs::read_to_string(temp.path().join("Tomb/notes/Keep.md")).unwrap();
+        assert!(disk.contains("written by the first window"));
+        assert!(
+            !disk.contains("second window"),
+            "nothing was silently overwritten"
+        );
     }
 
     #[test]

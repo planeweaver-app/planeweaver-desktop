@@ -15,7 +15,7 @@ use super::home::note_surface::{NoteOps, NoteSurface, NoteView};
 use super::*;
 use pw_store::characters::CharacterStore;
 use pw_store::library::Campaign;
-use pw_store::notes::{NoteError, NoteIndex, NoteStore};
+use pw_store::notes::{NoteIndex, NoteStore};
 use std::sync::Arc;
 use uuid::Uuid;
 
@@ -62,7 +62,7 @@ pub(crate) fn open_note_window(app: &mut App, model: &Entity<Model>) -> Result<(
         .scan()
         .characters
         .into_iter()
-        .map(|entry| (entry.character.id, entry.character.name.clone()))
+        .map(|entry| (entry.character.id, entry.character.name().to_string()))
         .collect::<Vec<_>>();
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
@@ -238,114 +238,40 @@ impl NoteWindowView {
         .detach();
     }
 
-    /// Write the session through the store's checked save.
+    /// Write the session through the shared checked save.
     fn save_now(&mut self, cx: &mut Context<Self>) -> bool {
-        if !self.session.dirty {
-            self.session.save = NoteSave::Saved;
-            return true;
-        }
-        // A deleted note is reported, not recreated: overwriting it would
-        // bring back a file the DM removed.
-        if !self.session.path.is_file() {
-            self.session.save = NoteSave::Deleted;
+        let saved = self.session.save_checked(&self.store, false);
+        if saved {
+            self.autosave_stopped = false;
+            self.refresh_index(cx);
+        } else if matches!(
+            self.session.save,
+            NoteSave::ReadOnly | NoteSave::ChangedOnDisk | NoteSave::Deleted | NoteSave::FolderGone
+        ) {
             self.autosave_stopped = true;
-            cx.notify();
-            return false;
         }
-        self.session.save = NoteSave::Saving;
-        let result = self.store.save_checked(
-            &self.session.relative_path,
-            &self.session.note,
-            self.session.stamp,
-        );
-        match result {
-            Ok(path) => {
-                self.session.path = path;
-                self.session.dirty = false;
-                self.session.save = NoteSave::Saved;
-                self.autosave_stopped = false;
-                if let Ok(stamp) = self.store.stamp(&self.session.relative_path) {
-                    self.session.stamp = stamp;
-                }
-                self.refresh_index(cx);
-                true
-            }
-            Err(NoteError::ChangedOnDisk { .. }) => {
-                self.session.save = NoteSave::ChangedOnDisk;
-                self.autosave_stopped = true;
-                cx.notify();
-                false
-            }
-            Err(NoteError::FolderGone { .. }) => {
-                self.session.save = NoteSave::FolderGone;
-                self.autosave_stopped = true;
-                cx.notify();
-                false
-            }
-            Err(NoteError::Write { reason, .. })
-                if reason.contains("Permission denied")
-                    || reason.contains("Read-only")
-                    || reason.contains("read-only") =>
-            {
-                self.session.save = NoteSave::ReadOnly;
-                self.autosave_stopped = true;
-                cx.notify();
-                false
-            }
-            Err(error) => {
-                self.session.save = NoteSave::Failed(error.to_string());
-                self.autosave_stopped = true;
-                cx.notify();
-                false
-            }
-        }
+        cx.notify();
+        saved
     }
 
     fn reload(&mut self, cx: &mut Context<Self>) -> bool {
-        match self.store.load(&self.session.relative_path) {
-            Ok(loaded) => {
-                self.session.note = loaded.note;
-                self.session.path = loaded.path;
-                self.session.stamp = loaded.stamp;
-                self.session.dirty = false;
-                self.session.save = NoteSave::Saved;
-                self.session.mode = NoteMode::Reader;
-                self.autosave_stopped = false;
-                self.refresh_index(cx);
-                cx.notify();
-                true
-            }
-            Err(error) => {
-                self.session.save = NoteSave::Failed(error.to_string());
-                cx.notify();
-                false
-            }
+        let reloaded = self.session.reload(&self.store);
+        if reloaded {
+            self.autosave_stopped = false;
+            self.refresh_index(cx);
         }
+        cx.notify();
+        reloaded
     }
 
     fn overwrite(&mut self, cx: &mut Context<Self>) -> bool {
-        match self
-            .store
-            .save(&self.session.relative_path, &self.session.note)
-        {
-            Ok(path) => {
-                self.session.path = path;
-                self.session.dirty = false;
-                self.session.save = NoteSave::Saved;
-                self.autosave_stopped = false;
-                if let Ok(stamp) = self.store.stamp(&self.session.relative_path) {
-                    self.session.stamp = stamp;
-                }
-                self.refresh_index(cx);
-                cx.notify();
-                true
-            }
-            Err(error) => {
-                self.session.save = NoteSave::Failed(error.to_string());
-                cx.notify();
-                false
-            }
+        let saved = self.session.save_checked(&self.store, true);
+        if saved {
+            self.autosave_stopped = false;
+            self.refresh_index(cx);
         }
+        cx.notify();
+        saved
     }
 
     fn retry(&mut self, cx: &mut Context<Self>) -> bool {

@@ -668,7 +668,10 @@ impl DmView {
                     if let Some(open) = model.read(cx).app.home().and_then(HomeState::note) {
                         if matches!(
                             open.save,
-                            NoteSave::ReadOnly | NoteSave::ChangedOnDisk | NoteSave::FolderGone
+                            NoteSave::ReadOnly
+                                | NoteSave::ChangedOnDisk
+                                | NoteSave::Deleted
+                                | NoteSave::FolderGone
                         ) {
                             view.note_autosave_stopped = true;
                         }
