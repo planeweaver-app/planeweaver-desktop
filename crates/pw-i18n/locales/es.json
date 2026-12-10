@@ -1129,6 +1129,8 @@
     "home.notice.map_renamed": "Renombrado a {name}.",
     "home.error.map_gone": "ese mapa ya no está en la lista",
     "home.error.map_name": "un mapa necesita un nombre sin carpeta",
-    "home.error.map_exists": "ya hay un archivo con ese nombre"
+    "home.error.map_exists": "ya hay un archivo con ese nombre",
+    "home.note.restored": "Restaurada {name}.",
+    "home.note.restore.exists": "ya hay una nota con ese nombre"
   }
 }

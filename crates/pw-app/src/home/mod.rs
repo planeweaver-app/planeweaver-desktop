@@ -280,6 +280,8 @@ pub enum NoticeAction {
         relative_path: String,
         folder: Option<String>,
     },
+    /// Put a deleted note's file back from the notes trash.
+    RestoreNote { trashed: PathBuf, original: PathBuf },
 }
 
 /// The rename form's draft, opened from one campaign.

@@ -675,6 +675,34 @@ impl HomeState {
         self.refresh();
         let message = pw_i18n::t_args("home.note.deleted", &[("name", &title)]);
         self.notice = Some(message.clone());
+        self.notice_action = Some(NoticeAction::RestoreNote {
+            trashed: destination,
+            original: source,
+        });
+        self.error = None;
+        Ok(message)
+    }
+
+    /// Put a note's file back where it was before a delete.
+    pub fn restore_trashed_note(
+        &mut self,
+        trashed: &Path,
+        original: &Path,
+    ) -> Result<String, String> {
+        if original.exists() {
+            return Err(pw_i18n::t("home.note.restore.exists").to_string());
+        }
+        if let Some(parent) = original.parent() {
+            std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+        }
+        std::fs::rename(trashed, original).map_err(|error| error.to_string())?;
+        self.refresh();
+        let name = original
+            .file_stem()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_else(|| pw_i18n::t("home.section.notes").to_string());
+        let message = pw_i18n::t_args("home.note.restored", &[("name", &name)]);
+        self.notice = Some(message.clone());
         self.notice_action = None;
         self.error = None;
         Ok(message)
@@ -1538,6 +1566,15 @@ mod tests {
         assert_eq!(kept.len(), 1, "{kept:?}");
         assert!(kept[0].ends_with("Hall.md"), "{kept:?}");
         assert!(app.home().unwrap().notes().is_empty());
+
+        let trashed = trash.join(&kept[0]);
+        let original = temp.path().join("Tomb/notes/lore/Hall.md");
+        app.home_mut()
+            .unwrap()
+            .restore_trashed_note(&trashed, &original)
+            .unwrap();
+        assert!(original.is_file(), "Undo puts the note's file back");
+        assert_eq!(app.home().unwrap().notes().len(), 1);
     }
 
     #[test]

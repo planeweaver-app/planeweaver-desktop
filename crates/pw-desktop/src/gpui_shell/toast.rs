@@ -64,6 +64,11 @@ pub(crate) enum ToastAction {
         relative_path: String,
         folder: Option<String>,
     },
+    /// Put a deleted note's file back.
+    RestoreNote {
+        trashed: std::path::PathBuf,
+        original: std::path::PathBuf,
+    },
 }
 
 /// One notice waiting to become a toast: its severity, sentence and action.
@@ -227,6 +232,11 @@ impl Model {
                     self.toast(ToastSeverity::Error, error, None, cx);
                 }
             }
+            ToastAction::RestoreNote { trashed, original } => {
+                if let Err(error) = self.app.home_restore_note(&trashed, &original) {
+                    self.toast(ToastSeverity::Error, error, None, cx);
+                }
+            }
         }
         cx.notify();
     }
@@ -256,8 +266,8 @@ impl Model {
         self.toast(
             ToastSeverity::Success,
             pw_i18n::t_args(
-                "home.note.folder.deleted",
-                &[("name", "lore"), ("count", "3")],
+                "home.note.folder.moved",
+                &[("name", "The Gate"), ("folder", "lore")],
             ),
             undo,
             cx,
@@ -342,6 +352,9 @@ fn toast_action(action: NoticeAction) -> ToastAction {
             relative_path,
             folder,
         },
+        NoticeAction::RestoreNote { trashed, original } => {
+            ToastAction::RestoreNote { trashed, original }
+        }
     }
 }
 

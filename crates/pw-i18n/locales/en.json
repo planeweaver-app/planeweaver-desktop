@@ -1129,6 +1129,8 @@
     "home.notice.map_renamed": "Renamed to {name}.",
     "home.error.map_gone": "that map is no longer in the list",
     "home.error.map_name": "a map needs a name without a folder",
-    "home.error.map_exists": "a file with that name is already there"
+    "home.error.map_exists": "a file with that name is already there",
+    "home.note.restored": "Restored {name}.",
+    "home.note.restore.exists": "a note with that name is already there"
   }
 }

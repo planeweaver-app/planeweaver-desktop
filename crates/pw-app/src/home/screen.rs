@@ -734,6 +734,16 @@ impl App {
         }
     }
 
+    /// Put a deleted note's file back from the campaign's notes trash.
+    pub fn home_restore_note(&mut self, trashed: &Path, original: &Path) -> Result<(), String> {
+        let result = self
+            .home
+            .as_mut()
+            .ok_or_else(|| pw_i18n::t("home.error.open_campaign").to_string())?
+            .restore_trashed_note(trashed, original);
+        self.finish_home_action(result)
+    }
+
     /// Put one trashed map of the open campaign back.
     pub fn home_restore_map(&mut self, id: &str) -> Result<(), String> {
         let Some(campaign) = self
