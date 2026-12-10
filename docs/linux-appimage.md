@@ -87,9 +87,10 @@ The AppDir contains:
 - `usr/lib/planeweaver/planeweaver-ffmpeg` — the trimmed static LGPL
   decoder video is played through, 2,686,176 bytes. `AppRun` names it with
   `PLANEWEAVER_FFMPEG`, so a system FFmpeg can never shadow it.
-- `usr/share/doc/planeweaver/COPYING.LGPLv2.1` and
-  `usr/share/doc/planeweaver/FFMPEG-SOURCE.txt` — its licence and the source
-  offer with the exact configure line and rebuild command.
+- `usr/lib/planeweaver/COPYING.LGPLv2.1` and
+  `usr/lib/planeweaver/FFMPEG-SOURCE.txt` — its licence and the source offer,
+  beside the decoder, with copies in `usr/share/doc/planeweaver/`. The notice
+  carries the exact configure line and rebuild command.
 - `planeweaver.desktop`, `usr/share/applications/planeweaver.desktop`, the
   hicolor icons at 16/24/32/48/64/128/256/512/1024 plus the scalable SVG, and
   `planeweaver.png`/`.DirIcon`.
