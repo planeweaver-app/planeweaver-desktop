@@ -24,14 +24,23 @@
 set -euo pipefail
 
 cast_only=0
-if [[ "${1:-}" == "--cast-only" ]]; then
-    cast_only=1
+# `--locked` is accepted because every cargo call below already passes it;
+# release scripts and the agent release gate spell it out, so the command
+# they read and the command that runs are the same one.
+while (( $# > 0 )); do
+    case "$1" in
+        --cast-only)
+            cast_only=1
+            ;;
+        --locked)
+            ;;
+        *)
+            printf 'build.sh: unknown argument: %s\n' "$1" >&2
+            exit 2
+            ;;
+    esac
     shift
-fi
-if (( $# > 0 )); then
-    printf 'build.sh: unknown argument: %s\n' "$1" >&2
-    exit 2
-fi
+done
 
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
 build_dir="${PLANEWEAVER_BUILD_DIR:-$root/build}"
