@@ -92,6 +92,16 @@ impl Model {
                     cx.notify();
                     return;
                 }
+                "left" => {
+                    self.app.home_collapse_note_selection();
+                    cx.notify();
+                    return;
+                }
+                "right" => {
+                    self.app.home_expand_note_selection();
+                    cx.notify();
+                    return;
+                }
                 _ => {}
             }
         }

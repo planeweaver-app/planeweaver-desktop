@@ -60,6 +60,13 @@ pub(crate) struct DmView {
     pub(crate) home_category_shown: bool,
     /// The library panel's new-folder name.
     pub(crate) library_folder_input: Entity<InputState>,
+    /// The Notes tab's new-folder name and the internal path picker.
+    pub(crate) note_folder_input: Entity<InputState>,
+    pub(crate) note_move_input: Entity<InputState>,
+    /// Whether each note field was showing on the last frame, so it is
+    /// focused and cleared once per opening.
+    pub(crate) note_folder_shown: bool,
+    pub(crate) note_move_shown: bool,
     /// Which start-screen modal was up on the last frame, so focus follows
     /// the form, the dialog fallback and the screen itself instead of being taken on
     /// every frame.
@@ -239,6 +246,12 @@ impl DmView {
         });
         let library_folder_input = cx.new(|cx| {
             InputState::new(window, cx).placeholder(pw_i18n::t("library.new_folder.aria"))
+        });
+        let note_folder_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(pw_i18n::t("home.note.folder.name_placeholder"))
+        });
+        let note_move_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(pw_i18n::t("home.note.folder.path_placeholder"))
         });
         let character_field_input = cx.new(|cx| InputState::new(window, cx));
         let character_amount_input = cx.new(|cx| InputState::new(window, cx).placeholder("0"));
@@ -557,6 +570,46 @@ impl DmView {
                 cx.notify();
             },
         ));
+        let folder_model = model.clone();
+        subs.push(cx.subscribe(
+            &note_folder_input,
+            move |_this, state, event: &InputEvent, cx| match event {
+                InputEvent::Change => {
+                    let text = state.read(cx).value().to_string();
+                    folder_model.update(cx, |model, cx| {
+                        model.app.home_set_note_folder_draft(&text);
+                        cx.notify();
+                    });
+                }
+                InputEvent::PressEnter { .. } => {
+                    folder_model.update(cx, |model, cx| {
+                        let _ = model.app.home_create_note_folder();
+                        cx.notify();
+                    });
+                }
+                _ => {}
+            },
+        ));
+        let move_model = model.clone();
+        subs.push(cx.subscribe(
+            &note_move_input,
+            move |_this, state, event: &InputEvent, cx| match event {
+                InputEvent::Change => {
+                    let text = state.read(cx).value().to_string();
+                    move_model.update(cx, |model, cx| {
+                        model.app.home_set_note_move_draft(&text);
+                        cx.notify();
+                    });
+                }
+                InputEvent::PressEnter { .. } => {
+                    move_model.update(cx, |model, cx| {
+                        let _ = model.app.home_submit_note_move();
+                        cx.notify();
+                    });
+                }
+                _ => {}
+            },
+        ));
         let observed = cx.observe(&model, |_, _, cx| cx.notify());
         let map_epoch = model.read(cx).map_epoch;
         let renderer = Renderer::new(device, queue, wgpu::TextureFormat::Rgba8Unorm)
@@ -593,6 +646,10 @@ impl DmView {
             home_rename_input,
             home_path_input,
             home_category_input,
+            note_folder_input,
+            note_move_input,
+            note_folder_shown: false,
+            note_move_shown: false,
             home_category_shown: false,
             library_folder_input,
             home_modal_shown: None,
@@ -695,6 +752,8 @@ impl DmView {
             self.home_rename_input.clone(),
             self.home_path_input.clone(),
             self.home_category_input.clone(),
+            self.note_folder_input.clone(),
+            self.note_move_input.clone(),
             self.library_folder_input.clone(),
             self.character_field_input.clone(),
             self.character_amount_input.clone(),
@@ -870,6 +929,8 @@ impl DmView {
             (&self.home_path_input, "home.path.placeholder"),
             (&self.home_category_input, "home.categories.new.placeholder"),
             (&self.library_folder_input, "library.new_folder.aria"),
+            (&self.note_folder_input, "home.note.folder.name_placeholder"),
+            (&self.note_move_input, "home.note.folder.path_placeholder"),
         ] {
             input.update(cx, |state, cx| {
                 state.set_placeholder(pw_i18n::t(key), window, cx)

@@ -331,20 +331,403 @@ impl HomeState {
     pub fn open_selected_note(&mut self) -> Result<(), String> {
         match self.note_rows().get(self.note_selection).cloned() {
             Some(NoteRow::Note { index, .. }) => self.open_note(index),
-            Some(NoteRow::Folder { .. }) => Ok(()),
+            Some(NoteRow::Folder { path, .. }) => {
+                self.toggle_note_folder(&path);
+                Ok(())
+            }
             None => Err(pw_i18n::t("home.note.error.missing").to_string()),
         }
     }
 
     /// The rows the Notes tab draws, in order.
     ///
-    /// With no folders the list is the notes alone, as it has always been.
+    /// Folders are rows of their own and their notes follow them; a folded
+    /// folder contributes its header and nothing under it. The empty path is
+    /// the top level, a row only when the campaign has folders at all.
     pub fn note_rows(&self) -> Vec<NoteRow> {
-        self.notes
+        let folders = self
+            .note_index
+            .as_ref()
+            .map(|index| index.folders.clone())
+            .unwrap_or_default();
+        let notes = &self.notes;
+        if folders.is_empty() {
+            return notes
+                .iter()
+                .enumerate()
+                .map(|(index, _)| NoteRow::Note { index, depth: 0 })
+                .collect();
+        }
+        let direct = |folder: &str| -> Vec<(usize, &NoteEntry)> {
+            notes
+                .iter()
+                .enumerate()
+                .filter(|(_, entry)| note_folder_of(entry) == folder)
+                .collect()
+        };
+        let subtree = |folder: &str| -> usize {
+            let prefix = format!("{folder}/");
+            notes
+                .iter()
+                .filter(|entry| {
+                    entry.relative_path == folder || entry.relative_path.starts_with(&prefix)
+                })
+                .count()
+        };
+        let mut rows = Vec::new();
+        let root_notes = direct("");
+        rows.push(NoteRow::Folder {
+            path: String::new(),
+            depth: 0,
+            count: root_notes.len(),
+        });
+        if !self.is_note_folder_collapsed("") {
+            for (index, _) in root_notes {
+                rows.push(NoteRow::Note { index, depth: 0 });
+            }
+        }
+        for folder in &folders {
+            if self.note_folder_hidden(folder) {
+                continue;
+            }
+            let depth = folder.matches('/').count();
+            rows.push(NoteRow::Folder {
+                path: folder.clone(),
+                depth,
+                count: subtree(folder),
+            });
+            if self.is_note_folder_collapsed(folder) {
+                continue;
+            }
+            for (index, _) in direct(folder) {
+                rows.push(NoteRow::Note {
+                    index,
+                    depth: depth + 1,
+                });
+            }
+        }
+        rows
+    }
+
+    /// Whether a folder's header is folded.
+    pub fn is_note_folder_collapsed(&self, folder: &str) -> bool {
+        self.collapsed_note_folders
             .iter()
-            .enumerate()
-            .map(|(index, _)| NoteRow::Note { index, depth: 0 })
-            .collect()
+            .any(|path| path == folder)
+    }
+
+    /// Whether a folder is hidden by a folded ancestor.
+    fn note_folder_hidden(&self, folder: &str) -> bool {
+        self.collapsed_note_folders.iter().any(|collapsed| {
+            !collapsed.is_empty()
+                && folder.len() > collapsed.len()
+                && folder.starts_with(collapsed.as_str())
+                && folder.as_bytes().get(collapsed.len()) == Some(&b'/')
+        })
+    }
+
+    /// Fold or unfold a folder, or the top level.
+    pub fn toggle_note_folder(&mut self, folder: &str) {
+        if let Some(position) = self
+            .collapsed_note_folders
+            .iter()
+            .position(|path| path == folder)
+        {
+            self.collapsed_note_folders.remove(position);
+        } else {
+            self.collapsed_note_folders.push(folder.to_string());
+        }
+        self.clamp_note_selection();
+    }
+
+    /// Fold a folder (or the top level) explicitly.
+    pub fn set_note_folder_collapsed(&mut self, folder: &str, collapsed: bool) {
+        if self.is_note_folder_collapsed(folder) != collapsed {
+            self.toggle_note_folder(folder);
+        }
+    }
+
+    pub(crate) fn clamp_note_selection(&mut self) {
+        let rows = self.note_rows().len();
+        if self.note_selection >= rows {
+            self.note_selection = rows.saturating_sub(1);
+        }
+    }
+
+    /// The folder the highlighted row belongs to, for creating a note there.
+    pub fn note_selected_folder(&self) -> String {
+        match self.note_rows().get(self.note_selection) {
+            Some(NoteRow::Folder { path, .. }) => path.clone(),
+            Some(NoteRow::Note { index, .. }) => self
+                .notes
+                .get(*index)
+                .map(note_folder_of)
+                .unwrap_or_default(),
+            None => String::new(),
+        }
+    }
+
+    /// Open the new-folder field.
+    pub fn open_note_folder_field(&mut self) {
+        self.note_new_folder = Some(String::new());
+        self.note_folder_error = None;
+    }
+
+    /// Close the new-folder field.
+    pub fn close_note_folder_field(&mut self) {
+        self.note_new_folder = None;
+        self.note_folder_error = None;
+    }
+
+    /// Record what is typed in the new-folder field.
+    pub fn set_note_folder_draft(&mut self, text: &str) {
+        if self.note_new_folder.is_some() {
+            self.note_new_folder = Some(text.to_string());
+        }
+    }
+
+    /// Create the folder the field names, inside the selected folder.
+    pub fn create_note_folder(&mut self) -> Result<String, String> {
+        let draft = self.note_new_folder.clone().unwrap_or_default();
+        let name = draft.trim().to_string();
+        if name.is_empty() {
+            self.note_folder_error = Some(pw_i18n::t("home.note.folder.name_required").to_string());
+            return Err("a folder needs a name".to_string());
+        }
+        let parent = self.note_selected_folder();
+        let relative = if parent.is_empty() {
+            name.clone()
+        } else {
+            format!("{parent}/{name}")
+        };
+        let store = self
+            .note_store()
+            .ok_or_else(|| pw_i18n::t("home.error.open_campaign").to_string())?;
+        match store.create_folder(&relative) {
+            Ok(created) => {
+                self.note_new_folder = None;
+                self.note_folder_error = None;
+                self.collapsed_note_folders.retain(|path| path != &created);
+                self.refresh_note_index();
+                self.select_note_folder(&created);
+                self.notice = Some(pw_i18n::t_args(
+                    "home.note.folder.created",
+                    &[("name", &created)],
+                ));
+                Ok(created)
+            }
+            Err(error) => {
+                let message = error.to_string();
+                self.note_folder_error = Some(message.clone());
+                Err(message)
+            }
+        }
+    }
+
+    /// Delete a folder: its notes move up, never to the trash.
+    pub fn delete_note_folder(&mut self, folder: &str) -> Result<usize, String> {
+        let store = self
+            .note_store()
+            .ok_or_else(|| pw_i18n::t("home.error.open_campaign").to_string())?;
+        match store.delete_folder(folder) {
+            Ok(moved) => {
+                self.collapsed_note_folders
+                    .retain(|path| path != folder && !path.starts_with(&format!("{folder}/")));
+                self.refresh_note_index();
+                self.reconcile_open_note();
+                self.notice = Some(pw_i18n::t_args(
+                    "home.note.folder.deleted",
+                    &[("name", folder), ("count", &moved.to_string())],
+                ));
+                self.note_folder_error = None;
+                Ok(moved)
+            }
+            Err(error) => {
+                let message = error.to_string();
+                self.note_folder_error = Some(message.clone());
+                Err(message)
+            }
+        }
+    }
+
+    /// Move a note into a folder (or the top level) and follow it.
+    pub fn move_note_to_folder(
+        &mut self,
+        relative_path: &str,
+        folder: Option<&str>,
+    ) -> Result<(), String> {
+        let store = self
+            .note_store()
+            .ok_or_else(|| pw_i18n::t("home.error.open_campaign").to_string())?;
+        let open_id = self.open_note.as_ref().map(|open| open.note.id);
+        match store.move_note(relative_path, folder) {
+            Ok(moved) => {
+                self.refresh_note_index();
+                if let Some(open) = self.open_note.as_mut() {
+                    if Some(open.note.id) == open_id && moved.note.id == open.note.id {
+                        open.relative_path = moved.relative_path.clone();
+                        open.path = moved.path.clone();
+                        open.stamp = moved.stamp;
+                    }
+                }
+                self.select_note_id(moved.note.id);
+                let name = moved.note.title.clone();
+                self.notice = Some(match folder {
+                    Some(folder) => pw_i18n::t_args(
+                        "home.note.folder.moved",
+                        &[("name", &name), ("folder", folder)],
+                    ),
+                    None => pw_i18n::t_args("home.note.folder.moved_top", &[("name", &name)]),
+                });
+                self.note_folder_error = None;
+                Ok(())
+            }
+            Err(error) => {
+                let message = error.to_string();
+                self.note_folder_error = Some(message.clone());
+                Err(message)
+            }
+        }
+    }
+
+    /// Open the internal path picker for the highlighted note.
+    pub fn begin_note_move(&mut self) {
+        let Some(NoteRow::Note { index, .. }) = self.note_rows().get(self.note_selection).cloned()
+        else {
+            return;
+        };
+        self.begin_note_move_for(index);
+    }
+
+    /// Open the path picker for one note, by its place in the list.
+    pub fn begin_note_move_for(&mut self, index: usize) {
+        if let Some(row) = self.note_rows().iter().position(
+            |row| matches!(row, NoteRow::Note { index: candidate, .. } if *candidate == index),
+        ) {
+            self.note_selection = row;
+        }
+        let Some(entry) = self.notes.get(index) else {
+            return;
+        };
+        self.note_move = Some(NoteMove {
+            relative_path: entry.relative_path.clone(),
+            title: entry.note.title.clone(),
+            draft: entry.relative_path.clone(),
+            error: None,
+        });
+        self.note_folder_error = None;
+    }
+
+    /// Close the path picker.
+    pub fn cancel_note_move(&mut self) {
+        self.note_move = None;
+        self.note_folder_error = None;
+    }
+
+    /// Record the path typed in the picker.
+    pub fn set_note_move_draft(&mut self, text: &str) {
+        if let Some(moving) = self.note_move.as_mut() {
+            moving.draft = text.to_string();
+            moving.error = None;
+        }
+    }
+
+    /// Move the note to the path the picker holds.
+    pub fn submit_note_move(&mut self) -> Result<(), String> {
+        let Some(moving) = self.note_move.clone() else {
+            return Ok(());
+        };
+        let mut destination = moving.draft.trim().trim_start_matches('/').to_string();
+        if destination.is_empty() {
+            return Err("a note needs a path".to_string());
+        }
+        if !destination.to_lowercase().ends_with(".md")
+            && !destination.to_lowercase().ends_with(".markdown")
+        {
+            destination.push_str(".md");
+        }
+        if destination == moving.relative_path {
+            self.note_move = None;
+            return Ok(());
+        }
+        let store = self
+            .note_store()
+            .ok_or_else(|| pw_i18n::t("home.error.open_campaign").to_string())?;
+        match store.move_note_to(&moving.relative_path, &destination) {
+            Ok(moved) => {
+                self.refresh_note_index();
+                if let Some(open) = self.open_note.as_mut() {
+                    if open.note.id == moved.note.id {
+                        open.relative_path = moved.relative_path.clone();
+                        open.path = moved.path.clone();
+                        open.stamp = moved.stamp;
+                    }
+                }
+                self.note_move = None;
+                self.note_folder_error = None;
+                self.select_note_id(moved.note.id);
+                self.notice = Some(pw_i18n::t_args(
+                    "home.note.folder.moved_path",
+                    &[("path", &moved.relative_path)],
+                ));
+                Ok(())
+            }
+            Err(error) => {
+                let message = error.to_string();
+                if let Some(moving) = self.note_move.as_mut() {
+                    moving.error = Some(message.clone());
+                }
+                self.note_folder_error = Some(message.clone());
+                Err(message)
+            }
+        }
+    }
+
+    /// Put the highlight on a note's row, by id.
+    fn select_note_id(&mut self, id: Uuid) {
+        if let Some(index) = self.notes.iter().position(|entry| entry.note.id == id) {
+            if let Some(row) = self.note_rows().iter().position(
+                |row| matches!(row, NoteRow::Note { index: candidate, .. } if *candidate == index),
+            ) {
+                self.note_selection = row;
+            }
+        }
+    }
+
+    /// Put the highlight on a folder's header.
+    fn select_note_folder(&mut self, folder: &str) {
+        if let Some(row) = self
+            .note_rows()
+            .iter()
+            .position(|row| matches!(row, NoteRow::Folder { path, .. } if path == folder))
+        {
+            self.note_selection = row;
+        }
+    }
+
+    /// Follow the open note after a structural change moved its file.
+    fn reconcile_open_note(&mut self) {
+        let store = self.note_store();
+        let Some(open) = self.open_note.as_mut() else {
+            return;
+        };
+        if open.path.is_file() {
+            return;
+        }
+        let Some(entry) = self
+            .note_index
+            .as_ref()
+            .and_then(|index| index.note(open.note.id))
+        else {
+            return;
+        };
+        open.relative_path = entry.relative_path.clone();
+        open.path = entry.path.clone();
+        if let Some(store) = store {
+            if let Ok(stamp) = store.stamp(&open.relative_path) {
+                open.stamp = stamp;
+            }
+        }
     }
 
     /// How the Notes tab lays its notes out.
@@ -383,7 +766,18 @@ impl HomeState {
         let store = self
             .note_store()
             .ok_or_else(|| pw_i18n::t("home.error.open_campaign").to_string())?;
-        let created = store.create(title, "").map_err(|error| error.to_string())?;
+        let folder = self.note_selected_folder();
+        let created = store
+            .create_in(
+                if folder.is_empty() {
+                    None
+                } else {
+                    Some(folder.as_str())
+                },
+                title,
+                "",
+            )
+            .map_err(|error| error.to_string())?;
         let id = created.note.id;
         self.refresh_note_index();
         let index = self
@@ -657,6 +1051,22 @@ impl HomeState {
     }
 }
 
+#[cfg(test)]
+fn row_depth(row: &NoteRow) -> usize {
+    match row {
+        NoteRow::Folder { depth, .. } | NoteRow::Note { depth, .. } => *depth,
+    }
+}
+
+/// The folder a note lives in, relative to `notes/`; empty at the top.
+fn note_folder_of(entry: &NoteEntry) -> String {
+    entry
+        .relative_path
+        .rsplit_once('/')
+        .map(|(folder, _)| folder.to_string())
+        .unwrap_or_default()
+}
+
 fn set_string_list(note: &mut Note, key: &str, values: &[String]) {
     if values.is_empty() {
         note.frontmatter.remove(key);
@@ -896,6 +1306,101 @@ mod tests {
         assert!(headings[1].line.is_some(), "a heading carries its line");
         app.home_close_note();
         assert!(app.home().unwrap().note_headings().is_empty());
+    }
+
+    #[test]
+    fn folders_group_the_rows_and_fold_away() {
+        let (mut app, temp) = home("folders");
+        write_note(&temp, "Top.md", "# Top\n");
+        std::fs::create_dir_all(temp.path().join("Tomb/notes/lore")).unwrap();
+        write_note(&temp, "lore/Hall.md", "# Hall\n");
+        refresh(&mut app);
+        app.home_set_section(crate::HomeSection::Notes);
+        let rows = app.home().unwrap().note_rows();
+        assert!(matches!(rows[0], NoteRow::Folder { ref path, .. } if path.is_empty()));
+        assert!(rows
+            .iter()
+            .any(|row| matches!(row, NoteRow::Folder { path, .. } if path == "lore")));
+        assert_eq!(
+            rows.iter()
+                .filter(|row| matches!(row, NoteRow::Note { .. }))
+                .count(),
+            2
+        );
+
+        app.home_mut().unwrap().toggle_note_folder("lore");
+        let rows = app.home().unwrap().note_rows();
+        assert!(
+            !rows
+                .iter()
+                .any(|row| matches!(row, NoteRow::Note { .. } if row_depth(row) == 1)),
+            "the folder's note is hidden"
+        );
+        assert!(rows
+            .iter()
+            .any(|row| matches!(row, NoteRow::Folder { path, .. } if path == "lore")));
+    }
+
+    #[test]
+    fn a_note_moves_into_a_folder_and_back() {
+        let (mut app, temp) = home("move-note-folder");
+        write_note(&temp, "Keep.md", "# Keep\n");
+        std::fs::create_dir_all(temp.path().join("Tomb/notes/lore")).unwrap();
+        refresh(&mut app);
+        app.home_move_note_to_folder("Keep.md", Some("lore"))
+            .unwrap();
+        assert!(temp.path().join("Tomb/notes/lore/Keep.md").is_file());
+        assert!(app
+            .home()
+            .unwrap()
+            .notes()
+            .iter()
+            .any(|entry| entry.relative_path == "lore/Keep.md"));
+        app.home_move_note_to_folder("lore/Keep.md", None).unwrap();
+        assert!(temp.path().join("Tomb/notes/Keep.md").is_file());
+    }
+
+    #[test]
+    fn the_path_picker_moves_and_renames_a_note() {
+        let (mut app, temp) = home("move-path");
+        write_note(&temp, "Keep.md", "# Keep\n");
+        std::fs::create_dir_all(temp.path().join("Tomb/notes/lore")).unwrap();
+        refresh(&mut app);
+        app.home_set_section(crate::HomeSection::Notes);
+        app.home_begin_note_move_for(0);
+        assert!(app.home().unwrap().note_move.is_some());
+        app.home_set_note_move_draft("lore/the-keep");
+        app.home_submit_note_move().unwrap();
+        assert!(temp.path().join("Tomb/notes/lore/the-keep.md").is_file());
+        assert!(!temp.path().join("Tomb/notes/Keep.md").exists());
+    }
+
+    #[test]
+    fn deleting_a_folder_moves_its_notes_up() {
+        let (mut app, temp) = home("delete-folder");
+        std::fs::create_dir_all(temp.path().join("Tomb/notes/lore")).unwrap();
+        write_note(&temp, "lore/Hall.md", "# Hall\n");
+        refresh(&mut app);
+        let moved = app.home_delete_note_folder("lore").unwrap();
+        assert_eq!(moved, 1);
+        assert!(temp.path().join("Tomb/notes/Hall.md").is_file());
+        assert!(!temp.path().join("Tomb/notes/lore").exists());
+    }
+
+    #[test]
+    fn a_new_note_goes_into_the_selected_folder() {
+        let (mut app, temp) = home("new-in-folder");
+        write_note(&temp, "Top.md", "# Top\n");
+        refresh(&mut app);
+        app.home_set_section(crate::HomeSection::Notes);
+        app.home_open_note_folder_field();
+        app.home_set_note_folder_draft("lore");
+        app.home_create_note_folder().unwrap();
+        app.home_new_note_titled("The Gate").unwrap();
+        assert!(
+            temp.path().join("Tomb/notes/lore/the-gate.md").is_file(),
+            "the new note is in the folder the picker selected"
+        );
     }
 
     #[test]

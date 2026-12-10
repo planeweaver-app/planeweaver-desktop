@@ -1333,6 +1333,135 @@ impl App {
             home.toggle_note_view();
         }
     }
+    /// Fold the folder the highlighted row belongs to.
+    pub fn home_collapse_note_selection(&mut self) {
+        if let Some(home) = self.home.as_mut() {
+            let folder = home.note_selected_folder();
+            home.set_note_folder_collapsed(&folder, true);
+        }
+    }
+
+    /// Unfold the folder the highlighted row belongs to.
+    pub fn home_expand_note_selection(&mut self) {
+        if let Some(home) = self.home.as_mut() {
+            let folder = home.note_selected_folder();
+            home.set_note_folder_collapsed(&folder, false);
+        }
+    }
+
+    /// Fold or unfold a note folder (or the top level).
+    pub fn home_toggle_note_folder(&mut self, folder: &str) {
+        if let Some(home) = self.home.as_mut() {
+            home.toggle_note_folder(folder);
+        }
+    }
+
+    /// Fold a note folder explicitly, for the left arrow.
+    pub fn home_collapse_note_folder(&mut self, folder: &str) {
+        if let Some(home) = self.home.as_mut() {
+            home.set_note_folder_collapsed(folder, true);
+        }
+    }
+
+    /// Unfold a note folder explicitly, for the right arrow.
+    pub fn home_expand_note_folder(&mut self, folder: &str) {
+        if let Some(home) = self.home.as_mut() {
+            home.set_note_folder_collapsed(folder, false);
+        }
+    }
+
+    /// The folder the highlighted row belongs to.
+    pub fn home_selected_note_folder(&self) -> String {
+        self.home
+            .as_ref()
+            .map(HomeState::note_selected_folder)
+            .unwrap_or_default()
+    }
+
+    /// Open the new-folder field.
+    pub fn home_open_note_folder_field(&mut self) {
+        if let Some(home) = self.home.as_mut() {
+            home.open_note_folder_field();
+        }
+    }
+
+    /// Close the new-folder field.
+    pub fn home_close_note_folder_field(&mut self) {
+        if let Some(home) = self.home.as_mut() {
+            home.close_note_folder_field();
+        }
+    }
+
+    /// Record what is typed in the new-folder field.
+    pub fn home_set_note_folder_draft(&mut self, text: &str) {
+        if let Some(home) = self.home.as_mut() {
+            home.set_note_folder_draft(text);
+        }
+    }
+
+    /// Create the folder the field names.
+    pub fn home_create_note_folder(&mut self) -> Result<String, String> {
+        self.home
+            .as_mut()
+            .ok_or_else(|| pw_i18n::t("home.error.open_campaign").to_string())?
+            .create_note_folder()
+    }
+
+    /// Delete a folder: its notes move up.
+    pub fn home_delete_note_folder(&mut self, folder: &str) -> Result<usize, String> {
+        self.home
+            .as_mut()
+            .ok_or_else(|| pw_i18n::t("home.error.open_campaign").to_string())?
+            .delete_note_folder(folder)
+    }
+
+    /// Move a note into a folder, or the top level.
+    pub fn home_move_note_to_folder(
+        &mut self,
+        relative_path: &str,
+        folder: Option<&str>,
+    ) -> Result<(), String> {
+        self.home
+            .as_mut()
+            .ok_or_else(|| pw_i18n::t("home.error.open_campaign").to_string())?
+            .move_note_to_folder(relative_path, folder)
+    }
+
+    /// Open the internal path picker for the highlighted note.
+    pub fn home_begin_note_move(&mut self) {
+        if let Some(home) = self.home.as_mut() {
+            home.begin_note_move();
+        }
+    }
+
+    /// Open the path picker for one note.
+    pub fn home_begin_note_move_for(&mut self, index: usize) {
+        if let Some(home) = self.home.as_mut() {
+            home.begin_note_move_for(index);
+        }
+    }
+
+    /// Close the path picker.
+    pub fn home_cancel_note_move(&mut self) {
+        if let Some(home) = self.home.as_mut() {
+            home.cancel_note_move();
+        }
+    }
+
+    /// Record the path typed in the picker.
+    pub fn home_set_note_move_draft(&mut self, text: &str) {
+        if let Some(home) = self.home.as_mut() {
+            home.set_note_move_draft(text);
+        }
+    }
+
+    /// Move the note to the path the picker holds.
+    pub fn home_submit_note_move(&mut self) -> Result<(), String> {
+        self.home
+            .as_mut()
+            .ok_or_else(|| pw_i18n::t("home.error.open_campaign").to_string())?
+            .submit_note_move()
+    }
 
     /// Switch the note between the reader and the editor.
     pub fn home_note_mode(&mut self, mode: super::NoteMode) {

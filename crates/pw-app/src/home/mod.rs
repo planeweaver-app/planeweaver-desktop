@@ -405,6 +405,14 @@ pub struct HomeState {
     /// Where that choice is remembered, so a toggle writes the same file the
     /// start-up read.
     pub note_view_path: Option<PathBuf>,
+    /// The note folders folded away, by path under `notes/`.
+    pub collapsed_note_folders: Vec<String>,
+    /// The note being moved by the internal path picker, when one is.
+    pub note_move: Option<NoteMove>,
+    /// The new-folder field's draft, when it is open.
+    pub note_new_folder: Option<String>,
+    /// Why the last folder or move action failed, under the field that asked.
+    pub note_folder_error: Option<String>,
 }
 
 impl HomeState {
@@ -453,6 +461,10 @@ impl HomeState {
                 .map(notes_view::load)
                 .unwrap_or_default(),
             note_view_path: notes_view::notes_view_path(),
+            collapsed_note_folders: Vec::new(),
+            note_move: None,
+            note_new_folder: None,
+            note_folder_error: None,
         };
         home.refresh();
         home
@@ -579,6 +591,7 @@ impl HomeState {
         let note_index = NoteStore::from_campaign(&campaign).index();
         self.notes = note_index.notes.clone();
         self.note_index = Some(note_index);
+        self.clamp_note_selection();
         self.ordered_folders = categories::ordered_folders(&campaign);
     }
 
@@ -672,6 +685,10 @@ impl HomeState {
         self.open_note = None;
         self.note_index = None;
         self.note_selection = 0;
+        self.collapsed_note_folders.clear();
+        self.note_move = None;
+        self.note_new_folder = None;
+        self.note_folder_error = None;
         self.selection = 0;
         self.section = HomeSection::Maps;
         self.focus = HomeFocus::Campaigns;
@@ -1592,6 +1609,10 @@ mod tests {
                 .map(notes_view::load)
                 .unwrap_or_default(),
             note_view_path: notes_view::notes_view_path(),
+            collapsed_note_folders: Vec::new(),
+            note_move: None,
+            note_new_folder: None,
+            note_folder_error: None,
         };
         home.move_selection(-1);
         assert_eq!(home.selection, 1);

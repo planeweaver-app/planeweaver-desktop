@@ -47,8 +47,37 @@ struct CharacterLine {
 struct NoteLine {
     title: String,
     excerpt: String,
+    /// The note's path under `notes/`, for the drag payload.
+    relative_path: String,
     /// The file's date, for the grid card's foot.
     date: String,
+}
+
+/// A note being dragged onto a folder header.
+struct NoteDrag {
+    relative_path: String,
+    title: String,
+}
+
+/// The small card that follows the pointer while a note is dragged.
+struct NoteDragPreview {
+    title: String,
+}
+
+impl Render for NoteDragPreview {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .px(px(10.0))
+            .py(px(6.0))
+            .rounded(px(8.0))
+            .bg(cx.theme().popover)
+            .border_1()
+            .border_color(cx.theme().primary)
+            .shadow_lg()
+            .text_size(px(12.0))
+            .text_color(cx.theme().foreground)
+            .child(self.title.clone())
+    }
 }
 
 /// The open campaign's identity and counts, for its header.
@@ -166,6 +195,16 @@ struct HomeSnapshot {
     recent_maps: Vec<RecentMapLine>,
     /// Whether the Notes tab shows rows or preview cards.
     note_view: NoteView,
+    /// The Notes tab's rows: folder headers and notes.
+    note_rows: Vec<NoteRow>,
+    /// The note being moved by the internal path picker.
+    note_move: Option<NoteMove>,
+    /// The new-folder field's draft.
+    note_new_folder: Option<String>,
+    /// Why the last folder or move action failed.
+    note_folder_error: Option<String>,
+    /// The note folders folded away.
+    collapsed_note_folders: Vec<String>,
     /// The note the list is pointing at.
     note_selection: usize,
     /// Notes the index could not read.
@@ -664,6 +703,7 @@ impl DmView {
                     .map(|entry| NoteLine {
                         title: entry.note.title.clone(),
                         excerpt: note_excerpt(&entry.note.title, &entry.note.body),
+                        relative_path: entry.relative_path.clone(),
                         date: note_updated(&entry.path),
                     })
                     .collect(),
@@ -759,6 +799,11 @@ impl DmView {
                 collapsed: home.collapsed_categories.clone(),
                 new_category_open: home.new_category_open,
                 note_view: home.note_view(),
+                note_rows: home.note_rows(),
+                note_move: home.note_move.clone(),
+                note_new_folder: home.note_new_folder.clone(),
+                note_folder_error: home.note_folder_error.clone(),
+                collapsed_note_folders: home.collapsed_note_folders.clone(),
                 note_selection: home.note_selection(),
                 note_errors: home
                     .note_index
@@ -947,6 +992,49 @@ impl DmView {
                     window.focus(&self.focus, cx);
                 }
                 self.home_category_shown = false;
+            }
+            // The two Notes fields follow the same rule: focused and cleared
+            // once when they open, never stolen back on every frame.
+            if snapshot.note_new_folder.is_some() {
+                if !self.note_folder_shown {
+                    self.note_folder_shown = true;
+                    self.note_folder_input.update(cx, |state, cx| {
+                        state.set_value("", window, cx);
+                    });
+                    let handle = self
+                        .note_folder_input
+                        .read(cx)
+                        .presentation()
+                        .focus_handle()
+                        .clone();
+                    window.focus(&handle, cx);
+                }
+            } else {
+                if self.note_folder_shown {
+                    window.focus(&self.focus, cx);
+                }
+                self.note_folder_shown = false;
+            }
+            if let Some(moving) = &snapshot.note_move {
+                if !self.note_move_shown {
+                    self.note_move_shown = true;
+                    let draft = moving.draft.clone();
+                    self.note_move_input.update(cx, |state, cx| {
+                        state.set_value(draft, window, cx);
+                    });
+                    let handle = self
+                        .note_move_input
+                        .read(cx)
+                        .presentation()
+                        .focus_handle()
+                        .clone();
+                    window.focus(&handle, cx);
+                }
+            } else {
+                if self.note_move_shown {
+                    window.focus(&self.focus, cx);
+                }
+                self.note_move_shown = false;
             }
         }
 
@@ -3654,7 +3742,7 @@ impl DmView {
 
     /// The open campaign's notes, read from its `notes/` folder.
     fn home_notes(&self, snapshot: &HomeSnapshot, cx: &mut Context<Self>) -> AnyElement {
-        if snapshot.notes.is_empty() {
+        if snapshot.note_rows.is_empty() {
             return self.home_empty_section(HomeSection::Notes, cx);
         }
         let new_model = self.model.clone();
@@ -3677,12 +3765,39 @@ impl DmView {
                 });
             })
             .into_any_element();
+        let folder_model = self.model.clone();
+        let new_folder = Button::new("pw-home-new-note-folder")
+            .ghost()
+            .h(px(30.0))
+            .icon(
+                Icon::default()
+                    .path("icons/folder-plus.svg")
+                    .w(px(14.0))
+                    .h(px(14.0)),
+            )
+            .label(pw_i18n::t("home.note.folder.new"))
+            .tooltip(pw_i18n::t("home.note.folder.new.tooltip"))
+            .accessibility_label(pw_i18n::t("home.note.folder.new"))
+            .on_click(move |_, _, cx| {
+                folder_model.update(cx, |model, cx| {
+                    model.app.home_open_note_folder_field();
+                    cx.notify();
+                });
+            })
+            .into_any_element();
         let header = div()
             .flex()
             .items_center()
             .justify_between()
             .gap(px(8.0))
-            .child(new_note)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(new_note)
+                    .child(new_folder),
+            )
             .child(self.home_note_view_toggle(snapshot, cx));
         let mut list = div()
             .id("pw-home-notes-scroll")
@@ -3694,6 +3809,15 @@ impl DmView {
             .flex_col()
             .gap(px(10.0))
             .child(header);
+        if let Some(error) = &snapshot.note_folder_error {
+            list = list.child(panel_status(StatusTone::Error, error.clone(), cx));
+        }
+        if let Some(draft) = &snapshot.note_new_folder {
+            list = list.child(self.home_note_folder_field(draft, cx));
+        }
+        if let Some(moving) = &snapshot.note_move {
+            list = list.child(self.home_note_move_field(moving, cx));
+        }
         if snapshot.note_errors > 0 {
             list = list.child(panel_status(
                 StatusTone::Warning,
@@ -3709,10 +3833,6 @@ impl DmView {
     }
 
     /// The list/grid pair beside the Notes tab's New note control.
-    ///
-    /// One segmented group, so the two choices read as one control; the held
-    /// one is the theme's muted surface with the primary ink, and the group
-    /// carries the border.
     fn home_note_view_toggle(&self, snapshot: &HomeSnapshot, cx: &mut Context<Self>) -> AnyElement {
         let mut group = div()
             .id("pw-home-note-view")
@@ -3780,21 +3900,265 @@ impl DmView {
         group.into_any_element()
     }
 
+    /// The inline new-folder field: a name, Create and Cancel.
+    fn home_note_folder_field(&self, draft: &str, _cx: &mut Context<Self>) -> AnyElement {
+        let create_model = self.model.clone();
+        let input = self.note_folder_input.clone();
+        let create = Button::new("pw-home-note-folder-create")
+            .primary()
+            .h(px(30.0))
+            .label(pw_i18n::t("home.note.folder.create"))
+            .accessibility_label(pw_i18n::t("home.note.folder.create"))
+            .on_click(move |_, _, cx| {
+                let _ = &input;
+                create_model.update(cx, |model, cx| {
+                    let _ = model.app.home_create_note_folder();
+                    cx.notify();
+                });
+            })
+            .into_any_element();
+        let cancel_model = self.model.clone();
+        let cancel = Button::new("pw-home-note-folder-cancel")
+            .ghost()
+            .h(px(30.0))
+            .label(pw_i18n::t("modal.cancel"))
+            .accessibility_label(pw_i18n::t("modal.cancel"))
+            .on_click(move |_, _, cx| {
+                cancel_model.update(cx, |model, cx| {
+                    model.app.home_close_note_folder_field();
+                    cx.notify();
+                });
+            })
+            .into_any_element();
+        let _ = draft;
+        div()
+            .flex()
+            .items_center()
+            .gap(px(8.0))
+            .child(
+                div()
+                    .w(px(240.0))
+                    .child(Input::new(&self.note_folder_input).into_any_element()),
+            )
+            .child(create)
+            .child(cancel)
+            .into_any_element()
+    }
+
+    /// The internal path picker: the whole destination under `notes/`.
+    fn home_note_move_field(&self, moving: &NoteMove, cx: &mut Context<Self>) -> AnyElement {
+        let move_model = self.model.clone();
+        let submit = Button::new("pw-home-note-move-submit")
+            .primary()
+            .h(px(30.0))
+            .label(pw_i18n::t("home.note.folder.move"))
+            .accessibility_label(pw_i18n::t("home.note.folder.move"))
+            .on_click(move |_, _, cx| {
+                move_model.update(cx, |model, cx| {
+                    let _ = model.app.home_submit_note_move();
+                    cx.notify();
+                });
+            })
+            .into_any_element();
+        let cancel_model = self.model.clone();
+        let cancel = Button::new("pw-home-note-move-cancel")
+            .ghost()
+            .h(px(30.0))
+            .label(pw_i18n::t("modal.cancel"))
+            .accessibility_label(pw_i18n::t("modal.cancel"))
+            .on_click(move |_, _, cx| {
+                cancel_model.update(cx, |model, cx| {
+                    model.app.home_cancel_note_move();
+                    cx.notify();
+                });
+            })
+            .into_any_element();
+        let mut bar = div()
+            .flex()
+            .items_center()
+            .gap(px(8.0))
+            .child(
+                div()
+                    .text_size(px(11.0))
+                    .text_color(cx.theme().muted_foreground)
+                    .child(pw_i18n::t_args(
+                        "home.note.folder.move_label",
+                        &[("name", &moving.title)],
+                    )),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(200.0))
+                    .child(Input::new(&self.note_move_input).into_any_element()),
+            )
+            .child(submit)
+            .child(cancel);
+        if let Some(error) = &moving.error {
+            bar = bar.child(
+                div()
+                    .text_size(px(11.0))
+                    .text_color(cx.theme().danger)
+                    .child(error.clone()),
+            );
+        }
+        bar.into_any_element()
+    }
+
+    /// One folder header: chevron, name, count, delete, and a drop target.
+    fn home_note_folder_row(
+        &self,
+        path: &str,
+        depth: usize,
+        count: usize,
+        snapshot: &HomeSnapshot,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let theme = cx.theme().clone();
+        let collapsed = snapshot
+            .collapsed_note_folders
+            .iter()
+            .any(|folder| folder == path);
+        let label = if path.is_empty() {
+            pw_i18n::t("home.note.folder.all").to_string()
+        } else {
+            path.rsplit('/').next().unwrap_or(path).to_string()
+        };
+        let toggle_model = self.model.clone();
+        let toggle_path = path.to_string();
+        let delete_model = self.model.clone();
+        let delete_path = path.to_string();
+        let drop_folder = if path.is_empty() {
+            None
+        } else {
+            Some(path.to_string())
+        };
+        let drop_model = self.model.clone();
+        let drop_border = theme.primary;
+        let mut row = div()
+            .id(format!("pw-home-note-folder-{path}"))
+            .h(px(34.0))
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .gap(px(8.0))
+            .pl(px(4.0 + depth as f32 * 12.0))
+            .pr(px(6.0))
+            .rounded(px(6.0))
+            .border_1()
+            .border_color(theme.background)
+            .cursor_pointer()
+            .role(gpui_kit::Role::Button)
+            .aria_label(pw_i18n::t_args(
+                "home.note.folder.toggle",
+                &[("name", &label)],
+            ))
+            .aria_expanded(!collapsed)
+            .on_click(move |_, _, cx| {
+                let path = toggle_path.clone();
+                toggle_model.update(cx, |model, cx| {
+                    model.app.home_toggle_note_folder(&path);
+                    cx.notify();
+                });
+            })
+            .drag_over::<NoteDrag>(move |style, _, _, _| style.border_color(drop_border))
+            .on_drop::<NoteDrag>(move |drag, _, cx| {
+                let folder = drop_folder.clone();
+                drop_model.update(cx, |model, cx| {
+                    let _ = model
+                        .app
+                        .home_move_note_to_folder(&drag.relative_path, folder.as_deref());
+                    cx.notify();
+                });
+            })
+            .child(
+                Icon::default()
+                    .path(if collapsed {
+                        "icons/chevron-right.svg"
+                    } else {
+                        "icons/chevron-down.svg"
+                    })
+                    .w(px(14.0))
+                    .h(px(14.0))
+                    .text_color(theme.muted_foreground),
+            )
+            .child(
+                Icon::default()
+                    .path(if path.is_empty() {
+                        "icons/layers.svg"
+                    } else {
+                        "icons/folder.svg"
+                    })
+                    .w(px(15.0))
+                    .h(px(15.0))
+                    .text_color(theme.muted_foreground),
+            )
+            .child(
+                div()
+                    .text_size(px(13.0))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(theme.foreground)
+                    .truncate()
+                    .child(label),
+            )
+            .child(
+                div()
+                    .text_size(px(11.0))
+                    .text_color(theme.muted_foreground)
+                    .child(count.to_string()),
+            );
+        if !path.is_empty() {
+            let delete_label = pw_i18n::t_args("home.note.folder.delete", &[("name", path)]);
+            row = row.child(div().flex_1()).child(
+                Button::new(format!("pw-home-note-folder-delete-{path}"))
+                    .ghost()
+                    .w(px(24.0))
+                    .h(px(24.0))
+                    .tab_stop(false)
+                    .icon(
+                        Icon::default()
+                            .path("icons/trash.svg")
+                            .w(px(13.0))
+                            .h(px(13.0))
+                            .text_color(theme.danger),
+                    )
+                    .tooltip(pw_i18n::t("home.note.folder.delete.tooltip"))
+                    .accessibility_label(delete_label)
+                    .on_click(move |_, _, cx| {
+                        cx.stop_propagation();
+                        let path = delete_path.clone();
+                        delete_model.update(cx, |model, cx| {
+                            let _ = model.app.home_delete_note_folder(&path);
+                            cx.notify();
+                        });
+                    }),
+            );
+        }
+        row.into_any_element()
+    }
+
     /// One note row in the list.
     fn home_note_row(
         &self,
         index: usize,
         note: &NoteLine,
+        depth: usize,
         selected: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let open_model = self.model.clone();
+        let move_model = self.model.clone();
+        let drag = NoteDrag {
+            relative_path: note.relative_path.clone(),
+            title: note.title.clone(),
+        };
         div()
             .id(("pw-home-note", index))
             .flex()
             .items_start()
             .gap(px(10.0))
-            .px(px(10.0))
+            .pl(px(10.0 + depth as f32 * 12.0))
+            .pr(px(10.0))
             .py(px(10.0))
             .when(index > 0, |row| {
                 row.border_t_1().border_color(cx.theme().border)
@@ -3803,6 +4167,11 @@ impl DmView {
             .when(selected, |row| row.aria_active_descendant())
             .cursor_pointer()
             .role(gpui_kit::Role::ListItem)
+            .on_drag(drag, |drag, _, _, cx| {
+                cx.new(|_| NoteDragPreview {
+                    title: drag.title.clone(),
+                })
+            })
             .on_click(move |_, _, cx| {
                 open_model.update(cx, |model, cx| {
                     let _ = model.app.home_open_note(index);
@@ -3840,10 +4209,33 @@ impl DmView {
                             .child(note.excerpt.clone()),
                     ),
             )
+            .child(
+                Button::new(format!("pw-home-note-move-{index}"))
+                    .ghost()
+                    .w(px(24.0))
+                    .h(px(24.0))
+                    .tab_stop(false)
+                    .icon(
+                        Icon::default()
+                            .path("icons/folder-input.svg")
+                            .w(px(13.0))
+                            .h(px(13.0))
+                            .text_color(cx.theme().muted_foreground),
+                    )
+                    .tooltip(pw_i18n::t("home.note.folder.move.tooltip"))
+                    .accessibility_label(pw_i18n::t("home.note.folder.move.tooltip"))
+                    .on_click(move |_, _, cx| {
+                        cx.stop_propagation();
+                        move_model.update(cx, |model, cx| {
+                            model.app.home_begin_note_move_for(index);
+                            cx.notify();
+                        });
+                    }),
+            )
             .into_any_element()
     }
 
-    /// The notes as one card of rows.
+    /// The notes as one card of rows, folders included.
     fn home_note_list(&self, snapshot: &HomeSnapshot, cx: &mut Context<Self>) -> AnyElement {
         let mut card = div()
             .id("pw-home-note-list")
@@ -3857,19 +4249,25 @@ impl DmView {
             .p(px(2.0))
             .role(gpui_kit::Role::List)
             .aria_label(pw_i18n::t("home.section.notes"));
-        for (index, note) in snapshot.notes.iter().enumerate() {
-            card =
-                card.child(self.home_note_row(index, note, index == snapshot.note_selection, cx));
+        for (row_index, row) in snapshot.note_rows.iter().enumerate() {
+            match row {
+                NoteRow::Folder { path, depth, count } => {
+                    card =
+                        card.child(self.home_note_folder_row(path, *depth, *count, snapshot, cx));
+                }
+                NoteRow::Note { index, depth } => {
+                    let Some(note) = snapshot.notes.get(*index) else {
+                        continue;
+                    };
+                    let selected = row_index == snapshot.note_selection;
+                    card = card.child(self.home_note_row(*index, note, *depth, selected, cx));
+                }
+            }
         }
         card.into_any_element()
     }
 
-    /// The notes as preview cards, three or four to a row.
-    ///
-    /// A card is a page: the title, the first lines of the note on the
-    /// theme's own background, and the file's date in the foot. It is a
-    /// preview, not a renderer: the excerpt is the same plain text the list
-    /// shows, so a card cannot look richer than the note it opens.
+    /// The notes as preview cards, grouped under folder headers.
     fn home_note_grid(&self, snapshot: &HomeSnapshot, cx: &mut Context<Self>) -> AnyElement {
         let mut grid = div()
             .id("pw-home-note-grid")
@@ -3879,92 +4277,156 @@ impl DmView {
             .gap(px(12.0))
             .role(gpui_kit::Role::List)
             .aria_label(pw_i18n::t("home.section.notes"));
-        for (index, note) in snapshot.notes.iter().enumerate() {
-            let open_model = self.model.clone();
-            let selected = index == snapshot.note_selection;
-            grid = grid.child(
+        for (row_index, row) in snapshot.note_rows.iter().enumerate() {
+            match row {
+                NoteRow::Folder { path, depth, count } => {
+                    grid = grid.child(
+                        div()
+                            .w_full()
+                            .child(self.home_note_folder_row(path, *depth, *count, snapshot, cx)),
+                    );
+                }
+                NoteRow::Note { index, .. } => {
+                    let Some(note) = snapshot.notes.get(*index) else {
+                        continue;
+                    };
+                    let selected = row_index == snapshot.note_selection;
+                    grid = grid.child(self.home_note_card(
+                        *index,
+                        note,
+                        &note.relative_path,
+                        selected,
+                        cx,
+                    ));
+                }
+            }
+        }
+        grid.into_any_element()
+    }
+
+    /// One preview card.
+    fn home_note_card(
+        &self,
+        index: usize,
+        note: &NoteLine,
+        relative_path: &str,
+        selected: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let open_model = self.model.clone();
+        let move_model = self.model.clone();
+        let drag = NoteDrag {
+            relative_path: relative_path.to_string(),
+            title: note.title.clone(),
+        };
+        div()
+            .id(("pw-home-note-card", index))
+            .w(px(220.0))
+            .h(px(160.0))
+            .flex_shrink_0()
+            .flex()
+            .flex_col()
+            .rounded(px(10.0))
+            .bg(cx.theme().popover)
+            .border_1()
+            .border_color(if selected {
+                cx.theme().primary
+            } else {
+                cx.theme().border
+            })
+            .shadow_sm()
+            .cursor_pointer()
+            .role(gpui_kit::Role::ListItem)
+            .when(selected, |card| card.aria_active_descendant())
+            .on_drag(drag, |drag, _, _, cx| {
+                cx.new(|_| NoteDragPreview {
+                    title: drag.title.clone(),
+                })
+            })
+            .on_click(move |_, _, cx| {
+                open_model.update(cx, |model, cx| {
+                    let _ = model.app.home_open_note(index);
+                    cx.notify();
+                });
+            })
+            .child(
                 div()
-                    .id(("pw-home-note-card", index))
-                    .w(px(220.0))
-                    .h(px(160.0))
-                    .flex_shrink_0()
+                    .flex_1()
+                    .m(px(6.0))
+                    .mb(px(0.0))
+                    .min_h_0()
+                    .rounded(px(7.0))
+                    .bg(cx.theme().background)
+                    .border_1()
+                    .border_color(cx.theme().border)
+                    .p(px(10.0))
                     .flex()
                     .flex_col()
-                    .rounded(px(10.0))
-                    .bg(cx.theme().popover)
-                    .border_1()
-                    .border_color(if selected {
-                        cx.theme().primary
-                    } else {
-                        cx.theme().border
-                    })
-                    .shadow_sm()
-                    .cursor_pointer()
-                    .role(gpui_kit::Role::ListItem)
-                    .when(selected, |card| card.aria_active_descendant())
-                    .on_click(move |_, _, cx| {
-                        open_model.update(cx, |model, cx| {
-                            let _ = model.app.home_open_note(index);
-                            cx.notify();
-                        });
-                    })
+                    .gap(px(4.0))
                     .child(
                         div()
-                            .flex_1()
-                            .m(px(6.0))
-                            .mb(px(0.0))
-                            .min_h_0()
-                            .rounded(px(7.0))
-                            .bg(cx.theme().background)
-                            .border_1()
-                            .border_color(cx.theme().border)
-                            .p(px(10.0))
-                            .flex()
-                            .flex_col()
-                            .gap(px(4.0))
-                            .child(
-                                div()
-                                    .text_size(px(13.0))
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(cx.theme().foreground)
-                                    .truncate()
-                                    .child(note.title.clone()),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(11.0))
-                                    .line_height(relative(1.35))
-                                    .text_color(cx.theme().muted_foreground)
-                                    .line_clamp(4)
-                                    .child(note.excerpt.clone()),
-                            ),
+                            .text_size(px(13.0))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(cx.theme().foreground)
+                            .truncate()
+                            .child(note.title.clone()),
                     )
                     .child(
                         div()
-                            .h(px(28.0))
-                            .flex_shrink_0()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .gap(px(6.0))
-                            .px(px(10.0))
-                            .child(
+                            .text_size(px(11.0))
+                            .line_height(relative(1.35))
+                            .text_color(cx.theme().muted_foreground)
+                            .line_clamp(4)
+                            .child(note.excerpt.clone()),
+                    ),
+            )
+            .child(
+                div()
+                    .h(px(28.0))
+                    .flex_shrink_0()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(6.0))
+                    .px(px(10.0))
+                    .child(
+                        Icon::default()
+                            .path("icons/notebook-text.svg")
+                            .w(px(12.0))
+                            .h(px(12.0))
+                            .text_color(cx.theme().muted_foreground),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(11.0))
+                            .text_color(cx.theme().muted_foreground)
+                            .child(note.date.clone()),
+                    )
+                    .child(
+                        Button::new(format!("pw-home-note-card-move-{index}"))
+                            .ghost()
+                            .w(px(22.0))
+                            .h(px(22.0))
+                            .tab_stop(false)
+                            .icon(
                                 Icon::default()
-                                    .path("icons/notebook-text.svg")
+                                    .path("icons/folder-input.svg")
                                     .w(px(12.0))
                                     .h(px(12.0))
                                     .text_color(cx.theme().muted_foreground),
                             )
-                            .child(
-                                div()
-                                    .text_size(px(11.0))
-                                    .text_color(cx.theme().muted_foreground)
-                                    .child(note.date.clone()),
-                            ),
+                            .tooltip(pw_i18n::t("home.note.folder.move.tooltip"))
+                            .accessibility_label(pw_i18n::t("home.note.folder.move.tooltip"))
+                            .on_click(move |_, _, cx| {
+                                cx.stop_propagation();
+                                move_model.update(cx, |model, cx| {
+                                    model.app.home_begin_note_move_for(index);
+                                    cx.notify();
+                                });
+                            }),
                     ),
-            );
-        }
-        grid.into_any_element()
+            )
+            .into_any_element()
     }
 
     /// A collection with nothing in it, and what to do about it.

@@ -177,8 +177,8 @@ use pw_viewer::{ViewOptions, Viewer};
 use crate::{
     brush_disc_diameter, same_path, view_projection, Args, CharacterRow, CharacterSave,
     CharacterSection, CharacterTarget, Coin, FogPreset, GlanceState, HomeSection, HomeState,
-    LoadStage, MeasureMode, NoteMode, NoteSave, NoteView, OpenCharacter, OpenNote, ProfileField,
-    SelectionAction, SpeedKind, TokenEdit, Tool,
+    LoadStage, MeasureMode, NoteMode, NoteMove, NoteRow, NoteSave, NoteView, OpenCharacter,
+    OpenNote, ProfileField, SelectionAction, SpeedKind, TokenEdit, Tool,
 };
 
 use chrome::*;
