@@ -434,7 +434,7 @@ fn characters_and_notes_are_read_for_the_open_campaign_only() {
     let home = app.home().unwrap();
     assert_eq!(home.opened_campaign().unwrap().name, "Tomb");
     assert_eq!(home.characters().len(), 1);
-    assert_eq!(home.characters()[0].character.name, "Rowan");
+    assert_eq!(home.characters()[0].character.name(), "Rowan");
     assert_eq!(home.notes().len(), 1);
     assert_eq!(home.notes()[0].note.title, "The Keep");
     assert!(home.notes()[0].note.body.contains("gate is held"));

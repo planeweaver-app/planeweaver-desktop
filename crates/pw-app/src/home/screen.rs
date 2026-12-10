@@ -539,6 +539,14 @@ impl App {
         if !confirm.typed_matches() {
             return Err(pw_i18n::t("home.error.type_name").to_string());
         }
+        if confirm.character_id().is_some() {
+            let result = self
+                .home
+                .as_mut()
+                .expect("the confirmation came from the start screen")
+                .delete_confirmed_character();
+            return self.finish_home_action(result);
+        }
         if let Some(path) = confirm.map_path() {
             let entry = self
                 .home

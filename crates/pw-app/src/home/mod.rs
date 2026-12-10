@@ -59,7 +59,8 @@ mod screen;
 pub use icon::{clear_icon, has_icon, icon_path, set_icon};
 
 pub use character::{
-    CharacterRow, CharacterSave, CharacterTarget, Coin, OpenCharacter, ProfileField, SpeedKind,
+    CharacterNotesBlockView, CharacterRow, CharacterSave, CharacterTarget, Coin, OpenCharacter,
+    ProfileField, SpeedKind,
 };
 pub use form::{validate_campaign_name, CampaignForm};
 pub use note::{NoteMode, NoteMove, NoteRow, NoteSave, OpenNote};
@@ -170,6 +171,8 @@ pub enum HomeConfirm {
         name: String,
         typed: String,
     },
+    /// Delete one character file after a confirmation.
+    DeleteCharacter { id: uuid::Uuid, name: String },
 }
 
 impl HomeConfirm {
@@ -182,6 +185,15 @@ impl HomeConfirm {
     pub fn campaign(&self) -> &Path {
         match self {
             Self::DeleteMap { campaign, .. } | Self::DeleteCampaign { campaign, .. } => campaign,
+            Self::DeleteCharacter { .. } => Path::new(""),
+        }
+    }
+
+    /// The character a character delete acts on, when this is one.
+    pub fn character_id(&self) -> Option<uuid::Uuid> {
+        match self {
+            Self::DeleteCharacter { id, .. } => Some(*id),
+            _ => None,
         }
     }
 
@@ -189,7 +201,7 @@ impl HomeConfirm {
     pub fn map_path(&self) -> Option<&Path> {
         match self {
             Self::DeleteMap { path, .. } => Some(path),
-            Self::DeleteCampaign { .. } => None,
+            Self::DeleteCampaign { .. } | Self::DeleteCharacter { .. } => None,
         }
     }
 
@@ -197,7 +209,7 @@ impl HomeConfirm {
     pub fn typed(&self) -> &str {
         match self {
             Self::DeleteCampaign { typed, .. } => typed,
-            Self::DeleteMap { .. } => "",
+            Self::DeleteMap { .. } | Self::DeleteCharacter { .. } => "",
         }
     }
 
@@ -216,7 +228,7 @@ impl HomeConfirm {
     pub fn typed_matches(&self) -> bool {
         match self {
             Self::DeleteCampaign { name, typed, .. } => typed.trim() == name,
-            Self::DeleteMap { .. } => true,
+            Self::DeleteMap { .. } | Self::DeleteCharacter { .. } => true,
         }
     }
 }
@@ -317,6 +329,8 @@ pub struct HomeState {
     pub selection: usize,
     /// The open campaign's characters, read once when it opens.
     pub characters: Vec<CharacterEntry>,
+    /// The character category folders under `characters/`, sorted.
+    pub character_folders: Vec<String>,
     /// The open campaign's notes, read once when it opens.
     pub notes: Vec<NoteEntry>,
     /// The folder an old-style import call reads, kept for callers that
@@ -367,6 +381,12 @@ pub struct HomeState {
     pub all_maps_collapsed: bool,
     /// The category folders folded away, by name.
     pub collapsed_categories: Vec<String>,
+    /// Whether the Characters tab is in category-edit mode.
+    pub character_categories_editing: bool,
+    /// The character category folders folded away, by name.
+    pub character_collapsed: Vec<String>,
+    /// Whether the new character-category field is showing.
+    pub new_character_category_open: bool,
     /// Whether the new-category field is showing.
     pub new_category_open: bool,
     /// The open campaign's category folders, in display order. Read once per
@@ -400,6 +420,7 @@ impl HomeState {
             rows: Vec::new(),
             selection: 0,
             characters: Vec::new(),
+            character_folders: Vec::new(),
             notes: Vec::new(),
             import_source: String::new(),
             notice: None,
@@ -418,6 +439,9 @@ impl HomeState {
             categories_editing: false,
             all_maps_collapsed: false,
             collapsed_categories: Vec::new(),
+            character_categories_editing: false,
+            character_collapsed: Vec::new(),
+            new_character_category_open: false,
             new_category_open: false,
             ordered_folders: Vec::new(),
             open_character: None,
@@ -520,6 +544,7 @@ impl HomeState {
     fn rebuild_opened(&mut self, keep_map: Option<&Path>) {
         self.rows.clear();
         self.characters.clear();
+        self.character_folders.clear();
         self.notes.clear();
         self.ordered_folders.clear();
         let Some(index) = self.opened_index() else {
@@ -548,7 +573,9 @@ impl HomeState {
         // the scan entry keeps the borrow short and out of the fields being
         // written; a campaign is a handful of paths, not the files.
         let campaign = self.index.campaigns[index].clone();
-        self.characters = CharacterStore::from_campaign(&campaign).scan().characters;
+        let character_scan = CharacterStore::from_campaign(&campaign).scan();
+        self.characters = character_scan.characters;
+        self.character_folders = character_scan.folders;
         let note_index = NoteStore::from_campaign(&campaign).index();
         self.notes = note_index.notes.clone();
         self.note_index = Some(note_index);
@@ -658,6 +685,9 @@ impl HomeState {
         self.all_maps_collapsed = false;
         self.collapsed_categories.clear();
         self.new_category_open = false;
+        self.character_categories_editing = false;
+        self.character_collapsed.clear();
+        self.new_character_category_open = false;
     }
 
     /// Which collection the open campaign is showing.
@@ -1529,6 +1559,7 @@ mod tests {
             ],
             selection: 0,
             characters: Vec::new(),
+            character_folders: Vec::new(),
             notes: Vec::new(),
             import_source: String::new(),
             notice: None,
@@ -1547,6 +1578,9 @@ mod tests {
             categories_editing: false,
             all_maps_collapsed: false,
             collapsed_categories: Vec::new(),
+            character_categories_editing: false,
+            character_collapsed: Vec::new(),
+            new_character_category_open: false,
             new_category_open: false,
             ordered_folders: Vec::new(),
             open_character: None,

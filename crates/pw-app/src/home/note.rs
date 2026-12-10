@@ -587,7 +587,7 @@ impl HomeState {
     pub fn note_character_choices(&self) -> Vec<(Uuid, String)> {
         self.characters
             .iter()
-            .map(|entry| (entry.character.id, entry.character.name.clone()))
+            .map(|entry| (entry.character.id, entry.character.name().to_string()))
             .collect()
     }
 

@@ -429,6 +429,7 @@ impl DmView {
         let cancel_model = self.model.clone();
         let focus = self.focus.clone();
         let is_campaign = confirm.is_delete_campaign();
+        let is_character = confirm.character_id().is_some();
         let (name, title, purpose, path_line, warning) = match confirm {
             crate::HomeConfirm::DeleteMap { campaign, name, .. } => {
                 let campaign_name = campaign
@@ -456,6 +457,16 @@ impl DmView {
                     ),
                 )
             }
+            crate::HomeConfirm::DeleteCharacter { id, name } => (
+                name.clone(),
+                pw_i18n::t_args("modal.delete.title", &[("name", name.as_str())]),
+                pw_i18n::t("modal.delete_character.purpose").to_string(),
+                pw_i18n::t_args(
+                    "modal.delete_character.path",
+                    &[("file", &format!("characters/{id}.json"))],
+                ),
+                pw_i18n::t("modal.delete_character.warning").to_string(),
+            ),
         };
         let mut panel = div()
             .w(px(470.0))
@@ -473,6 +484,8 @@ impl DmView {
             .role(gpui_kit::Role::Alert)
             .aria_label(if is_campaign {
                 pw_i18n::t_args("modal.delete.aria", &[("name", name.as_str())])
+            } else if is_character {
+                pw_i18n::t_args("modal.delete_character.aria", &[("name", name.as_str())])
             } else {
                 pw_i18n::t_args("modal.delete_map.aria", &[("name", name.as_str())])
             })

@@ -40,6 +40,7 @@ struct CharacterLine {
     name: String,
     initials: String,
     detail: String,
+    folder: Option<String>,
 }
 
 /// One note row.
@@ -143,12 +144,20 @@ struct HomeSnapshot {
     preview_height: f32,
     /// The open campaign's category folders, in display order.
     folders: Vec<String>,
+    /// The character category folders, sorted.
+    character_folders: Vec<String>,
     /// Whether the Maps tab is in category-edit mode.
     categories_editing: bool,
     /// Whether the top-level group is folded away.
     all_maps_collapsed: bool,
     /// The category folders folded away.
     collapsed: Vec<String>,
+    /// The character category folders folded away.
+    character_collapsed: Vec<String>,
+    /// Whether the Characters tab is in category-edit mode.
+    character_categories_editing: bool,
+    /// Whether the new character-category field is showing.
+    new_character_category_open: bool,
     /// Whether the new-category field is showing.
     new_category_open: bool,
     /// Campaigns with the newest map changes, newest first.
@@ -274,11 +283,11 @@ fn attribute_text(value: &pw_core::character::AttributeValue) -> String {
 
 /// A character's first few attributes, in one quiet line.
 fn character_detail(character: &pw_core::character::Character) -> String {
-    if character.attributes.is_empty() {
+    if character.attributes().is_empty() {
         return pw_i18n::t("home.character.no_details").to_string();
     }
     character
-        .attributes
+        .attributes()
         .iter()
         .take(3)
         .map(|attribute| format!("{} {}", attribute.key, attribute_text(&attribute.value)))
@@ -643,9 +652,10 @@ impl DmView {
                     .characters()
                     .iter()
                     .map(|entry| CharacterLine {
-                        name: entry.character.name.clone(),
-                        initials: initials(&entry.character.name),
+                        name: entry.character.name().to_string(),
+                        initials: initials(entry.character.name()),
                         detail: character_detail(&entry.character),
+                        folder: entry.folder.clone(),
                     })
                     .collect(),
                 notes: home
@@ -740,6 +750,10 @@ impl DmView {
                     MAP_PREVIEW_HEIGHT
                 },
                 folders: home.ordered_folders(),
+                character_folders: home.character_folders().to_vec(),
+                character_collapsed: home.character_collapsed.clone(),
+                character_categories_editing: home.character_categories_editing,
+                new_character_category_open: home.new_character_category_open,
                 categories_editing: home.categories_editing,
                 all_maps_collapsed: home.all_maps_collapsed,
                 collapsed: home.collapsed_categories.clone(),
@@ -3115,86 +3129,37 @@ impl DmView {
             .into_any_element()
     }
 
-    /// The open campaign's characters, read from its `characters/` folder.
-    fn home_characters(&self, snapshot: &HomeSnapshot, cx: &mut Context<Self>) -> AnyElement {
-        if snapshot.characters.is_empty() {
+    /// The open campaign's characters, grouped by their real folders.
+    fn home_characters(&mut self, snapshot: &HomeSnapshot, cx: &mut Context<Self>) -> AnyElement {
+        if snapshot.characters.is_empty() && snapshot.character_folders.is_empty() {
             return self.home_empty_section(HomeSection::Characters, cx);
         }
-        let mut card = div()
-            .id("pw-home-character-list")
-            .w_full()
-            .max_w(px(720.0))
-            .rounded(px(12.0))
-            .bg(cx.theme().popover)
-            .border_1()
-            .border_color(cx.theme().border)
-            .shadow_sm()
-            .p(px(2.0))
-            .role(gpui_kit::Role::List)
-            .aria_label(pw_i18n::t("home.section.characters"));
-        for (index, character) in snapshot.characters.iter().enumerate() {
-            let open_model = self.model.clone();
-            card = card.child(
-                div()
-                    .id(("pw-home-character", index))
-                    .flex()
-                    .items_center()
-                    .gap(px(12.0))
-                    .px(px(10.0))
-                    .py(px(9.0))
-                    .cursor_pointer()
-                    .on_click(move |_, _, cx| {
-                        open_model.update(cx, |model, cx| {
-                            let _ = model.app.home_open_character(index);
-                            cx.notify();
-                        });
-                    })
-                    .when(index > 0, |row| {
-                        row.border_t_1().border_color(cx.theme().border)
-                    })
-                    .role(gpui_kit::Role::ListItem)
-                    .child(
-                        div()
-                            .w(px(32.0))
-                            .h(px(32.0))
-                            .flex_shrink_0()
-                            .rounded(px(999.0))
-                            .bg(cx.theme().muted)
-                            .border_1()
-                            .border_color(cx.theme().border)
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .text_size(px(12.0))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(cx.theme().foreground)
-                            .child(character.initials.clone()),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .gap(px(1.0))
-                            .child(
-                                div()
-                                    .text_size(px(13.0))
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(cx.theme().foreground)
-                                    .truncate()
-                                    .child(character.name.clone()),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(11.0))
-                                    .text_color(cx.theme().muted_foreground)
-                                    .truncate()
-                                    .child(character.detail.clone()),
-                            ),
-                    ),
-            );
+        let mut column = div()
+            .id("pw-home-characters-column")
+            .flex()
+            .flex_col()
+            .gap(px(10.0))
+            .flex_1()
+            .min_h_0()
+            .child(self.home_character_categories_header(snapshot, cx));
+        if snapshot.new_character_category_open {
+            column = column.child(self.home_new_character_category_form(snapshot, cx));
         }
+        let mut groups = div()
+            .id("pw-home-characters-scroll")
+            .flex()
+            .flex_col()
+            .gap(px(14.0))
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .track_scroll(&self.home_scroll)
+            .pb(px(8.0));
+        groups = groups.child(self.home_character_group(None, snapshot, cx));
+        for folder in &snapshot.character_folders {
+            groups = groups.child(self.home_character_group(Some(folder.as_str()), snapshot, cx));
+        }
+        column = column.child(groups);
         let new_model = self.model.clone();
         let new_button = Button::new("pw-home-new-character")
             .outline()
@@ -3228,15 +3193,7 @@ impl DmView {
             .label(pw_i18n::t("home.dicecloud.import"))
             .tooltip(pw_i18n::t("home.dicecloud.disabled"))
             .accessibility_label(pw_i18n::t("home.dicecloud.disabled"));
-        div()
-            .id("pw-home-characters-scroll")
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
-            .track_scroll(&self.home_scroll)
-            .flex()
-            .flex_col()
-            .gap(px(10.0))
+        column
             .child(
                 div()
                     .flex()
@@ -3245,8 +3202,456 @@ impl DmView {
                     .child(new_button)
                     .child(dicecloud),
             )
+            .into_any_element()
+    }
+
+    fn home_character_categories_header(
+        &self,
+        snapshot: &HomeSnapshot,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let edit_model = self.model.clone();
+        let edit = Button::new("pw-home-character-categories-edit")
+            .ghost()
+            .h(px(30.0))
+            .icon(
+                Icon::default()
+                    .path(if snapshot.character_categories_editing {
+                        "icons/check.svg"
+                    } else {
+                        "icons/pencil.svg"
+                    })
+                    .w(px(13.0))
+                    .h(px(13.0)),
+            )
+            .label(if snapshot.character_categories_editing {
+                pw_i18n::t("home.categories.done")
+            } else {
+                pw_i18n::t("home.categories.edit")
+            })
+            .tooltip(pw_i18n::t("home.categories.edit"))
+            .on_click(move |_, _, cx| {
+                edit_model.update(cx, |model, cx| {
+                    if let Some(home) = model.app.home_mut() {
+                        let editing = !home.character_categories_editing;
+                        home.set_character_categories_editing(editing);
+                    }
+                    cx.notify();
+                });
+            });
+        let new_model = self.model.clone();
+        let new = Button::new("pw-home-character-categories-new")
+            .ghost()
+            .h(px(30.0))
+            .icon(
+                Icon::default()
+                    .path("icons/plus.svg")
+                    .w(px(13.0))
+                    .h(px(13.0)),
+            )
+            .label(pw_i18n::t("home.categories.new"))
+            .tooltip(pw_i18n::t("home.categories.new"))
+            .on_click(move |_, _, cx| {
+                new_model.update(cx, |model, cx| {
+                    if let Some(home) = model.app.home_mut() {
+                        home.set_new_character_category_open(true);
+                    }
+                    cx.notify();
+                });
+            });
+        let mut actions = div().flex().items_center().gap(px(6.0)).child(edit);
+        if snapshot.character_categories_editing {
+            actions = actions.child(new);
+        }
+        div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(8.0))
+            .child(
+                div()
+                    .text_size(px(12.0))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(cx.theme().foreground)
+                    .child(pw_i18n::t("home.categories.title")),
+            )
+            .child(actions)
+            .into_any_element()
+    }
+
+    fn home_new_character_category_form(
+        &self,
+        _snapshot: &HomeSnapshot,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let create_model = self.model.clone();
+        let input = self.home_category_input.clone();
+        let create = Button::new("pw-home-character-category-create")
+            .primary()
+            .h(px(30.0))
+            .label(pw_i18n::t("home.categories.create"))
+            .on_click(move |_, _, cx| {
+                let name = input.read(cx).value().to_string();
+                create_model.update(cx, |model, cx| {
+                    if let Some(home) = model.app.home_mut() {
+                        let _ = home.create_character_category(&name);
+                    }
+                    cx.notify();
+                });
+            });
+        let cancel_model = self.model.clone();
+        let cancel = Button::new("pw-home-character-category-cancel")
+            .ghost()
+            .h(px(30.0))
+            .label(pw_i18n::t("modal.cancel"))
+            .on_click(move |_, _, cx| {
+                cancel_model.update(cx, |model, cx| {
+                    if let Some(home) = model.app.home_mut() {
+                        home.set_new_character_category_open(false);
+                    }
+                    cx.notify();
+                });
+            });
+        div()
+            .flex()
+            .items_center()
+            .gap(px(8.0))
+            .child(
+                div()
+                    .w(px(240.0))
+                    .child(Input::new(&self.home_category_input).into_any_element()),
+            )
+            .child(create)
+            .child(cancel)
+            .into_any_element()
+    }
+
+    fn home_character_group(
+        &mut self,
+        category: Option<&str>,
+        snapshot: &HomeSnapshot,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let label = category
+            .map(str::to_string)
+            .unwrap_or_else(|| pw_i18n::t("home.character.category.all").to_string());
+        let collapsed = snapshot
+            .character_collapsed
+            .iter()
+            .any(|name| category.is_some_and(|folder| name == folder));
+        let indices: Vec<usize> = snapshot
+            .characters
+            .iter()
+            .enumerate()
+            .filter(|(_, character)| character.folder.as_deref() == category)
+            .map(|(index, _)| index)
+            .collect();
+        let toggle_model = self.model.clone();
+        let toggle_folder = category.map(str::to_string);
+        let mut header = div()
+            .id(match category {
+                Some(folder) => format!("pw-home-character-category-{folder}"),
+                None => "pw-home-character-category-all".to_string(),
+            })
+            .h(px(34.0))
+            .flex()
+            .items_center()
+            .gap(px(8.0))
+            .px(px(4.0))
+            .rounded(px(6.0))
+            .cursor_pointer()
+            .role(gpui_kit::Role::Button)
+            .aria_expanded(!collapsed)
+            .aria_label(pw_i18n::t_args(
+                "home.categories.toggle",
+                &[("category", &label)],
+            ))
+            .on_click(move |_, _, cx| {
+                let folder = toggle_folder.clone();
+                toggle_model.update(cx, |model, cx| {
+                    if let Some(home) = model.app.home_mut() {
+                        home.toggle_character_category(folder.as_deref());
+                    }
+                    cx.notify();
+                });
+            })
+            .child(
+                Icon::default()
+                    .path(if collapsed {
+                        "icons/chevron-right.svg"
+                    } else {
+                        "icons/chevron-down.svg"
+                    })
+                    .w(px(14.0))
+                    .h(px(14.0))
+                    .text_color(cx.theme().muted_foreground),
+            )
+            .child(
+                Icon::default()
+                    .path(if category.is_some() {
+                        "icons/folder.svg"
+                    } else {
+                        "icons/layers.svg"
+                    })
+                    .w(px(15.0))
+                    .h(px(15.0))
+                    .text_color(cx.theme().muted_foreground),
+            )
+            .child(
+                div()
+                    .text_size(px(13.0))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(cx.theme().foreground)
+                    .child(label.clone()),
+            )
+            .child(
+                div()
+                    .text_size(px(11.0))
+                    .text_color(cx.theme().muted_foreground)
+                    .child(indices.len().to_string()),
+            );
+        if let Some(folder) = category {
+            if snapshot.character_categories_editing {
+                let delete_model = self.model.clone();
+                let folder_owned = folder.to_string();
+                header = header.child(div().flex_1()).child(
+                    Button::new(format!("pw-home-character-category-delete-{folder}"))
+                        .ghost()
+                        .w(px(24.0))
+                        .h(px(24.0))
+                        .icon(
+                            Icon::default()
+                                .path("icons/trash.svg")
+                                .w(px(13.0))
+                                .h(px(13.0))
+                                .text_color(cx.theme().danger),
+                        )
+                        .tooltip(pw_i18n::t("home.categories.delete.tooltip"))
+                        .on_click(move |_, _, cx| {
+                            cx.stop_propagation();
+                            let folder = folder_owned.clone();
+                            delete_model.update(cx, |model, cx| {
+                                if let Some(home) = model.app.home_mut() {
+                                    let _ = home.delete_character_category(&folder);
+                                }
+                                cx.notify();
+                            });
+                        }),
+                );
+            }
+        }
+        if collapsed {
+            return header.into_any_element();
+        }
+        let mut card = div()
+            .id(match category {
+                Some(folder) => format!("pw-home-character-group-{folder}"),
+                None => "pw-home-character-group-all".to_string(),
+            })
+            .w_full()
+            .max_w(px(720.0))
+            .rounded(px(12.0))
+            .bg(cx.theme().popover)
+            .border_1()
+            .border_color(cx.theme().border)
+            .shadow_sm()
+            .p(px(2.0))
+            .role(gpui_kit::Role::List)
+            .aria_label(label);
+        for (row, index) in indices.iter().enumerate() {
+            let character = &snapshot.characters[*index];
+            card = card.child(self.home_character_row(*index, character, row > 0, snapshot, cx));
+        }
+        if indices.is_empty() {
+            card = card.child(
+                div()
+                    .px(px(10.0))
+                    .py(px(9.0))
+                    .text_size(px(11.0))
+                    .text_color(cx.theme().muted_foreground)
+                    .child(pw_i18n::t("home.character.category.empty")),
+            );
+        }
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(4.0))
+            .child(header)
             .child(card)
             .into_any_element()
+    }
+
+    fn home_character_row(
+        &self,
+        index: usize,
+        character: &CharacterLine,
+        divided: bool,
+        snapshot: &HomeSnapshot,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let open_model = self.model.clone();
+        let mut row = div()
+            .id(("pw-home-character", index))
+            .flex()
+            .items_center()
+            .gap(px(12.0))
+            .px(px(10.0))
+            .py(px(9.0))
+            .cursor_pointer()
+            .on_click(move |_, _, cx| {
+                open_model.update(cx, |model, cx| {
+                    let _ = model.app.home_open_character(index);
+                    cx.notify();
+                });
+            })
+            .when(divided, |row| {
+                row.border_t_1().border_color(cx.theme().border)
+            })
+            .role(gpui_kit::Role::ListItem)
+            .child(
+                div()
+                    .w(px(32.0))
+                    .h(px(32.0))
+                    .flex_shrink_0()
+                    .rounded(px(999.0))
+                    .bg(cx.theme().muted)
+                    .border_1()
+                    .border_color(cx.theme().border)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_size(px(12.0))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(cx.theme().foreground)
+                    .child(character.initials.clone()),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(px(1.0))
+                    .child(
+                        div()
+                            .text_size(px(13.0))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(cx.theme().foreground)
+                            .truncate()
+                            .child(character.name.clone()),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(11.0))
+                            .text_color(cx.theme().muted_foreground)
+                            .truncate()
+                            .child(character.detail.clone()),
+                    ),
+            );
+        if snapshot.character_categories_editing {
+            let up_model = self.model.clone();
+            let down_model = self.model.clone();
+            let delete_model = self.model.clone();
+            let move_model = self.model.clone();
+            let folders = snapshot.character_folders.clone();
+            let mut controls = div().flex().items_center().gap(px(2.0));
+            controls = controls
+                .child(
+                    Button::new(("pw-home-character-up", index))
+                        .ghost()
+                        .w(px(24.0))
+                        .h(px(24.0))
+                        .disabled(index == 0)
+                        .icon(
+                            Icon::default()
+                                .path("icons/chevron-up.svg")
+                                .w(px(12.0))
+                                .h(px(12.0)),
+                        )
+                        .on_click(move |_, _, cx| {
+                            cx.stop_propagation();
+                            up_model.update(cx, |model, cx| {
+                                if let Some(home) = model.app.home_mut() {
+                                    let _ = home.move_character_in_order(index, -1);
+                                }
+                                cx.notify();
+                            });
+                        }),
+                )
+                .child(
+                    Button::new(("pw-home-character-down", index))
+                        .ghost()
+                        .w(px(24.0))
+                        .h(px(24.0))
+                        .icon(
+                            Icon::default()
+                                .path("icons/chevron-down.svg")
+                                .w(px(12.0))
+                                .h(px(12.0)),
+                        )
+                        .on_click(move |_, _, cx| {
+                            cx.stop_propagation();
+                            down_model.update(cx, |model, cx| {
+                                if let Some(home) = model.app.home_mut() {
+                                    let _ = home.move_character_in_order(index, 1);
+                                }
+                                cx.notify();
+                            });
+                        }),
+                )
+                .child(
+                    Button::new(("pw-home-character-delete", index))
+                        .ghost()
+                        .w(px(24.0))
+                        .h(px(24.0))
+                        .icon(
+                            Icon::default()
+                                .path("icons/trash.svg")
+                                .w(px(12.0))
+                                .h(px(12.0))
+                                .text_color(cx.theme().danger),
+                        )
+                        .on_click(move |_, _, cx| {
+                            cx.stop_propagation();
+                            delete_model.update(cx, |model, cx| {
+                                if let Some(home) = model.app.home_mut() {
+                                    home.open_delete_character_confirm(index);
+                                }
+                                cx.notify();
+                            });
+                        }),
+                );
+            let mut move_row = div().flex().flex_wrap().gap(px(3.0));
+            for folder in std::iter::once(None).chain(folders.iter().map(Some)) {
+                let label = folder
+                    .map(|name| name.to_string())
+                    .unwrap_or_else(|| pw_i18n::t("home.character.category.all").to_string());
+                let target = folder.map(|name| name.to_string());
+                let move_model = move_model.clone();
+                move_row = move_row.child(
+                    Button::new(format!(
+                        "pw-home-character-move-{}-{}",
+                        index,
+                        target.clone().unwrap_or_default()
+                    ))
+                    .ghost()
+                    .h(px(22.0))
+                    .label(label)
+                    .on_click(move |_, _, cx| {
+                        cx.stop_propagation();
+                        let target = target.clone();
+                        move_model.update(cx, |model, cx| {
+                            if let Some(home) = model.app.home_mut() {
+                                let _ = home.move_character_to_folder(index, target.as_deref());
+                            }
+                            cx.notify();
+                        });
+                    }),
+                );
+            }
+            row = row.child(controls).child(move_row);
+        }
+        row.into_any_element()
     }
 
     /// The open campaign's notes, read from its `notes/` folder.

@@ -13,10 +13,16 @@
 //! draft in memory with the reason in the status line.
 
 use super::*;
-use pw_core::character::{Ability, HpDisclosure, Skill, SlotKind, Term, ValidationIssue};
+use gpui_kit::base::text::TextView;
+use pw_core::character::{
+    Ability, BlockKind, HpDisclosure, Skill, SlotKind, Term, UnknownBlock, ValidationIssue,
+};
 
 const CHARACTER_RAIL: f32 = 168.0;
+const CHARACTER_BLOCK_ROW: f32 = 40.0;
+#[cfg(test)]
 const CHARACTER_RAIL_ROW: f32 = 44.0;
+const CHARACTER_SECTION_ROW: f32 = 36.0;
 const CHARACTER_SESSION: f32 = 64.0;
 const CHARACTER_INSET: f32 = 16.0;
 const CHARACTER_COLUMN: f32 = 380.0;
@@ -111,6 +117,42 @@ fn initials(name: &str) -> String {
     letters.to_uppercase()
 }
 
+fn open_sheet(open: &OpenCharacter) -> &pw_core::character::Sheet {
+    open.character
+        .sheet()
+        .expect("the character screen has a D&D block")
+}
+
+fn block_label(block: &pw_core::character::Block) -> String {
+    if !block.title.trim().is_empty() {
+        return block.title.clone();
+    }
+    match &block.kind {
+        BlockKind::Common(_) => pw_i18n::t("character.block.common").to_string(),
+        BlockKind::Dnd5e(_) => pw_i18n::t("character.block.dnd5e").to_string(),
+        BlockKind::Notes(_) => pw_i18n::t("character.block.notes").to_string(),
+        BlockKind::Unknown(unknown) => unknown.block_type.clone(),
+    }
+}
+
+fn block_icon(block: &pw_core::character::Block) -> &'static str {
+    match &block.kind {
+        BlockKind::Common(_) => "icons/user.svg",
+        BlockKind::Dnd5e(_) => "icons/swords.svg",
+        BlockKind::Notes(_) => "icons/notebook-text.svg",
+        BlockKind::Unknown(_) => "icons/square-code.svg",
+    }
+}
+
+fn block_type_label(block: &pw_core::character::Block) -> String {
+    match &block.kind {
+        BlockKind::Common(_) => "common".to_string(),
+        BlockKind::Dnd5e(_) => "dnd5e".to_string(),
+        BlockKind::Notes(_) => "notes".to_string(),
+        BlockKind::Unknown(unknown) => unknown.block_type.clone(),
+    }
+}
+
 impl DmView {
     /// The full-window character document screen.
     pub(crate) fn character_screen(
@@ -131,7 +173,7 @@ impl DmView {
             self.character_scroll
                 .set_offset(gpui_kit::point(px(0.0), px(0.0)));
             window.focus(&self.focus, cx);
-            let notes = open.character.sheet.notes.clone();
+            let notes = open_sheet(&open).notes.clone();
             if self.character_notes_input.read(cx).value().as_ref() != notes {
                 let input = self.character_notes_input.clone();
                 input.update(cx, |state, cx| state.set_value(notes, window, cx));
@@ -340,7 +382,7 @@ impl DmView {
         };
         let name = self.value_button(
             CharacterTarget::Name,
-            open.character.name.clone(),
+            open.character.name().to_string(),
             px(220.0),
             cx,
         );
@@ -395,7 +437,7 @@ impl DmView {
                             .justify_center()
                             .text_size(px(12.0))
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child(initials(&open.character.name)),
+                            .child(initials(&open.character.name())),
                     )
                     .child(
                         div()
@@ -441,18 +483,30 @@ impl DmView {
             .id("pw-character-rail")
             .role(gpui_kit::Role::List)
             .aria_label(pw_i18n::t("character.rail.aria"));
-        for (index, section) in CharacterSection::ALL.into_iter().enumerate() {
-            let selected = section == open.section;
+
+        rail = rail.child(
+            div()
+                .px(px(8.0))
+                .pt(px(4.0))
+                .pb(px(2.0))
+                .text_size(px(10.0))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(theme.muted_foreground)
+                .child(pw_i18n::t("character.blocks")),
+        );
+
+        for (index, block) in open.character.blocks().iter().enumerate() {
+            let selected = index == open.block;
             let click_model = model.clone();
             let face = div()
                 .flex()
                 .items_center()
-                .gap(px(9.0))
+                .gap(px(8.0))
                 .child(
                     Icon::default()
-                        .path(section.icon())
-                        .w(px(15.0))
-                        .h(px(15.0))
+                        .path(block_icon(block))
+                        .w(px(14.0))
+                        .h(px(14.0))
                         .text_color(if selected {
                             theme.primary
                         } else {
@@ -470,19 +524,23 @@ impl DmView {
                             FontWeight::MEDIUM
                         })
                         .truncate()
-                        .child(section.label()),
+                        .child(block_label(block)),
                 );
-            let mut button = Button::new(("pw-character-section", index))
+            let mut button = Button::new(("pw-character-block", index))
                 .w_full()
-                .h(px(CHARACTER_RAIL_ROW))
+                .h(px(CHARACTER_BLOCK_ROW))
                 .selected(selected)
-                .accessibility_label(section.label())
-                .tooltip(section.label())
+                .accessibility_label(block_label(block))
+                .tooltip(format!(
+                    "{} · {}",
+                    block_label(block),
+                    block_type_label(block)
+                ))
                 .child(face)
                 .on_click(move |_, _, cx| {
                     click_model.update(cx, |model, cx| {
                         if let Some(home) = model.app.home_mut() {
-                            home.set_character_section(section);
+                            home.set_character_block(index);
                         }
                         cx.notify();
                     });
@@ -494,12 +552,143 @@ impl DmView {
             };
             rail = rail.child(button);
         }
+
+        if open
+            .character
+            .block(open.block)
+            .is_some_and(|block| block.dnd5e().is_some())
+        {
+            rail = rail.child(
+                div()
+                    .px(px(8.0))
+                    .pt(px(8.0))
+                    .pb(px(2.0))
+                    .text_size(px(10.0))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(theme.muted_foreground)
+                    .child(pw_i18n::t("character.sections")),
+            );
+            for (index, section) in CharacterSection::ALL.into_iter().enumerate() {
+                let selected = section == open.section;
+                let click_model = model.clone();
+                let face = div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(
+                        Icon::default()
+                            .path(section.icon())
+                            .w(px(14.0))
+                            .h(px(14.0))
+                            .text_color(if selected {
+                                theme.primary
+                            } else {
+                                theme.muted_foreground
+                            }),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_size(px(10.0))
+                            .font_weight(if selected {
+                                FontWeight::SEMIBOLD
+                            } else {
+                                FontWeight::MEDIUM
+                            })
+                            .truncate()
+                            .child(section.label()),
+                    );
+                let mut button = Button::new(("pw-character-section", index))
+                    .w_full()
+                    .h(px(CHARACTER_SECTION_ROW))
+                    .selected(selected)
+                    .accessibility_label(section.label())
+                    .tooltip(section.label())
+                    .child(face)
+                    .on_click(move |_, _, cx| {
+                        click_model.update(cx, |model, cx| {
+                            if let Some(home) = model.app.home_mut() {
+                                home.set_character_section(section);
+                            }
+                            cx.notify();
+                        });
+                    });
+                button = if selected {
+                    button.primary()
+                } else {
+                    button.ghost()
+                };
+                rail = rail.child(button);
+            }
+        }
+
+        let add_dnd5e = model.clone();
+        let add_notes = model.clone();
+        rail = rail.child(
+            div()
+                .mt_auto()
+                .pt(px(8.0))
+                .flex()
+                .gap(px(4.0))
+                .child(
+                    Button::new("pw-character-add-dnd5e")
+                        .ghost()
+                        .h(px(28.0))
+                        .w(px(28.0))
+                        .icon(
+                            Icon::default()
+                                .path("icons/plus.svg")
+                                .w(px(13.0))
+                                .h(px(13.0)),
+                        )
+                        .tooltip(pw_i18n::t("character.block.add.dnd5e"))
+                        .accessibility_label(pw_i18n::t("character.block.add.dnd5e"))
+                        .on_click(move |_, _, cx| {
+                            add_dnd5e.update(cx, |model, cx| {
+                                if let Some(home) = model.app.home_mut() {
+                                    home.character_add_dnd5e_block();
+                                }
+                                cx.notify();
+                            });
+                        }),
+                )
+                .child(
+                    Button::new("pw-character-add-notes")
+                        .ghost()
+                        .h(px(28.0))
+                        .w(px(28.0))
+                        .icon(
+                            Icon::default()
+                                .path("icons/plus.svg")
+                                .w(px(13.0))
+                                .h(px(13.0)),
+                        )
+                        .tooltip(pw_i18n::t("character.block.add.notes"))
+                        .accessibility_label(pw_i18n::t("character.block.add.notes"))
+                        .on_click(move |_, _, cx| {
+                            add_notes.update(cx, |model, cx| {
+                                if let Some(home) = model.app.home_mut() {
+                                    home.character_add_notes_block();
+                                }
+                                cx.notify();
+                            });
+                        }),
+                ),
+        );
         rail.into_any_element()
     }
 
     fn character_session_strip(&self, open: &OpenCharacter, cx: &mut Context<Self>) -> AnyElement {
+        if !open
+            .character
+            .block(open.block)
+            .is_some_and(|block| block.dnd5e().is_some())
+        {
+            return self.character_block_strip(open, cx);
+        }
         let theme = cx.theme().clone();
-        let sheet = &open.character.sheet;
+        let sheet = open_sheet(open);
         let hp = &sheet.hit_points;
         let fraction = if hp.max > 0 {
             (hp.current.max(0) as f32 / hp.max as f32).clamp(0.0, 1.0)
@@ -641,15 +830,436 @@ impl DmView {
     }
 
     fn character_body(&self, open: &OpenCharacter, cx: &mut Context<Self>) -> AnyElement {
-        match open.section {
-            CharacterSection::Summary => self.character_summary(open, cx),
-            CharacterSection::Combat => self.character_combat(open, cx),
-            CharacterSection::Spells => self.character_spells(open, cx),
-            CharacterSection::Inventory => self.character_inventory(open, cx),
-            CharacterSection::Abilities => self.character_abilities(open, cx),
-            CharacterSection::Features => self.character_features(open, cx),
-            CharacterSection::Notes => self.character_notes(open, cx),
+        let Some(block) = open.character.block(open.block) else {
+            return self.character_empty_blocks(open, cx);
+        };
+        let header = self.character_block_header(open, block, open.block, cx);
+        let content = match &block.kind {
+            BlockKind::Common(_) => self.character_common(open, cx),
+            BlockKind::Dnd5e(_) => match open.section {
+                CharacterSection::Summary => self.character_summary(open, cx),
+                CharacterSection::Combat => self.character_combat(open, cx),
+                CharacterSection::Spells => self.character_spells(open, cx),
+                CharacterSection::Inventory => self.character_inventory(open, cx),
+                CharacterSection::Abilities => self.character_abilities(open, cx),
+                CharacterSection::Features => self.character_features(open, cx),
+                CharacterSection::Notes => self.character_notes(open, cx),
+            },
+            BlockKind::Notes(_) => self.character_notes_block(open, cx),
+            BlockKind::Unknown(unknown) => self.character_unknown_block(unknown, cx),
+        };
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(12.0))
+            .child(header)
+            .child(content)
+            .into_any_element()
+    }
+
+    fn character_block_header(
+        &self,
+        open: &OpenCharacter,
+        block: &pw_core::character::Block,
+        index: usize,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let theme = cx.theme().clone();
+        let model = self.model.clone();
+        let up_model = model.clone();
+        let down_model = model.clone();
+        let remove_model = model.clone();
+        let can_remove = block.common().is_none();
+        let up = Button::new("pw-character-block-up")
+            .ghost()
+            .h(px(26.0))
+            .w(px(26.0))
+            .disabled(index == 0)
+            .icon(
+                Icon::default()
+                    .path("icons/chevron-up.svg")
+                    .w(px(12.0))
+                    .h(px(12.0)),
+            )
+            .tooltip(pw_i18n::t("character.block.move_up"))
+            .accessibility_label(pw_i18n::t("character.block.move_up"))
+            .on_click(move |_, _, cx| {
+                up_model.update(cx, |model, cx| {
+                    if let Some(home) = model.app.home_mut() {
+                        home.character_move_block(index, -1);
+                    }
+                    cx.notify();
+                });
+            });
+        let down = Button::new("pw-character-block-down")
+            .ghost()
+            .h(px(26.0))
+            .w(px(26.0))
+            .disabled(index + 1 >= open.character.blocks().len())
+            .icon(
+                Icon::default()
+                    .path("icons/chevron-down.svg")
+                    .w(px(12.0))
+                    .h(px(12.0)),
+            )
+            .tooltip(pw_i18n::t("character.block.move_down"))
+            .accessibility_label(pw_i18n::t("character.block.move_down"))
+            .on_click(move |_, _, cx| {
+                down_model.update(cx, |model, cx| {
+                    if let Some(home) = model.app.home_mut() {
+                        home.character_move_block(index, 1);
+                    }
+                    cx.notify();
+                });
+            });
+        let remove = Button::new("pw-character-block-remove")
+            .ghost()
+            .h(px(26.0))
+            .w(px(26.0))
+            .disabled(!can_remove)
+            .danger()
+            .icon(
+                Icon::default()
+                    .path("icons/trash.svg")
+                    .w(px(12.0))
+                    .h(px(12.0)),
+            )
+            .tooltip(pw_i18n::t("character.block.remove"))
+            .accessibility_label(pw_i18n::t("character.block.remove"))
+            .on_click(move |_, _, cx| {
+                remove_model.update(cx, |model, cx| {
+                    if let Some(home) = model.app.home_mut() {
+                        home.character_remove_block(index);
+                    }
+                    cx.notify();
+                });
+            });
+        div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(10.0))
+            .pb(px(4.0))
+            .border_b_1()
+            .border_color(theme.border)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .min_w_0()
+                    .child(
+                        Icon::default()
+                            .path(block_icon(block))
+                            .w(px(15.0))
+                            .h(px(15.0))
+                            .text_color(theme.muted_foreground),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(1.0))
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .text_size(px(13.0))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .truncate()
+                                    .child(block_label(block)),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(10.0))
+                                    .text_color(theme.muted_foreground)
+                                    .child(block_type_label(block)),
+                            ),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(2.0))
+                    .child(up)
+                    .child(down)
+                    .child(remove),
+            )
+            .into_any_element()
+    }
+
+    fn character_block_strip(&self, open: &OpenCharacter, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme().clone();
+        let block = open.character.block(open.block);
+        let label = block.map(block_label).unwrap_or_default();
+        let kind = block.map(block_type_label).unwrap_or_default();
+        div()
+            .h(px(CHARACTER_SESSION))
+            .flex_shrink_0()
+            .px(px(CHARACTER_INSET))
+            .flex()
+            .items_center()
+            .gap(px(10.0))
+            .border_b_1()
+            .border_color(theme.border)
+            .child(
+                Icon::default()
+                    .path(block.map(block_icon).unwrap_or("icons/layers.svg"))
+                    .w(px(16.0))
+                    .h(px(16.0))
+                    .text_color(theme.muted_foreground),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(1.0))
+                    .min_w_0()
+                    .child(
+                        div()
+                            .text_size(px(12.0))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(label),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(10.0))
+                            .text_color(theme.muted_foreground)
+                            .child(kind),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    fn character_common(&self, open: &OpenCharacter, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme().clone();
+        let common = open.character.common();
+        let mut left = vec![
+            self.field_row(
+                pw_i18n::t("character.block.common.name"),
+                CharacterTarget::Name,
+                open.character.name().to_string(),
+                cx,
+            ),
+            self.field_row(
+                pw_i18n::t("character.block.common.description"),
+                CharacterTarget::Description,
+                common
+                    .map(|common| common.description.clone())
+                    .unwrap_or_default(),
+                cx,
+            ),
+            self.muted(pw_i18n::t("character.block.common.name_hint"), cx),
+        ];
+        let mut right = Vec::new();
+        if open.character.attributes().is_empty() {
+            right.push(self.muted(pw_i18n::t("character.summary.custom_empty"), cx));
+        } else {
+            for attribute in open.character.attributes() {
+                let value = match &attribute.value {
+                    pw_core::character::AttributeValue::Text(text) => text.clone(),
+                    pw_core::character::AttributeValue::Number(number) => number.to_string(),
+                };
+                right.push(
+                    div()
+                        .flex()
+                        .justify_between()
+                        .gap(px(8.0))
+                        .text_size(px(11.0))
+                        .child(attribute.key.clone())
+                        .child(div().text_color(theme.muted_foreground).child(value))
+                        .into_any_element(),
+                );
+            }
         }
+        right.push(self.muted(pw_i18n::t("character.summary.custom_hint"), cx));
+        left.push(self.card(
+            pw_i18n::t("character.block.common.title"),
+            vec![self.muted(pw_i18n::t("character.block.common.hint"), cx)],
+            cx,
+        ));
+        div()
+            .flex()
+            .gap(px(16.0))
+            .items_start()
+            .child(self.column(left))
+            .child(self.column(right))
+            .into_any_element()
+    }
+
+    fn character_notes_block(&self, open: &OpenCharacter, cx: &mut Context<Self>) -> AnyElement {
+        let block_index = open.block;
+        let view = self
+            .model
+            .read(cx)
+            .app
+            .home()
+            .and_then(|home| home.character_notes_block_view(block_index));
+        let Some(view) = view else {
+            return self.muted(pw_i18n::t("character.block.notes.none"), cx);
+        };
+        let mut children = Vec::new();
+        let note_model = self.model.clone();
+        if let Some(note) = view.note {
+            let title = view
+                .note_title
+                .clone()
+                .unwrap_or_else(|| pw_i18n::t("character.block.notes.missing_title").to_string());
+            children.push(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(8.0))
+                    .child(
+                        Button::new(format!("pw-character-note-open-{}", block_index))
+                            .ghost()
+                            .h(px(26.0))
+                            .label(title)
+                            .on_click(move |_, _, cx| {
+                                note_model.update(cx, |model, cx| {
+                                    if let Some(home) = model.app.home_mut() {
+                                        let _ = home.open_character_note(note);
+                                    }
+                                    cx.notify();
+                                });
+                            }),
+                    )
+                    .child({
+                        let detach_model = self.model.clone();
+                        Button::new("pw-character-note-detach")
+                            .ghost()
+                            .h(px(26.0))
+                            .label(pw_i18n::t("character.block.notes.detach"))
+                            .on_click(move |_, _, cx| {
+                                detach_model.update(cx, |model, cx| {
+                                    if let Some(home) = model.app.home_mut() {
+                                        home.character_set_notes_block_note(block_index, None);
+                                    }
+                                    cx.notify();
+                                });
+                            })
+                    })
+                    .into_any_element(),
+            );
+            if view.missing {
+                children.push(panel_status(
+                    StatusTone::Warning,
+                    pw_i18n::t("character.block.notes.missing"),
+                    cx,
+                ));
+            } else if view.source.trim().is_empty() {
+                children.push(self.muted(pw_i18n::t("character.block.notes.empty"), cx));
+            } else {
+                let link_model = self.model.clone();
+                let body =
+                    TextView::markdown(format!("pw-character-note-{}", block_index), view.source)
+                        .scrollable(false)
+                        .on_link_click(move |url, _, _, cx| {
+                            let url = url.to_string();
+                            link_model.update(cx, |model, cx| {
+                                if let Some(rest) = url.strip_prefix("pw:note/") {
+                                    let id = rest.split('#').next().unwrap_or(rest);
+                                    if let Ok(id) = uuid::Uuid::parse_str(id) {
+                                        if let Some(home) = model.app.home_mut() {
+                                            let _ = home.open_character_note(id);
+                                        }
+                                    }
+                                }
+                                cx.notify();
+                            });
+                        });
+                children.push(body.into_any_element());
+            }
+        } else {
+            children.push(self.muted(pw_i18n::t("character.block.notes.none"), cx));
+            let notes = self
+                .model
+                .read(cx)
+                .app
+                .home()
+                .map(|home| {
+                    home.notes()
+                        .iter()
+                        .map(|entry| (entry.note.id, entry.note.title.clone()))
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default();
+            if notes.is_empty() {
+                children.push(self.muted(pw_i18n::t("character.block.notes.no_notes"), cx));
+            } else {
+                let mut list = div().flex().flex_wrap().gap(px(4.0));
+                for (id, title) in notes.into_iter().take(12) {
+                    let attach_model = self.model.clone();
+                    list = list.child(
+                        Button::new(format!("pw-character-note-attach-{id}"))
+                            .ghost()
+                            .h(px(26.0))
+                            .label(title)
+                            .on_click(move |_, _, cx| {
+                                attach_model.update(cx, |model, cx| {
+                                    if let Some(home) = model.app.home_mut() {
+                                        home.character_set_notes_block_note(block_index, Some(id));
+                                    }
+                                    cx.notify();
+                                });
+                            }),
+                    );
+                }
+                children.push(list.into_any_element());
+            }
+        }
+        self.card(
+            if view.title.trim().is_empty() {
+                pw_i18n::t("character.block.notes.title").to_string()
+            } else {
+                view.title
+            },
+            children,
+            cx,
+        )
+    }
+
+    fn character_unknown_block(
+        &self,
+        unknown: &UnknownBlock,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let theme = cx.theme().clone();
+        let json = serde_json::to_string_pretty(&unknown.data).unwrap_or_default();
+        let mut children = vec![panel_status(
+            StatusTone::Warning,
+            pw_i18n::t_args(
+                "character.block.unknown.read_only",
+                &[("type", unknown.block_type.as_str())],
+            ),
+            cx,
+        )];
+        children.push(
+            div()
+                .text_size(px(10.0))
+                .text_color(theme.muted_foreground)
+                .child(pw_i18n::t("character.block.unknown.hint"))
+                .into_any_element(),
+        );
+        children.push(
+            div()
+                .rounded(px(8.0))
+                .bg(theme.muted)
+                .p(px(10.0))
+                .text_size(px(10.0))
+                .child(json)
+                .into_any_element(),
+        );
+        self.card(unknown.block_type.clone(), children, cx)
+    }
+
+    fn character_empty_blocks(&self, _open: &OpenCharacter, cx: &mut Context<Self>) -> AnyElement {
+        self.card(
+            pw_i18n::t("character.block.empty.title"),
+            vec![self.muted(pw_i18n::t("character.block.empty.hint"), cx)],
+            cx,
+        )
     }
 
     /// The one inline editor: a value reads as a quiet button until it is
@@ -841,7 +1451,7 @@ impl DmView {
 
     fn character_summary(&self, open: &OpenCharacter, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
-        let sheet = &open.character.sheet;
+        let sheet = open_sheet(open);
         let profile = &sheet.profile;
         let mut left = Vec::new();
         let mut identity = Vec::new();
@@ -849,7 +1459,7 @@ impl DmView {
             div()
                 .text_size(px(18.0))
                 .font_weight(FontWeight::BOLD)
-                .child(open.character.name.clone())
+                .child(open.character.name().to_string())
                 .into_any_element(),
         );
         identity.push(
@@ -1058,10 +1668,10 @@ impl DmView {
         ));
 
         let mut custom = Vec::new();
-        if open.character.attributes.is_empty() {
+        if open.character.attributes().is_empty() {
             custom.push(self.muted(pw_i18n::t("character.summary.custom_empty"), cx));
         } else {
-            for attribute in &open.character.attributes {
+            for attribute in open.character.attributes() {
                 let value = match &attribute.value {
                     pw_core::character::AttributeValue::Text(text) => text.clone(),
                     pw_core::character::AttributeValue::Number(number) => number.to_string(),
@@ -1081,7 +1691,7 @@ impl DmView {
         custom.push(self.muted(pw_i18n::t("character.summary.custom_hint"), cx));
         right.push(self.card(pw_i18n::t("character.summary.custom"), custom, cx));
 
-        if open.character.sheet.classes.is_empty() {
+        if open_sheet(open).classes.is_empty() {
             let model = self.model.clone();
             right.push(self.card(
                 pw_i18n::t("character.summary.no_class_title"),
@@ -1173,7 +1783,7 @@ impl DmView {
 
     fn character_combat(&self, open: &OpenCharacter, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
-        let sheet = &open.character.sheet;
+        let sheet = open_sheet(open);
         let model = self.model.clone();
         let amount = self.character_amount.trim().parse::<i16>().unwrap_or(0);
         let hp = &sheet.hit_points;
@@ -1265,7 +1875,12 @@ impl DmView {
                         click_model.update(cx, |model, cx| {
                             if let Some(home) = model.app.home_mut() {
                                 if let Some(open) = home.character_mut() {
-                                    let saves = &mut open.character.sheet.hit_points.death_saves;
+                                    let saves = &mut open
+                                        .character
+                                        .sheet_mut()
+                                        .unwrap()
+                                        .hit_points
+                                        .death_saves;
                                     saves.successes = if saves.successes > index as u8 {
                                         index as u8
                                     } else {
@@ -1298,7 +1913,12 @@ impl DmView {
                         click_model.update(cx, |model, cx| {
                             if let Some(home) = model.app.home_mut() {
                                 if let Some(open) = home.character_mut() {
-                                    let saves = &mut open.character.sheet.hit_points.death_saves;
+                                    let saves = &mut open
+                                        .character
+                                        .sheet_mut()
+                                        .unwrap()
+                                        .hit_points
+                                        .death_saves;
                                     saves.failures = if saves.failures > index as u8 {
                                         index as u8
                                     } else {
@@ -1436,7 +2056,7 @@ impl DmView {
                     ac_model.update(cx, |model, cx| {
                         if let Some(home) = model.app.home_mut() {
                             if let Some(open) = home.character_mut() {
-                                open.character.sheet.armour.add_dexterity = checked;
+                                open.character.sheet_mut().unwrap().armour.add_dexterity = checked;
                                 home.save_character();
                             }
                         }
@@ -1515,7 +2135,8 @@ impl DmView {
                             if active {
                                 if let Some(open) = home.character_mut() {
                                     open.character
-                                        .sheet
+                                        .sheet_mut()
+                                        .unwrap()
                                         .conditions
                                         .retain(|row| row.name != name_owned);
                                     home.save_character();
@@ -1736,7 +2357,7 @@ impl DmView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = cx.theme().clone();
-        let attack = &open.character.sheet.attacks[index];
+        let attack = &open_sheet(open).attacks[index];
         let model = self.model.clone();
         let mut form = div()
             .flex()
@@ -1786,7 +2407,7 @@ impl DmView {
                     "character.combat.attack.explain",
                     &[(
                         "terms",
-                        &terms_text(&open.character.sheet.attack_terms(attack)),
+                        &terms_text(&open_sheet(open).attack_terms(&attack)),
                     )],
                 ),
                 cx,
@@ -1806,7 +2427,7 @@ impl DmView {
                         .app
                         .home()
                         .and_then(HomeState::character)
-                        .and_then(|open| open.character.sheet.attacks.get(index))
+                        .and_then(|open| open_sheet(open).attacks.get(index))
                         .map(|attack| attack.ability)
                     {
                         Some(Ability::Strength) => Ability::Dexterity,
@@ -1863,7 +2484,7 @@ impl DmView {
 
     fn character_spells(&self, open: &OpenCharacter, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
-        let sheet = &open.character.sheet;
+        let sheet = open_sheet(open);
         let model = self.model.clone();
         let mut left = Vec::new();
         let mut sources = Vec::new();
@@ -1922,7 +2543,7 @@ impl DmView {
                                                 .home()
                                                 .and_then(HomeState::character)
                                                 .and_then(|open| {
-                                                    open.character.sheet.spellcasting.get(index)
+                                                    open_sheet(open).spellcasting.get(index)
                                                 })
                                                 .and_then(|source| source.ability)
                                             {
@@ -2160,7 +2781,7 @@ impl DmView {
 
     fn spell_form(&self, open: &OpenCharacter, index: usize, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
-        let spell = &open.character.sheet.spells[index];
+        let spell = &open_sheet(open).spells[index];
         let model = self.model.clone();
         let delete_model = model.clone();
         div()
@@ -2240,7 +2861,7 @@ impl DmView {
 
     fn character_inventory(&self, open: &OpenCharacter, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
-        let sheet = &open.character.sheet;
+        let sheet = open_sheet(open);
         let model = self.model.clone();
         let encumbrance = match sheet.encumbrance() {
             pw_core::character::Encumbrance::Unencumbered => {
@@ -2436,7 +3057,7 @@ impl DmView {
 
     fn item_form(&self, open: &OpenCharacter, index: usize, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
-        let item = &open.character.sheet.inventory[index];
+        let item = &open_sheet(open).inventory[index];
         let model = self.model.clone();
         let attune_model = model.clone();
         let delete_model = model.clone();
@@ -2529,7 +3150,7 @@ impl DmView {
 
     fn character_abilities(&self, open: &OpenCharacter, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
-        let sheet = &open.character.sheet;
+        let sheet = open_sheet(open);
         let model = self.model.clone();
         let mut left = Vec::new();
         let mut rows = vec![self.table_header(
@@ -2590,7 +3211,8 @@ impl DmView {
                                         if let Some(home) = model.app.home_mut() {
                                             if let Some(open) = home.character_mut() {
                                                 open.character
-                                                    .sheet
+                                                    .sheet_mut()
+                                                    .unwrap()
                                                     .proficiencies
                                                     .saves
                                                     .entry(ability)
@@ -2666,7 +3288,8 @@ impl DmView {
                                         if let Some(home) = model.app.home_mut() {
                                             if let Some(open) = home.character_mut() {
                                                 open.character
-                                                    .sheet
+                                                    .sheet_mut()
+                                                    .unwrap()
                                                     .proficiencies
                                                     .skills
                                                     .entry(skill)
@@ -2757,7 +3380,7 @@ impl DmView {
 
     fn character_features(&self, open: &OpenCharacter, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
-        let sheet = &open.character.sheet;
+        let sheet = open_sheet(open);
         let model = self.model.clone();
         let mut left = Vec::new();
         let mut features = Vec::new();
@@ -3022,7 +3645,7 @@ impl DmView {
 
     fn character_notes(&self, open: &OpenCharacter, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
-        let sheet = &open.character.sheet;
+        let sheet = open_sheet(open);
         let profile = &sheet.profile;
         let mut left = Vec::new();
         let mut fields = Vec::new();
@@ -3084,7 +3707,7 @@ impl DmView {
                             .get("characters")
                             .map(|value| {
                                 let text = format!("{value:?}");
-                                text.contains(&open.character.name)
+                                text.contains(&open.character.name())
                                     || text.contains(&open.character.id.to_string())
                             })
                             .unwrap_or(false)
