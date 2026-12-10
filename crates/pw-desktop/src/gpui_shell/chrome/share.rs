@@ -35,9 +35,19 @@ impl DmView {
         let Some(slot) = layout.share_menu else {
             return div().into_any_element();
         };
-        let (list, sharing) = {
+        let (list, sharing, help) = {
             let model = model.read(cx);
-            (destination_list(&model.app.share), model.app.is_sharing())
+            let help = model
+                .app
+                .share
+                .notice
+                .clone()
+                .filter(|notice| *notice == crate::gpui_shell::share::tool_help());
+            (
+                destination_list(&model.app.share),
+                model.app.is_sharing(),
+                help,
+            )
         };
         // At the minimum window with a sheet open the card narrows to the
         // stage; the title still names it, and the purpose line yields its
@@ -99,6 +109,9 @@ impl DmView {
             .child(Separator::horizontal());
 
         let mut body = div().flex().flex_col().w_full().min_w_0().gap(px(16.0));
+        if let Some(help) = help {
+            body = body.child(panel_status(StatusTone::Warning, help, cx));
+        }
         if sharing {
             body = body.child(panel_status(
                 StatusTone::Success,

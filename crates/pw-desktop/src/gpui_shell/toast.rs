@@ -307,8 +307,16 @@ impl Model {
         if let Some(message) = self.app.settings_notice.take() {
             pending.push((ToastSeverity::Success, message, None));
         }
-        if let Some(message) = self.app.share.notice.take() {
-            pending.push((ToastSeverity::Warning, message, None));
+        // The casting tool's help is a paragraph the panel keeps while a
+        // destination is chosen, not a report of something that finished;
+        // it stays inline and out of the stack.
+        if !matches!(
+            self.app.share.notice.as_deref(),
+            Some(message) if message == crate::gpui_shell::share::tool_help()
+        ) {
+            if let Some(message) = self.app.share.notice.take() {
+                pending.push((ToastSeverity::Warning, message, None));
+            }
         }
         if let Some(message) = self.app.share_notice.take() {
             pending.push((ToastSeverity::Warning, message, None));
