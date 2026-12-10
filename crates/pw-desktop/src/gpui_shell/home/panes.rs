@@ -5144,6 +5144,29 @@ impl DmView {
                 },
             ));
         }
+        let rename_model = self.model.clone();
+        let rename = menu_item(
+            ("pw-home-menu-rename-map", row.map),
+            "icons/pencil.svg",
+            pw_i18n::t("home.map.menu.rename"),
+            Some(pw_i18n::t("home.map.menu.rename.tooltip").to_string()),
+            false,
+            cx,
+            move |_, _, cx| {
+                let index = rename_model
+                    .read(cx)
+                    .app
+                    .home()
+                    .and_then(|home| home.rows.iter().position(|candidate| *candidate == row))
+                    .unwrap_or(0);
+                rename_model.update(cx, |model, cx| {
+                    model
+                        .app
+                        .home_open_item_rename(crate::RenameTarget::Map, index);
+                    cx.notify();
+                });
+            },
+        );
         let open = menu_item(
             ("pw-home-menu-open-map", row.map),
             "icons/folder-open.svg",
@@ -5195,6 +5218,7 @@ impl DmView {
             .max_h(px(420.0))
             .overflow_y_scrollbar()
             .child(open)
+            .child(rename)
             .child(reveal);
         if !moves.is_empty() {
             menu = menu.child(menu_separator());

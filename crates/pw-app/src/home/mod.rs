@@ -298,6 +298,7 @@ pub struct CampaignRename {
 pub enum RenameTarget {
     Character,
     Note,
+    Map,
 }
 
 /// The inline rename form for a character or a note.
@@ -308,6 +309,8 @@ pub struct ItemRename {
     pub index: usize,
     /// Its path under `notes/`, for a note.
     pub relative_path: String,
+    /// The map file, for a map.
+    pub path: Option<PathBuf>,
     /// What the DM has typed.
     pub name: String,
     pub error: Option<String>,
@@ -1119,24 +1122,41 @@ impl HomeState {
 
     /// Open the rename form for a character or a note.
     pub fn open_item_rename(&mut self, target: RenameTarget, index: usize) -> bool {
-        let (name, relative_path) = match target {
+        let (name, relative_path, path) = match target {
             RenameTarget::Character => {
                 let Some(entry) = self.characters.get(index) else {
                     return false;
                 };
-                (entry.character.name().to_string(), String::new())
+                (entry.character.name().to_string(), String::new(), None)
             }
             RenameTarget::Note => {
                 let Some(entry) = self.notes.get(index) else {
                     return false;
                 };
-                (entry.note.title.clone(), entry.relative_path.clone())
+                (entry.note.title.clone(), entry.relative_path.clone(), None)
+            }
+            RenameTarget::Map => {
+                let Some(row) = self.rows.get(index).copied() else {
+                    return false;
+                };
+                let Some(map) = self.map(row) else {
+                    return false;
+                };
+                (
+                    map.path
+                        .file_stem()
+                        .map(|name| name.to_string_lossy().into_owned())
+                        .unwrap_or_default(),
+                    String::new(),
+                    Some(map.path.clone()),
+                )
             }
         };
         self.item_rename = Some(ItemRename {
             target,
             index,
             relative_path,
+            path,
             name,
             error: None,
         });
@@ -1159,6 +1179,7 @@ impl HomeState {
                 .rename_character(rename.index, &name)
                 .map(|()| pw_i18n::t_args("home.character.renamed", &[("name", &name)])),
             RenameTarget::Note => self.rename_note(rename.index, &name),
+            RenameTarget::Map => self.rename_map(rename.path.as_deref(), &name),
         };
         match &result {
             Ok(_) => {
@@ -1201,6 +1222,53 @@ impl HomeState {
         self.item_rename = None;
         self.error = None;
         true
+    }
+
+    /// Rename a map's file, keeping its extension and its session beside it.
+    ///
+    /// The original is never overwritten: a name already taken in the folder
+    /// is refused. The session is renamed with the map, and a session rename
+    /// that fails puts the map back so the pair is never split.
+    pub fn rename_map(&mut self, path: Option<&Path>, name: &str) -> Result<String, String> {
+        let path = path.ok_or_else(|| pw_i18n::t("home.error.map_gone").to_string())?;
+        let name = name.trim();
+        if name.is_empty() || name.contains('/') || name.contains('\\') {
+            return Err(pw_i18n::t("home.error.map_name").to_string());
+        }
+        let Some(parent) = path.parent() else {
+            return Err(pw_i18n::t("home.error.map_name").to_string());
+        };
+        let extension = path.extension().map(|extension| extension.to_os_string());
+        let mut file_name = std::ffi::OsString::from(name);
+        if let Some(extension) = extension {
+            file_name.push(".");
+            file_name.push(extension);
+        }
+        let destination = parent.join(&file_name);
+        if destination.exists() {
+            return Err(pw_i18n::t("home.error.map_exists").to_string());
+        }
+        std::fs::rename(path, &destination).map_err(|error| error.to_string())?;
+        let old_session = pw_store::library::session_path(path);
+        if old_session.is_file() {
+            let new_session = pw_store::library::session_path(&destination);
+            if let Err(error) = std::fs::rename(&old_session, &new_session) {
+                let _ = std::fs::rename(&destination, path);
+                return Err(error.to_string());
+            }
+        }
+        self.refresh();
+        if let Some(index) = self.rows.iter().position(|row| {
+            self.map(*row)
+                .is_some_and(|map| same_path(&map.path, &destination))
+        }) {
+            self.selection = index;
+        }
+        let message = pw_i18n::t_args("home.notice.map_renamed", &[("name", name)]);
+        self.notice = Some(message.clone());
+        self.notice_action = None;
+        self.error = None;
+        Ok(message)
     }
 
     /// Record what the rename form's field holds.
@@ -1791,6 +1859,36 @@ mod tests {
             free_campaign_directory(&directory, "Cave"),
             directory.join("Cave")
         );
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn renaming_a_map_moves_its_session_and_keeps_the_extension() {
+        let directory =
+            std::env::temp_dir().join(format!("planeweaver-home-rename-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        let maps = directory.join("campaigns/Tomb/maps");
+        std::fs::create_dir_all(&maps).unwrap();
+        let image = image::RgbaImage::from_raw(
+            8,
+            8,
+            (0..8 * 8).flat_map(|_| [40u8, 60, 90, 255]).collect(),
+        )
+        .unwrap();
+        let source = maps.join("crypt.png");
+        image.save(&source).unwrap();
+        std::fs::write(maps.join("crypt.png.planeweaver.json"), "{}").unwrap();
+
+        let library =
+            CampaignLibrary::new(vec![directory.join("campaigns")], directory.join("thumbs"));
+        let mut home = HomeState::new(library);
+        home.open_campaign(0);
+        let path = home.selected_path().unwrap().to_path_buf();
+        home.rename_map(Some(&path), "Cellar").unwrap();
+        assert!(maps.join("Cellar.png").is_file());
+        assert!(maps.join("Cellar.png.planeweaver.json").is_file());
+        assert!(!source.exists());
+        assert_eq!(home.selected_path().unwrap(), maps.join("Cellar.png"));
         let _ = std::fs::remove_dir_all(&directory);
     }
 

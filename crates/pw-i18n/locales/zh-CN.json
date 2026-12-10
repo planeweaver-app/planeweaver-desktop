@@ -1123,6 +1123,12 @@
     "home.icon.preset.flame": "火焰",
     "home.icon.preset.shield": "盾牌",
     "home.icon.preset.map": "地图",
-    "home.error.icon_preset": "该图标预设不可用。"
+    "home.error.icon_preset": "该图标预设不可用。",
+    "home.map.menu.rename": "重命名地图…",
+    "home.map.menu.rename.tooltip": "重命名这张地图的文件和会话",
+    "home.notice.map_renamed": "已重命名为 {name}。",
+    "home.error.map_gone": "该地图已不在列表中",
+    "home.error.map_name": "地图名称不能包含文件夹",
+    "home.error.map_exists": "已存在同名文件"
   }
 }

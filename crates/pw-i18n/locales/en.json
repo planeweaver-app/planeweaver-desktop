@@ -1123,6 +1123,12 @@
     "home.icon.preset.flame": "Flame",
     "home.icon.preset.shield": "Shield",
     "home.icon.preset.map": "Map",
-    "home.error.icon_preset": "That icon preset is not available."
+    "home.error.icon_preset": "That icon preset is not available.",
+    "home.map.menu.rename": "Rename map…",
+    "home.map.menu.rename.tooltip": "Rename this map’s file and session",
+    "home.notice.map_renamed": "Renamed to {name}.",
+    "home.error.map_gone": "that map is no longer in the list",
+    "home.error.map_name": "a map needs a name without a folder",
+    "home.error.map_exists": "a file with that name is already there"
   }
 }
