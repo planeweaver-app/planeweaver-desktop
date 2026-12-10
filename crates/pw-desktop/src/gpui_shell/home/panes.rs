@@ -7,6 +7,7 @@
 //! I, Escape), because the screen keeps one focus handle and moves a group
 //! between the list, the tabs and the cards.
 
+use super::note::note_updated;
 use super::*;
 use crate::{CampaignForm, HomeFocus, HomeSection, PathRequest, PathTarget};
 use std::path::{Path, PathBuf};
@@ -45,6 +46,8 @@ struct CharacterLine {
 struct NoteLine {
     title: String,
     excerpt: String,
+    /// The file's date, for the grid card's foot.
+    date: String,
 }
 
 /// The open campaign's identity and counts, for its header.
@@ -154,6 +157,8 @@ struct HomeSnapshot {
     recent_maps: Vec<RecentMapLine>,
     /// Whether the Notes tab has a note open.
     note_open: bool,
+    /// Whether the Notes tab shows rows or preview cards.
+    note_view: NoteView,
     /// The note the list is pointing at.
     note_selection: usize,
     /// Notes the index could not read.
@@ -651,6 +656,7 @@ impl DmView {
                     .map(|entry| NoteLine {
                         title: entry.note.title.clone(),
                         excerpt: note_excerpt(&entry.note.title, &entry.note.body),
+                        date: note_updated(&entry.path),
                     })
                     .collect(),
                 preview: home
@@ -741,6 +747,7 @@ impl DmView {
                 collapsed: home.collapsed_categories.clone(),
                 new_category_open: home.new_category_open,
                 note_open: home.is_note_open(),
+                note_view: home.note_view(),
                 note_selection: home.note_selection(),
                 note_errors: home
                     .note_index
@@ -3270,6 +3277,174 @@ impl DmView {
                 });
             })
             .into_any_element();
+        let header = div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(8.0))
+            .child(new_note)
+            .child(self.home_note_view_toggle(snapshot, cx));
+        let mut list = div()
+            .id("pw-home-notes-scroll")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .track_scroll(&self.home_scroll)
+            .flex()
+            .flex_col()
+            .gap(px(10.0))
+            .child(header);
+        if snapshot.note_errors > 0 {
+            list = list.child(panel_status(
+                StatusTone::Warning,
+                pw_i18n::tn("home.note.errors", snapshot.note_errors as u64, &[]),
+                cx,
+            ));
+        }
+        let body = match snapshot.note_view {
+            NoteView::List => self.home_note_list(snapshot, cx),
+            NoteView::Grid => self.home_note_grid(snapshot, cx),
+        };
+        list.child(body).into_any_element()
+    }
+
+    /// The list/grid pair beside the Notes tab's New note control.
+    ///
+    /// One segmented group, so the two choices read as one control; the held
+    /// one is the theme's muted surface with the primary ink, and the group
+    /// carries the border.
+    fn home_note_view_toggle(&self, snapshot: &HomeSnapshot, cx: &mut Context<Self>) -> AnyElement {
+        let mut group = div()
+            .id("pw-home-note-view")
+            .flex()
+            .items_center()
+            .gap(px(2.0))
+            .p(px(2.0))
+            .rounded(px(8.0))
+            .bg(cx.theme().popover)
+            .border_1()
+            .border_color(cx.theme().border)
+            .role(gpui_kit::Role::TabList)
+            .aria_label(pw_i18n::t("home.note.view.label"));
+        for (view, icon, key) in [
+            (NoteView::List, "icons/list.svg", "home.note.view.list"),
+            (
+                NoteView::Grid,
+                "icons/layout-grid.svg",
+                "home.note.view.grid",
+            ),
+        ] {
+            let selected = snapshot.note_view == view;
+            let model = self.model.clone();
+            let focus = self.focus.clone();
+            let label = pw_i18n::t(key);
+            group = group.child(
+                div()
+                    .id(match view {
+                        NoteView::List => "pw-home-note-view-list",
+                        NoteView::Grid => "pw-home-note-view-grid",
+                    })
+                    .w(px(28.0))
+                    .h(px(28.0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(6.0))
+                    .when(selected, |slot| slot.bg(cx.theme().muted))
+                    .cursor_pointer()
+                    .role(gpui_kit::Role::Tab)
+                    .aria_selected(selected)
+                    .aria_label(label)
+                    .on_click(move |_, window, cx| {
+                        model.update(cx, |model, cx| {
+                            if let Some(home) = model.app.home_mut() {
+                                home.set_note_view(view);
+                            }
+                            cx.notify();
+                        });
+                        window.focus(&focus, cx);
+                    })
+                    .child(
+                        Icon::default()
+                            .path(icon)
+                            .w(px(15.0))
+                            .h(px(15.0))
+                            .text_color(if selected {
+                                cx.theme().primary
+                            } else {
+                                cx.theme().muted_foreground
+                            }),
+                    ),
+            );
+        }
+        group.into_any_element()
+    }
+
+    /// One note row in the list.
+    fn home_note_row(
+        &self,
+        index: usize,
+        note: &NoteLine,
+        selected: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let open_model = self.model.clone();
+        div()
+            .id(("pw-home-note", index))
+            .flex()
+            .items_start()
+            .gap(px(10.0))
+            .px(px(10.0))
+            .py(px(10.0))
+            .when(index > 0, |row| {
+                row.border_t_1().border_color(cx.theme().border)
+            })
+            .when(selected, |row| row.bg(cx.theme().muted))
+            .when(selected, |row| row.aria_active_descendant())
+            .cursor_pointer()
+            .role(gpui_kit::Role::ListItem)
+            .on_click(move |_, _, cx| {
+                open_model.update(cx, |model, cx| {
+                    let _ = model.app.home_open_note(index);
+                    cx.notify();
+                });
+            })
+            .child(
+                Icon::default()
+                    .path("icons/notebook-text.svg")
+                    .w(px(15.0))
+                    .h(px(15.0))
+                    .mt(px(1.0))
+                    .text_color(cx.theme().muted_foreground),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(px(1.0))
+                    .child(
+                        div()
+                            .text_size(px(13.0))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(cx.theme().foreground)
+                            .truncate()
+                            .child(note.title.clone()),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(11.0))
+                            .text_color(cx.theme().muted_foreground)
+                            .truncate()
+                            .child(note.excerpt.clone()),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    /// The notes as one card of rows.
+    fn home_note_list(&self, snapshot: &HomeSnapshot, cx: &mut Context<Self>) -> AnyElement {
         let mut card = div()
             .id("pw-home-note-list")
             .w_full()
@@ -3283,23 +3458,50 @@ impl DmView {
             .role(gpui_kit::Role::List)
             .aria_label(pw_i18n::t("home.section.notes"));
         for (index, note) in snapshot.notes.iter().enumerate() {
+            card =
+                card.child(self.home_note_row(index, note, index == snapshot.note_selection, cx));
+        }
+        card.into_any_element()
+    }
+
+    /// The notes as preview cards, three or four to a row.
+    ///
+    /// A card is a page: the title, the first lines of the note on the
+    /// theme's own background, and the file's date in the foot. It is a
+    /// preview, not a renderer: the excerpt is the same plain text the list
+    /// shows, so a card cannot look richer than the note it opens.
+    fn home_note_grid(&self, snapshot: &HomeSnapshot, cx: &mut Context<Self>) -> AnyElement {
+        let mut grid = div()
+            .id("pw-home-note-grid")
+            .w_full()
+            .flex()
+            .flex_wrap()
+            .gap(px(12.0))
+            .role(gpui_kit::Role::List)
+            .aria_label(pw_i18n::t("home.section.notes"));
+        for (index, note) in snapshot.notes.iter().enumerate() {
             let open_model = self.model.clone();
             let selected = index == snapshot.note_selection;
-            card = card.child(
+            grid = grid.child(
                 div()
-                    .id(("pw-home-note", index))
+                    .id(("pw-home-note-card", index))
+                    .w(px(220.0))
+                    .h(px(160.0))
+                    .flex_shrink_0()
                     .flex()
-                    .items_start()
-                    .gap(px(10.0))
-                    .px(px(10.0))
-                    .py(px(10.0))
-                    .when(index > 0, |row| {
-                        row.border_t_1().border_color(cx.theme().border)
+                    .flex_col()
+                    .rounded(px(10.0))
+                    .bg(cx.theme().popover)
+                    .border_1()
+                    .border_color(if selected {
+                        cx.theme().primary
+                    } else {
+                        cx.theme().border
                     })
-                    .when(selected, |row| row.bg(cx.theme().muted))
-                    .when(selected, |row| row.aria_active_descendant())
+                    .shadow_sm()
                     .cursor_pointer()
                     .role(gpui_kit::Role::ListItem)
+                    .when(selected, |card| card.aria_active_descendant())
                     .on_click(move |_, _, cx| {
                         open_model.update(cx, |model, cx| {
                             let _ = model.app.home_open_note(index);
@@ -3307,20 +3509,19 @@ impl DmView {
                         });
                     })
                     .child(
-                        Icon::default()
-                            .path("icons/notebook-text.svg")
-                            .w(px(15.0))
-                            .h(px(15.0))
-                            .mt(px(1.0))
-                            .text_color(cx.theme().muted_foreground),
-                    )
-                    .child(
                         div()
                             .flex_1()
-                            .min_w_0()
+                            .m(px(6.0))
+                            .mb(px(0.0))
+                            .min_h_0()
+                            .rounded(px(7.0))
+                            .bg(cx.theme().background)
+                            .border_1()
+                            .border_color(cx.theme().border)
+                            .p(px(10.0))
                             .flex()
                             .flex_col()
-                            .gap(px(1.0))
+                            .gap(px(4.0))
                             .child(
                                 div()
                                     .text_size(px(13.0))
@@ -3332,31 +3533,38 @@ impl DmView {
                             .child(
                                 div()
                                     .text_size(px(11.0))
+                                    .line_height(relative(1.35))
                                     .text_color(cx.theme().muted_foreground)
-                                    .truncate()
+                                    .line_clamp(4)
                                     .child(note.excerpt.clone()),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .h(px(28.0))
+                            .flex_shrink_0()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap(px(6.0))
+                            .px(px(10.0))
+                            .child(
+                                Icon::default()
+                                    .path("icons/notebook-text.svg")
+                                    .w(px(12.0))
+                                    .h(px(12.0))
+                                    .text_color(cx.theme().muted_foreground),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(11.0))
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child(note.date.clone()),
                             ),
                     ),
             );
         }
-        let mut list = div()
-            .id("pw-home-notes-scroll")
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
-            .track_scroll(&self.home_scroll)
-            .flex()
-            .flex_col()
-            .gap(px(10.0))
-            .child(div().flex().items_center().gap(px(8.0)).child(new_note));
-        if snapshot.note_errors > 0 {
-            list = list.child(panel_status(
-                StatusTone::Warning,
-                pw_i18n::tn("home.note.errors", snapshot.note_errors as u64, &[]),
-                cx,
-            ));
-        }
-        list.child(card).into_any_element()
+        grid.into_any_element()
     }
 
     /// A collection with nothing in it, and what to do about it.

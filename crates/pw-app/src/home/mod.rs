@@ -52,6 +52,7 @@ mod character;
 mod form;
 mod icon;
 mod note;
+mod notes_view;
 mod path;
 mod screen;
 
@@ -61,7 +62,8 @@ pub use character::{
     CharacterRow, CharacterSave, CharacterTarget, Coin, OpenCharacter, ProfileField, SpeedKind,
 };
 pub use form::{validate_campaign_name, CampaignForm};
-pub use note::{NoteMode, NoteSave, OpenNote};
+pub use note::{NoteMode, NoteMove, NoteRow, NoteSave, OpenNote};
+pub use notes_view::NoteView;
 pub use path::{PathKind, PathRequest, PathState, PathTarget};
 
 /// Which screen the application is showing.
@@ -378,6 +380,11 @@ pub struct HomeState {
     pub note_index: Option<NoteIndex>,
     /// The note the Notes list is pointing at.
     pub note_selection: usize,
+    /// How the Notes tab lays its notes out: rows or preview cards.
+    pub note_view: NoteView,
+    /// Where that choice is remembered, so a toggle writes the same file the
+    /// start-up read.
+    pub note_view_path: Option<PathBuf>,
 }
 
 impl HomeState {
@@ -417,6 +424,11 @@ impl HomeState {
             open_note: None,
             note_index: None,
             note_selection: 0,
+            note_view: notes_view::notes_view_path()
+                .as_deref()
+                .map(notes_view::load)
+                .unwrap_or_default(),
+            note_view_path: notes_view::notes_view_path(),
         };
         home.refresh();
         home
@@ -540,9 +552,6 @@ impl HomeState {
         let note_index = NoteStore::from_campaign(&campaign).index();
         self.notes = note_index.notes.clone();
         self.note_index = Some(note_index);
-        if self.note_selection >= self.notes.len() {
-            self.note_selection = self.notes.len().saturating_sub(1);
-        }
         self.ordered_folders = categories::ordered_folders(&campaign);
     }
 
@@ -1544,6 +1553,11 @@ mod tests {
             open_note: None,
             note_index: None,
             note_selection: 0,
+            note_view: notes_view::notes_view_path()
+                .as_deref()
+                .map(notes_view::load)
+                .unwrap_or_default(),
+            note_view_path: notes_view::notes_view_path(),
         };
         home.move_selection(-1);
         assert_eq!(home.selection, 1);

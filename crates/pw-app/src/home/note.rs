@@ -34,6 +34,38 @@ pub enum NoteMode {
     Editor,
 }
 
+/// One row of the Notes list: a folder header or a note.
+///
+/// The list is one flat keyboard group even though it is drawn as a tree, so
+/// an arrow key always has exactly one next row. A note's index is its place
+/// in `HomeState::notes`; a folder's path is its directory under `notes/`,
+/// with the empty string for the top level.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NoteRow {
+    Folder {
+        path: String,
+        depth: usize,
+        count: usize,
+    },
+    Note {
+        index: usize,
+        depth: usize,
+    },
+}
+
+/// The note the internal file picker is moving.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NoteMove {
+    /// The note's path under `notes/` when the move began.
+    pub relative_path: String,
+    /// Its title, for the bar's sentence.
+    pub title: String,
+    /// What the path field holds: the whole destination, not only its folder.
+    pub draft: String,
+    /// Why the last attempt failed, under the field.
+    pub error: Option<String>,
+}
+
 /// What the note's status line says.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NoteSave {
@@ -119,12 +151,13 @@ impl HomeState {
 
     /// Move the Notes list highlight.
     pub fn move_note_selection(&mut self, delta: isize) {
-        if self.notes.is_empty() {
+        let rows = self.note_rows().len();
+        if rows == 0 {
             self.note_selection = 0;
             return;
         }
         let next = self.note_selection as isize + delta;
-        self.note_selection = next.clamp(0, self.notes.len() as isize - 1) as usize;
+        self.note_selection = next.clamp(0, rows as isize - 1) as usize;
     }
 
     /// The Notes list highlight.
@@ -132,9 +165,54 @@ impl HomeState {
         self.note_selection
     }
 
-    /// Open the highlighted note.
+    /// Open the highlighted row.
+    ///
+    /// A note row opens the note. Folder rows arrive with the folders
+    /// themselves; the arm is here so the keyboard model does not change when
+    /// they do.
     pub fn open_selected_note(&mut self) -> Result<(), String> {
-        self.open_note(self.note_selection)
+        match self.note_rows().get(self.note_selection).cloned() {
+            Some(NoteRow::Note { index, .. }) => self.open_note(index),
+            Some(NoteRow::Folder { .. }) => Ok(()),
+            None => Err(pw_i18n::t("home.note.error.missing").to_string()),
+        }
+    }
+
+    /// The rows the Notes tab draws, in order.
+    ///
+    /// With no folders the list is the notes alone, as it has always been.
+    pub fn note_rows(&self) -> Vec<NoteRow> {
+        self.notes
+            .iter()
+            .enumerate()
+            .map(|(index, _)| NoteRow::Note { index, depth: 0 })
+            .collect()
+    }
+
+    /// How the Notes tab lays its notes out.
+    pub fn note_view(&self) -> NoteView {
+        self.note_view
+    }
+
+    /// Choose the list or the grid, and remember it.
+    pub fn set_note_view(&mut self, view: NoteView) {
+        self.note_view = view;
+        let Some(path) = self.note_view_path.clone() else {
+            return;
+        };
+        if let Err(error) = notes_view::save(&path, view) {
+            // A view preference is a convenience: a read-only config
+            // directory must not stop the DM writing a note.
+            eprintln!(
+                "planeweaver: could not remember the notes view at {}: {error}",
+                path.display()
+            );
+        }
+    }
+
+    /// Switch between the list and the grid.
+    pub fn toggle_note_view(&mut self) {
+        self.set_note_view(self.note_view.toggled());
     }
 
     /// Create a note and open it in the editor.
@@ -587,6 +665,52 @@ mod tests {
 
     fn refresh(app: &mut crate::App) {
         app.refresh_home();
+    }
+
+    #[test]
+    fn the_notes_view_is_remembered_in_the_preference_file() {
+        let (mut app, temp) = home("view");
+        let path = temp.path().join("notes.json");
+        app.home_mut().unwrap().note_view_path = Some(path.clone());
+        assert_eq!(app.home().unwrap().note_view(), NoteView::List);
+        app.home_toggle_note_view();
+        assert_eq!(app.home().unwrap().note_view(), NoteView::Grid);
+        assert_eq!(notes_view::load(&path), NoteView::Grid);
+        app.home_toggle_note_view();
+        assert_eq!(notes_view::load(&path), NoteView::List);
+    }
+
+    #[test]
+    fn v_switches_the_view_on_the_notes_tab_and_elsewhere_it_does_not() {
+        let (mut app, temp) = home("view-key");
+        write_note(&temp, "Keep.md", "# Keep\n");
+        refresh(&mut app);
+        app.home_set_section(crate::HomeSection::Notes);
+        app.handle_key(crate::Key::V);
+        assert_eq!(app.home().unwrap().note_view(), NoteView::Grid);
+        app.handle_key(crate::Key::V);
+        assert_eq!(app.home().unwrap().note_view(), NoteView::List);
+        app.home_set_section(crate::HomeSection::Maps);
+        app.handle_key(crate::Key::V);
+        assert_eq!(
+            app.home().unwrap().note_view(),
+            NoteView::List,
+            "the key is the Notes tab's own"
+        );
+    }
+
+    #[test]
+    fn the_highlighted_row_is_the_note_that_opens() {
+        let (mut app, temp) = home("rows");
+        write_note(&temp, "Alpha.md", "# Alpha\n");
+        write_note(&temp, "Beta.md", "# Beta\n");
+        refresh(&mut app);
+        app.home_set_section(crate::HomeSection::Notes);
+        let rows = app.home().unwrap().note_rows();
+        assert_eq!(rows.len(), 2);
+        app.home_mut().unwrap().move_note_selection(1);
+        app.home_mut().unwrap().open_selected_note().unwrap();
+        assert_eq!(app.home().unwrap().note_title(), "Beta");
     }
 
     #[test]

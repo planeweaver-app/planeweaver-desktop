@@ -1053,7 +1053,7 @@ impl App {
             }
             return false;
         }
-        let Some((focus, campaign_open, has_maps, section, action)) =
+        let Some((focus, campaign_open, has_maps, section, action, note_open)) =
             self.home.as_ref().map(|home| {
                 (
                     home.focus,
@@ -1061,6 +1061,7 @@ impl App {
                     !home.rows.is_empty(),
                     home.section(),
                     home.action(),
+                    home.is_note_open(),
                 )
             })
         else {
@@ -1138,6 +1139,8 @@ impl App {
             }
             // The screen's actions, each with a key so none is mouse-only.
             Key::N => self.home_open_campaign_form(),
+            // The Notes tab's layout: rows or preview cards.
+            Key::V if section == HomeSection::Notes && !note_open => self.home_toggle_note_view(),
             Key::O => {
                 self.home_request_path(PathTarget::OpenMap);
             }
@@ -1260,6 +1263,13 @@ impl App {
     /// Leave the note, flushing a pending save.
     pub fn home_close_note(&mut self) -> bool {
         self.home.as_mut().is_some_and(HomeState::close_note)
+    }
+
+    /// Switch the Notes tab between the list and the preview grid.
+    pub fn home_toggle_note_view(&mut self) {
+        if let Some(home) = self.home.as_mut() {
+            home.toggle_note_view();
+        }
     }
 
     /// Switch the note between the reader and the editor.

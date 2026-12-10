@@ -971,7 +971,7 @@ pub(super) fn save_key_label() -> &'static str {
     }
 }
 
-fn note_updated(path: &std::path::Path) -> String {
+pub(super) fn note_updated(path: &std::path::Path) -> String {
     let Ok(metadata) = std::fs::metadata(path) else {
         return String::new();
     };
