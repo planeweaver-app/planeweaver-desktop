@@ -93,6 +93,25 @@ try {
         $app = Get-Item -LiteralPath (Join-Path $appTarget 'release\planeweaver.exe')
         $cast = Get-Item -LiteralPath (Join-Path $castTarget 'release\planeweaver-cast.exe')
 
+        # A development run finds the decoder beside the executable. The
+        # shipped Windows ZIP gets its copy from tools/dev/xwin-release.sh;
+        # without one here, video is unavailable but the app still runs.
+        $vendor = if ($env:PLANEWEAVER_BUILD_DIR) {
+            Join-Path $env:PLANEWEAVER_BUILD_DIR 'vendor\ffmpeg'
+        } else {
+            Join-Path $root 'build\vendor\ffmpeg'
+        }
+        $decoder = Join-Path $vendor 'planeweaver-ffmpeg.exe'
+        if (Test-Path -LiteralPath $decoder) {
+            Copy-Item -LiteralPath $decoder -Destination (Join-Path $appTarget 'release\planeweaver-ffmpeg.exe') -Force
+            Copy-Item -LiteralPath (Join-Path $vendor 'COPYING.LGPLv2.1') -Destination (Join-Path $appTarget 'release\COPYING.LGPLv2.1') -Force
+            Copy-Item -LiteralPath (Join-Path $vendor 'SOURCE.txt') -Destination (Join-Path $appTarget 'release\FFMPEG-SOURCE.txt') -Force
+            Write-Output ("planeweaver-ffmpeg: {0}" -f (Join-Path $appTarget 'release\planeweaver-ffmpeg.exe'))
+        } else {
+            Write-Host 'planeweaver: no Windows video decoder here; video is unavailable in this run.' -ForegroundColor Yellow
+            Write-Host 'Build it with tools/dev/build-ffmpeg.sh --target windows (needs mingw-w64).' -ForegroundColor Yellow
+        }
+
         Write-Output ("planeweaver: {0} ({1:N0} bytes)" -f $app.FullName, $app.Length)
         Write-Output ("planeweaver-cast: {0} ({1:N0} bytes)" -f $cast.FullName, $cast.Length)
     } finally {

@@ -186,6 +186,27 @@ install -Dm644 assets/icons/png/256.png "$appdir/.DirIcon"
 
 install -Dm755 packaging/AppRun "$appdir/AppRun"
 
+# The trimmed decoder, its licence and the source offer travel with the
+# AppDir. The AppRun names it absolutely; nothing about video depends on a
+# system FFmpeg being on PATH.
+"$root/tools/dev/build-ffmpeg.sh"
+decoder_dir="$PLANEWEAVER_BUILD_DIR/vendor/ffmpeg"
+if [[ -z "${PLANEWEAVER_BUILD_DIR:-}" ]]; then
+    decoder_dir="$root/build/vendor/ffmpeg"
+fi
+install -Dm755 "$decoder_dir/planeweaver-ffmpeg" \
+    "$appdir/usr/lib/planeweaver/planeweaver-ffmpeg"
+# Beside the decoder as well as in the documentation directory: the licence
+# and the source offer travel with the file they describe.
+install -Dm644 "$decoder_dir/COPYING.LGPLv2.1" \
+    "$appdir/usr/share/doc/planeweaver/COPYING.LGPLv2.1"
+install -Dm644 "$decoder_dir/SOURCE.txt" \
+    "$appdir/usr/share/doc/planeweaver/FFMPEG-SOURCE.txt"
+install -Dm644 "$decoder_dir/COPYING.LGPLv2.1" \
+    "$appdir/usr/lib/planeweaver/COPYING.LGPLv2.1"
+install -Dm644 "$decoder_dir/SOURCE.txt" \
+    "$appdir/usr/lib/planeweaver/FFMPEG-SOURCE.txt"
+
 # Bundle the libraries that are not part of glibc or the always-present base
 # system. libvulkan, Mesa drivers, X11/Wayland servers and fontconfig are left
 # to the host; the AppImage does not ship glibc or a GPU driver.

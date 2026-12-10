@@ -227,6 +227,12 @@ struct PlayerView {
     /// presentation decodes once; the same one is drawn from this table,
     /// animation frames included.
     presented: Option<(u64, Option<Arc<RenderImage>>)>,
+    /// The running video decoder, when the presentation is a video.
+    video: Option<crate::gpui_shell::video::VideoPlayer>,
+    /// The newest decoded video frame, and the two before it so the atlas
+    /// tile is not freed while a scene may still name it.
+    video_image: Option<Arc<RenderImage>>,
+    video_recent: VecDeque<Arc<RenderImage>>,
     /// The players' window's own frame trace, when a run asked for one.
     trace: Option<PlayerTrace>,
     _observed: Subscription,
@@ -327,9 +333,59 @@ impl PlayerView {
             map_epoch,
             rendered_pings: false,
             presented: None,
+            video: None,
+            video_image: None,
+            video_recent: VecDeque::new(),
             trace: PlayerTrace::from_env(),
             _observed: observed,
         }
+    }
+}
+
+impl PlayerView {
+    /// Keep the newest frame, and at most two previous ones, dropping the
+    /// atlas tiles GPUI can no longer be drawing.
+    fn set_video_image(&mut self, image: Arc<RenderImage>, window: &mut Window) {
+        if let Some(previous) = self.video_image.replace(image) {
+            self.video_recent.push_back(previous);
+        }
+        while self.video_recent.len() > IMAGE_KEEP {
+            if let Some(old) = self.video_recent.pop_front() {
+                let _ = window.drop_image(old);
+            }
+        }
+    }
+
+    /// Kill the decoder and release its frames.
+    fn stop_video(&mut self, window: &mut Window) {
+        self.video = None;
+        if let Some(image) = self.video_image.take() {
+            let _ = window.drop_image(image);
+        }
+        while let Some(image) = self.video_recent.pop_front() {
+            let _ = window.drop_image(image);
+        }
+    }
+
+    /// Put the decoder's sentence in the Media sheet and return to the map,
+    /// so a file that cannot play is never a black projector.
+    fn report_video_failure(&mut self, name: &str, reason: &str, cx: &mut Context<Self>) {
+        let message = pw_i18n::t_args(
+            "media.error.decoder_failed",
+            &[("name", name), ("reason", reason)],
+        );
+        self.model.update(cx, |model, cx| {
+            model.app.media.error = Some(message);
+            model.app.stop_presentation();
+            cx.notify();
+        });
+    }
+}
+
+impl Drop for PlayerView {
+    fn drop(&mut self) {
+        // Dropping the decoder kills its process; no window call is safe here.
+        self.video = None;
     }
 }
 
@@ -367,6 +423,83 @@ impl Render for PlayerView {
         let presentation = self.model.read(cx).app.presented_frame().cloned();
         if let Some(presentation) = presentation {
             let revision = self.model.read(cx).app.presentation_revision();
+            if presentation.kind == pw_store::media::MediaKind::Video {
+                self.presented = None;
+                // A new presentation, or the window's size, starts a new
+                // decoder; the old process is killed before the new one
+                // exists, so two videos never overlap.
+                let same = self
+                    .video
+                    .as_ref()
+                    .is_some_and(|video| video.revision() == revision)
+                    && self
+                        .video
+                        .as_ref()
+                        .is_some_and(|video| video.dimensions() == (width, height));
+                if !same {
+                    self.stop_video(window);
+                    match crate::gpui_shell::video::VideoPlayer::start(
+                        &presentation.path,
+                        width,
+                        height,
+                        revision,
+                    ) {
+                        Ok(video) => self.video = Some(video),
+                        Err(reason) => {
+                            self.report_video_failure(&presentation.name, &reason, cx);
+                        }
+                    }
+                }
+                let mut ended = false;
+                let state = self.video.as_mut().map(|video| video.poll());
+                let frame = self.video.as_mut().and_then(|video| {
+                    let dimensions = video.dimensions();
+                    video.take_latest().map(|bytes| (bytes, dimensions))
+                });
+                match state {
+                    Some(crate::gpui_shell::video::VideoState::Running) | None => {}
+                    Some(crate::gpui_shell::video::VideoState::Ended) => ended = true,
+                    Some(crate::gpui_shell::video::VideoState::Failed(reason)) => {
+                        ended = true;
+                        let name = presentation.name.clone();
+                        self.stop_video(window);
+                        self.report_video_failure(&name, &reason, cx);
+                    }
+                }
+                if let Some((bytes, (frame_width, frame_height))) = frame {
+                    if let Some(buffer) = ImageBuffer::<ImageRgba<u8>, Vec<u8>>::from_raw(
+                        frame_width,
+                        frame_height,
+                        bytes,
+                    ) {
+                        let image = Arc::new(RenderImage::new(vec![Frame::new(buffer)]));
+                        self.set_video_image(image, window);
+                    }
+                }
+                let mut root = div().size_full().relative().bg(rgb(0x000000));
+                if let Some(image) = self.video_image.clone() {
+                    root = root.child(
+                        img(ImageSource::Render(image))
+                            .object_fit(ObjectFit::Fill)
+                            .size_full(),
+                    );
+                }
+                if !ended && self.video.is_some() {
+                    window.request_animation_frame();
+                }
+                if let Some(trace) = self.trace.as_mut() {
+                    trace.row(
+                        revision,
+                        width,
+                        height,
+                        started.elapsed(),
+                        Instant::now(),
+                        true,
+                    );
+                }
+                return root.into_any_element();
+            }
+            self.stop_video(window);
             if self.presented.as_ref().map(|(shown, _)| *shown) != Some(revision) {
                 let image = decode_presentation(&presentation.path, presentation.kind);
                 if image.is_none() {
@@ -403,6 +536,7 @@ impl Render for PlayerView {
             return root.into_any_element();
         }
         self.presented = None;
+        self.stop_video(window);
 
         let now = Instant::now();
         let pings = self.model.read(cx).app.pings(now);

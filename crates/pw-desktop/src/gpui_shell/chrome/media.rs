@@ -75,7 +75,7 @@ impl DmView {
                 app.media.new_folder.clone(),
                 app.media.moving.clone(),
                 app.media.campaign.is_some(),
-                app.media_video_pending(),
+                app.media_video_selected(),
             )
         };
 
@@ -104,7 +104,7 @@ impl DmView {
                 body = body.child(panel_status(StatusTone::Error, error.clone(), cx));
             }
             if video_pending {
-                body = body.child(panel_hint(pw_i18n::t("media.video.pending"), cx));
+                body = body.child(panel_hint(pw_i18n::t("media.video.silent"), cx));
             }
             if let Some(shown) = &presenting {
                 body = body.child(panel_status(
@@ -142,12 +142,9 @@ impl DmView {
 
         let mut footer = Vec::new();
         if has_campaign {
-            let can_show = rows.iter().any(|(index, _, entry)| {
-                *index == selected
-                    && entry
-                        .as_ref()
-                        .is_some_and(|entry| entry.kind != MediaKind::Video)
-            });
+            let can_show = rows
+                .iter()
+                .any(|(index, _, entry)| *index == selected && entry.is_some());
             let show_model = model.clone();
             footer.push(
                 Button::new("pw-media-show")

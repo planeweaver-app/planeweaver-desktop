@@ -1,8 +1,9 @@
 # Linux AppImage
 
-**Status: built and verified with an offscreen dump; no window was opened.**
-The AppImage inherits this machine's glibc, so it is not a portable binary for
-older distributions.
+**Status: built; the release gate is an offscreen dump, and video was
+verified by running the AppImage in a nested compositor with the players'
+window open.** The AppImage inherits this machine's glibc, so it is not a
+portable binary for older distributions.
 
 ## Command
 
@@ -77,12 +78,18 @@ executable and the bundled libraries; `patchelf` is not needed, because
 
 The AppDir contains:
 
-- `usr/bin/planeweaver` — the stripped release binary, 58,637,832 bytes.
+- `usr/bin/planeweaver` — the stripped release binary, 62,892,936 bytes.
 - `usr/bin/planeweaver-cast` — the stripped release sender from
   `tools/planeweaver-cast`, built with that workspace's own lockfile. It is
   beside the app on purpose: `locate_cast_tool` looks there before PATH, so
   the Chromecast tab uses the bundled sender and a system copy cannot shadow
   it.
+- `usr/lib/planeweaver/planeweaver-ffmpeg` — the trimmed static LGPL
+  decoder video is played through, 2,686,176 bytes. `AppRun` names it with
+  `PLANEWEAVER_FFMPEG`, so a system FFmpeg can never shadow it.
+- `usr/share/doc/planeweaver/COPYING.LGPLv2.1` and
+  `usr/share/doc/planeweaver/FFMPEG-SOURCE.txt` — its licence and the source
+  offer with the exact configure line and rebuild command.
 - `planeweaver.desktop`, `usr/share/applications/planeweaver.desktop`, the
   hicolor icons at 16/24/32/48/64/128/256/512/1024 plus the scalable SVG, and
   `planeweaver.png`/`.DirIcon`.
@@ -103,6 +110,24 @@ Deliberately **not** bundled:
   is the XDG portal, with zenity/kdialog only as its fallback.
 - Native Wayland client libraries: this build has GPUI's X11 feature, not the
   Wayland backend. On a Wayland session it needs XWayland.
+
+## Video decoder
+
+The players' window plays video by starting `planeweaver-ffmpeg`, a separate
+process linked statically against a deliberately trimmed FFmpeg 7.1.1
+(LGPL 2.1, no GPL components, H.264/HEVC/VP8/VP9, MP4/MOV and Matroska/WebM,
+no audio). It is not linked into the application and it is not on `PATH`; the
+`AppRun` exports its absolute AppDir path as `PLANEWEAVER_FFMPEG`. The
+players' window stays silent even when the file has an audio track.
+
+The build is `tools/dev/build-ffmpeg.sh`; it downloads the pinned source
+archive, verifies its sha256, builds the libraries and writes the runner,
+`COPYING.LGPLv2.1` and `SOURCE.txt`. `appimage-release.sh` calls it before
+repacking, so a release built from a clean checkout carries all four.
+
+The decoder adds 987,136 bytes to this AppImage (28,744,184 bytes with it,
+27,757,048 without it, same application code). `docs/media-video.md` has the
+measurements, coverage and gaps.
 
 The cast sender is an ordinary host binary that shares the AppImage's glibc
 floor; it does not bring its own loader. `AppRun` exports the AppImage's

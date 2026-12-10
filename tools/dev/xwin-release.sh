@@ -109,10 +109,28 @@ RUSTFLAGS='-C target-feature=+crt-static -C debuginfo=0' \
     exit 1
 }
 
+# The ZIP carries the same trimmed video decoder as the AppImage, so a
+# Windows player can present video too. The build needs mingw-w64; this
+# script refuses to make a ZIP without it rather than shipping silent video.
+decoder_root="${PLANEWEAVER_BUILD_DIR:-$root/build}/vendor/ffmpeg"
+decoder="$decoder_root/planeweaver-ffmpeg.exe"
+if [[ ! -f "$decoder" ]]; then
+    "$root/tools/dev/build-ffmpeg.sh" --target windows
+fi
+for file in "$decoder" "$decoder_root/COPYING.LGPLv2.1" "$decoder_root/SOURCE.txt"; do
+    [[ -f "$file" ]] || {
+        printf 'xwin-release: the Windows decoder is incomplete: %s is missing\n' "$file" >&2
+        exit 1
+    }
+done
+
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 
 cp "$exe" "$stage/planeweaver.exe"
+cp "$decoder" "$stage/planeweaver-ffmpeg.exe"
+cp "$decoder_root/COPYING.LGPLv2.1" "$stage/COPYING.LGPLv2.1"
+cp "$decoder_root/SOURCE.txt" "$stage/FFMPEG-SOURCE.txt"
 cat >"$stage/README.txt" <<'EOF'
 Planeweaver - Windows 10/11 x64
 ================================
@@ -126,6 +144,9 @@ Requirements
 
 Contents
 - planeweaver.exe
+- planeweaver-ffmpeg.exe: the trimmed LGPL FFmpeg decoder video needs. It is
+  started as a separate process; the players' window stays silent.
+- COPYING.LGPLv2.1 and FFMPEG-SOURCE.txt: its licence and source offer.
 
 Console
 - An ordinary launch opens no console window.
@@ -143,6 +164,7 @@ EOF
 
 mkdir -p "$dist"
 rm -f "$zip"
-(cd "$stage" && zip -q -X "$zip" planeweaver.exe README.txt)
+(cd "$stage" && zip -q -X "$zip" planeweaver.exe planeweaver-ffmpeg.exe \
+    COPYING.LGPLv2.1 FFMPEG-SOURCE.txt README.txt)
 
 printf 'xwin-release: %s (%s bytes)\n' "$zip" "$(stat -c %s "$zip")"

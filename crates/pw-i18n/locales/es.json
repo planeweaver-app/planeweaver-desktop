@@ -1044,7 +1044,6 @@
     "media.error.read_folder": "No se pudo leer esa carpeta: {error}",
     "media.error.select": "Elige una imagen primero.",
     "media.error.unreadable": "No se pudo leer {name}: {error}",
-    "media.error.video_pending": "La reproducción de vídeo espera la decisión de decodificación; las imágenes y los GIF ya se pueden mostrar.",
     "media.import": "Importar",
     "media.import.result": "Se añadieron {stored} archivos a la biblioteca de medios; {skipped} omitidos.",
     "media.import.result_conversion_failed": "Se añadieron {stored} archivos; {failed} no se pudieron convertir y se copiaron tal cual; {skipped} omitidos.",
@@ -1060,14 +1059,12 @@
     "media.notice.moved": "Movido {name} a {folder}.",
     "media.present.back": "Volver al mapa",
     "media.present.back.tooltip": "Deja de mostrar la imagen; los jugadores vuelven a ver el mapa",
-    "media.present.presenting": "Mostrando {name} a los jugadores",
     "media.present.show": "Mostrar a los jugadores",
     "media.present.show.tooltip": "Dibuja esta imagen en la ventana de los jugadores",
     "media.present.status": "Mostrando {name} a los jugadores",
     "media.row.folder": "Abrir la carpeta {name}",
     "media.row.item": "Seleccionar {name}, {kind}",
     "media.section.items": "Medios",
-    "media.video.pending": "El vídeo se importa y se lista, pero su reproducción espera la decisión de decodificación.",
     "panel.media.description": "Las imágenes, animaciones y vídeos de la campaña, y el que ven los jugadores.",
     "panel.media.title": "Medios",
     "path.title.media_folder": "Elige una carpeta de medios",
@@ -1131,6 +1128,12 @@
     "home.error.map_name": "un mapa necesita un nombre sin carpeta",
     "home.error.map_exists": "ya hay un archivo con ese nombre",
     "home.note.restored": "Restaurada {name}.",
-    "home.note.restore.exists": "ya hay una nota con ese nombre"
+    "home.note.restore.exists": "ya hay una nota con ese nombre",
+    "media.video.silent": "El vídeo se reproduce en silencio en la ventana de los jugadores.",
+    "media.error.missing_file": "{name} ya no está en la carpeta de medios.",
+    "media.error.decoder_failed": "No se pudo reproducir {name}: {reason}",
+    "media.error.decoder_missing": "El vídeo necesita su decodificador y {path} no está.",
+    "media.error.decoder_start": "No se pudo iniciar el decodificador de vídeo: {reason}",
+    "media.error.no_video_picture": "El vídeo no tenía imagen."
   }
 }

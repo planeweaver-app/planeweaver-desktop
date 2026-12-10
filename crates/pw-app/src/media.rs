@@ -575,14 +575,23 @@ impl App {
             .cloned()
             .ok_or_else(|| pw_i18n::t("media.error.missing").to_string())?;
         if entry.kind == MediaKind::Video {
-            return Err(pw_i18n::t("media.error.video_pending").to_string());
+            // The decoder is a separate process and a video has no cheap
+            // header dimension to read here, so the file is checked for
+            // existence and the decoder reports what it cannot play.
+            if !entry.path.is_file() {
+                return Err(pw_i18n::t_args(
+                    "media.error.missing_file",
+                    &[("name", &entry.name)],
+                ));
+            }
+        } else {
+            image::image_dimensions(&entry.path).map_err(|error| {
+                pw_i18n::t_args(
+                    "media.error.unreadable",
+                    &[("name", &entry.name), ("error", &error.to_string())],
+                )
+            })?;
         }
-        image::image_dimensions(&entry.path).map_err(|error| {
-            pw_i18n::t_args(
-                "media.error.unreadable",
-                &[("name", &entry.name), ("error", &error.to_string())],
-            )
-        })?;
         let same = self
             .presentation
             .as_ref()
@@ -596,10 +605,7 @@ impl App {
         if !same {
             self.presentation_revision = self.presentation_revision.wrapping_add(1);
         }
-        self.media.notice = Some(pw_i18n::t_args(
-            "media.present.presenting",
-            &[("name", &entry.name)],
-        ));
+        self.media.notice = None;
         self.media.error = None;
         Ok(())
     }
@@ -626,8 +632,8 @@ impl App {
         self.presentation.as_ref()
     }
 
-    /// Whether a video is waiting for the playback decision.
-    pub fn media_video_pending(&self) -> bool {
+    /// Whether the selected item is a video, which plays silently.
+    pub fn media_video_selected(&self) -> bool {
         self.media
             .selected_entry()
             .is_some_and(|entry| entry.kind == MediaKind::Video)
@@ -1049,10 +1055,14 @@ mod tests {
             media_entry(video, MediaKind::Video),
         ];
 
-        assert!(
-            app.media_present("intro.mp4").is_err(),
-            "video waits for the playback decision"
+        app.media_present("intro.mp4")
+            .expect("a video file is presented to the players' window");
+        assert_eq!(
+            app.presenting().map(|shown| shown.kind),
+            Some(MediaKind::Video),
+            "the players' window is told to decode a video, not a still"
         );
+        app.stop_presentation();
         app.media_present("altar.png").unwrap();
         app.open_media();
         assert!(app.media_open);

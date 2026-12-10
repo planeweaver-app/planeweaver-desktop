@@ -10,6 +10,11 @@ if [ -z "${APPDIR:-}" ]; then
 fi
 export PATH="$APPDIR/usr/bin${PATH:+:$PATH}"
 export LD_LIBRARY_PATH="$APPDIR/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+# The trimmed video decoder travels with the AppDir; name it absolutely so a
+# system ffmpeg can never stand in for the one this build ships.
+if [ -x "$APPDIR/usr/lib/planeweaver/planeweaver-ffmpeg" ]; then
+    export PLANEWEAVER_FFMPEG="$APPDIR/usr/lib/planeweaver/planeweaver-ffmpeg"
+fi
 
 usage() {
     cat <<'EOF'

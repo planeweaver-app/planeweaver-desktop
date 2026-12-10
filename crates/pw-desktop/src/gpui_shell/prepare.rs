@@ -653,6 +653,11 @@ pub(crate) fn prepare_app(args: Args) -> crate::App {
             app.media_select(row);
         }
     }
+    if let Ok(relative) = std::env::var("PLANEWEAVER_GPUI_MEDIA_PRESENT") {
+        if let Err(error) = app.media_present(&relative) {
+            app.media.error = Some(error);
+        }
+    }
 
     // The picker proof's receivers: the same array `--discover --json`
     // prints, so a picture can show the network destinations without making

@@ -1,103 +1,122 @@
 # Video in the players' window
 
-**Status: researched; playback is not wired. This is the decision the
-maintainer has to make.**
+**Status: shipped, silent.** Video plays in the players' window from the
+Media sheet through a separate, trimmed FFmpeg process. There is no audio
+path anywhere in that window; a video with sound plays picture-only.
 
-Stills and animated GIFs are presented today: the players' window decodes a
-picture into GPUI `RenderImage` frames and draws it over black, and a GIF's
-own frame delays pace it. Video needs a decoder this product does not have.
+The AppImage is **28,744,184 bytes** with the decoder, its licence and its
+source notice. Repacking the same tree with the decoder removed gives
+**27,757,048 bytes**, so the decoder's own share is **987,136 bytes
+(0.94 MiB)**. The rest of the difference from older builds is the code main
+landed while this branch was in flight, not video.
 
-## What the window can already do
+## The process
 
-`PlayerView` draws either the map's rendered frame or a presented picture. A
-presented picture is a decoded `RenderImage` with one or more frames; GPUI
-advances multi-frame images itself. A video is only more frames: the missing
-piece is turning a container and codec into BGRA frames at a steady pace,
-without blocking the frame that draws them.
+`packaging/ffmpeg-runner.c` is Planeweaver's small front end to the static
+FFmpeg libraries. It opens one file, decodes the best video stream, scales
+and letterboxes each frame to the players' window size as BGRA, applies the
+MP4 display matrix (phone rotation), and writes frames to standard output
+paced by their own timestamps. Audio streams are never opened. The players'
+window reads the pipe on a worker thread through a queue of three frames;
+the decoder blocks when the window is behind, so a slow paint skips frames
+instead of growing memory, and the UI thread never decodes or waits.
 
-Two costs will decide the shape:
+The application starts it for the current presentation and kills it on
+Back to the map, panel close, another map, leaving the campaign or quitting.
+On Linux the child also gets `PR_SET_PDEATHSIG`, so a killed application
+cannot leave an orphan. A decoder that exits non-zero is reported in the
+Media sheet and the presentation stops; the players' window does not stay
+black. The presentation is view state: it is never written to the session
+and never enters the undo history.
 
-- **Bandwidth.** A 1080p BGRA frame is 8.3 MB; at 30 fps that is 250 MB/s
-  through memory and into the atlas. Decoding to the players' window size
-  (1280×720 → 3.7 MB/frame, 110 MB/s) is the difference between comfortable
-  and not.
-- **Atlas churn.** Every `RenderImage` gets a new id, so the old one must be
-  dropped (as the players' window already does for the map's frames). A
-  bounded queue of two or three frames is enough; unbounded decoding would
-  grow the texture atlas until it fails.
+The decoder is found from `PLANEWEAVER_FFMPEG`, then beside the executable,
+then in `../lib/planeweaver` or `../share/planeweaver`, and only last as a
+system `ffmpeg` for developer runs. The AppImage's `AppRun` sets
+`PLANEWEAVER_FFMPEG` to its absolute AppDir path, so a system FFmpeg can
+never shadow the shipped one.
 
-Audio is not part of the players' window and no decision here covers it: a
-video with sound would need a second output path and a rule for which device
-it uses.
+## What was built, and its real size
 
-## The options
+| Artefact | Bytes | Notes |
+|---|---:|---|
+| `planeweaver-ffmpeg` (runner + static libs, stripped) | 2,686,176 | the shipped decoder |
+| trimmed `ffmpeg` CLI, same components plus the rawvideo encoder | 3,128,928 | measured for comparison; not shipped |
+| FFmpeg's HEVC decoder | ≈286 KB text+data | included: phone videos are often HEVC |
+| AppImage, same tree without the decoder | 27,757,048 | isolates the decoder's share |
+| AppImage with the decoder | 28,744,184 | measured after `appimage-release.sh` |
+| decoder's compressed share | 987,136 | with minus without |
 
-### 1. An `ffmpeg` subprocess (recommended)
+The runner is smaller than the CLI and removes the CLI's option parser,
+filters and encoder from the shipped process, so it is the one used.
 
-Run `ffmpeg -i FILE -f rawvideo -pix_fmt bgra -vf scale=W:H -` and read one
-frame at a time on a worker thread, dropping frames when the reader falls
-behind. The application keeps no C dependency.
+The exact configure line (`tools/dev/build-ffmpeg.sh`):
 
-- **Size.** Measured on this machine: the distro `ffmpeg` needs its eight
-  shared `libav*`/`libsw*` libraries, 37 MB together, plus the 439 KB
-  executable and their own system dependencies. A self-contained static
-  build (the usual distribution artefact) is roughly 70–90 MB. The AppImage
-  grows by that amount.
-- **Licence.** FFmpeg's own licence depends on how the binary is configured.
-  A GPL build (`--enable-gpl`, as this host's is) is GPLv2-or-later; the
-  optional GPL parts are encoders (x264/x265) that playback never uses. An
-  LGPL build without `--enable-gpl`/`--enable-nonfree` still decodes H.264,
-  VP9 and AV1 with FFmpeg's native decoders and is the build to ship.
-  Keeping it a separate executable (not linked into `planeweaver`) makes it
-  aggregation rather than a combined work; the AppImage must still carry
-  FFmpeg's licence text and source offer.
-- **AppImage.** `tools/dev/appimage-release.sh` already copies two binaries
-  into the AppDir and nothing else. Shipping FFmpeg means copying one more
-  file (and its licence) and, for a dynamically linked build, the
-  `libav*`/`libsw*` libraries and their loader path. Nothing in the AppImage
-  format prevents it; it is a packaging change and a size change.
-- **Windows/macOS.** The same subprocess model works with a bundled binary
-  per platform, which is a separate packaging job.
-- **Cost in this repository.** One module that spawns the process, reads
-  fixed-size frames, scales them into `RenderImage`s and stops the child on
-  close. No new crate, no build dependency, no `--locked` risk.
+```text
+--disable-everything --disable-autodetect --disable-network
+--disable-doc --disable-htmlpages --disable-manpages --disable-podpages
+--disable-txtpages --disable-debug --disable-shared --enable-static
+--enable-small --disable-x86asm --disable-programs
+--enable-protocol=file
+--enable-demuxer=mov,matroska
+--enable-decoder=h264,hevc,vp8,vp9
+--enable-parser=h264,hevc,vp8,vp9
+--enable-bsf=vp9_superframe
+--enable-swscale --disable-avfilter
+```
 
-### 2. `ffmpeg-next` or `video-rs` (native link)
+No encoders, no audio, no filters, no network, no GPL components. FFmpeg
+7.1.1, sha256
+`733984395e0dbbe5c046abda2dc49a5544e7e0e1e2366bba849222ae9e3a03b1`. The
+script writes `COPYING.LGPLv2.1` and `SOURCE.txt` beside the binary; the
+source archive, the configure line, the runner source and the rebuild
+command are the source offer. The runner's source is in this repository, so
+the LGPL relinking obligation is met.
 
-- `ffmpeg-next` binds libav* through `bindgen`; the build needs `pkg-config`
-  and `libclang`, and the release needs the shared libraries at runtime.
-  `video-rs` wraps it with a higher-level decoder and pulls Tokio in.
-- **Cost.** A new heavy dependency and a build toolchain change, a larger
-  AppImage with the same libav* set, and a harder Windows cross build (the
-  `xwin` release already carries its own complications). The licence answer
-  is the same as option 1, but linked rather than aggregated.
-- It buys a cleaner frame callback and hardware-accelerated decode through
-  VA-API/NVDEC; this product does not need either for a 720p handout.
+`--disable-x86asm` is deliberate: the build machine has no nasm, and the
+decoder is fast enough at the players' window size. C-only also keeps the
+Windows cross build to a C compiler.
 
-### 3. GStreamer
+## Coverage, measured
 
-Plugins, a runtime registry and a much larger dependency surface for the
-same frames. Not recommended.
+Seven generated 2-second samples plus a rotated one decoded at 320×180,
+all 48 frames; each ran in about 1.96 s, so the runner paces itself to real
+time:
 
-### 4. Pure-Rust decoders
+| Container / codec | Result |
+|---|---|
+| MP4, H.264, with AAC audio | 48 frames, audio ignored |
+| MP4, HEVC (`hvc1`) | 48 frames; HEVC's parser prints warnings on this sample but decodes |
+| fragmented MP4, H.264 | 48 frames |
+| MOV, H.264, 1:1 aspect | 48 frames, letterboxed |
+| WebM, VP9 | 48 frames |
+| WebM, VP8 | 48 frames |
+| MKV, H.264 | 48 frames |
+| MP4, H.264 with a 90° display matrix | 48 frames, rotated portrait and letterboxed, matching FFmpeg's own autorotate within 1.5 mean RGB levels |
 
-No single crate covers both MP4/H.264 and WebM/VP9; H.264 is patent-encumbered
-and the maintained crates are partial. It would be several dependencies for
-less format coverage than FFmpeg. Not recommended.
+A file that is not a video exits non-zero with a one-line reason; the Media
+sheet shows it as `Could not play <name>: <reason>` and the map returns.
 
-## Recommendation
+## Gaps
 
-Use option 1: a separate FFmpeg process, an **LGPL** static build, bundled
-in the AppImage with its licence, decoding at the players' window size as
-BGRA. It adds no Rust dependency, keeps the decode off the UI thread, leaves
-the licence boundary at process separation, and its packaging cost is one
-file plus a licence and about 70–90 MB in the AppImage (37 MB measured for
-a dynamic build's libraries alone). If bundling is rejected, the fallback is
-`ffmpeg` from `PATH` and a panel that says video needs it.
+- **AV1 is not enabled.** AV1 phone exports are still rare; enabling it would
+  add a decoder and a parser and is a measured change, not a silent one.
+- **HDR is not tone-mapped.** A 10-bit HDR phone clip decodes and plays, but
+  its colour is converted without a tone-mapping filter.
+- **Display-matrix flips are ignored** (90/180/270 rotations are applied).
+- **No hardware decode** and no seeking: this is a handout player, not a
+  media player. There is no scrub bar, no loop and no audio.
+- The Windows ZIP now requires `planeweaver-ffmpeg.exe` and fails the release
+  if it is missing, so video is never silently absent there. The cross build
+  needs mingw-w64 (`tools/dev/build-ffmpeg.sh --target windows`); no mingw
+  is installed on this machine, so that binary was **not** built or run here.
+  `build.ps1` copies an existing decoder beside the development executable.
 
-Before building it, two behaviours need the maintainer's answer:
+## If a pure-Rust swap is wanted later
 
-1. Is a 70–90 MB larger AppImage acceptable, or should video use a system
-   `ffmpeg` and be unavailable without one?
-2. Should the players' window play video sound? Nothing in the window can
-   play audio today.
+`openh264` + `libvpx` + an MP4/Matroska demuxer would be roughly 5–8 MB and
+would remove the subprocess, but we would own frame pacing, scaling,
+rotation, error recovery and the codec gaps, and H.264's patent position is
+not simpler in Rust. The player's interface is small — a start, a stream of
+BGRA frames, an end or a reason — so swapping the process for an in-process
+decoder later is realistic. It is not a drop-in today: HEVC, fragmented MP4
+and rotation handling would all need equivalent crates.

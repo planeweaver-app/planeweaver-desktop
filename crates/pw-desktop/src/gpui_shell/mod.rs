@@ -672,6 +672,7 @@ mod render;
 mod share;
 mod toast;
 mod trace;
+mod video;
 mod view;
 
 #[cfg(test)]

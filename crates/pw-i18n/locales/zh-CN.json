@@ -1044,7 +1044,6 @@
     "media.error.read_folder": "无法读取该文件夹：{error}",
     "media.error.select": "请先选择一张图片。",
     "media.error.unreadable": "无法读取 {name}：{error}",
-    "media.error.video_pending": "视频播放仍在等待解码方案的决定；图片和 GIF 现在就可以展示。",
     "media.import": "导入",
     "media.import.result": "已向媒体库添加 {stored} 个文件；跳过 {skipped} 个。",
     "media.import.result_conversion_failed": "已添加 {stored} 个文件；{failed} 个无法转换，已按原样复制；跳过 {skipped} 个。",
@@ -1060,14 +1059,12 @@
     "media.notice.moved": "已将 {name} 移到 {folder}。",
     "media.present.back": "返回地图",
     "media.present.back.tooltip": "停止展示图片；玩家会重新看到地图",
-    "media.present.presenting": "正在向玩家展示 {name}",
     "media.present.show": "展示给玩家",
     "media.present.show.tooltip": "在玩家窗口中绘制这张图片",
     "media.present.status": "正在向玩家展示 {name}",
     "media.row.folder": "打开文件夹 {name}",
     "media.row.item": "选择 {name}，{kind}",
     "media.section.items": "媒体",
-    "media.video.pending": "视频会被导入并列出，但播放仍在等待解码方案的决定。",
     "panel.media.description": "战役的图片、动画和视频，以及玩家正在看的那一个。",
     "panel.media.title": "媒体",
     "path.title.media_folder": "选择媒体文件夹",
@@ -1131,6 +1128,12 @@
     "home.error.map_name": "地图名称不能包含文件夹",
     "home.error.map_exists": "已存在同名文件",
     "home.note.restored": "已恢复 {name}。",
-    "home.note.restore.exists": "已存在同名笔记"
+    "home.note.restore.exists": "已存在同名笔记",
+    "media.video.silent": "视频在玩家窗口中静音播放。",
+    "media.error.missing_file": "{name} 已不在媒体文件夹中。",
+    "media.error.decoder_failed": "无法播放 {name}：{reason}",
+    "media.error.decoder_missing": "视频需要其解码器，但 {path} 不存在。",
+    "media.error.decoder_start": "无法启动视频解码器：{reason}",
+    "media.error.no_video_picture": "视频没有画面。"
   }
 }
