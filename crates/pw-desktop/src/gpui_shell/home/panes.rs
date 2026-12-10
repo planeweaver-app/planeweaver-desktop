@@ -3282,7 +3282,7 @@ impl DmView {
     fn home_new_character_category_form(
         &self,
         _snapshot: &HomeSnapshot,
-        cx: &mut Context<Self>,
+        _cx: &mut Context<Self>,
     ) -> AnyElement {
         let create_model = self.model.clone();
         let input = self.home_category_input.clone();

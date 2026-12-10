@@ -437,7 +437,7 @@ impl DmView {
                             .justify_center()
                             .text_size(px(12.0))
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child(initials(&open.character.name())),
+                            .child(initials(open.character.name())),
                     )
                     .child(
                         div()
@@ -2407,7 +2407,7 @@ impl DmView {
                     "character.combat.attack.explain",
                     &[(
                         "terms",
-                        &terms_text(&open_sheet(open).attack_terms(&attack)),
+                        terms_text(&open_sheet(open).attack_terms(attack)).as_str(),
                     )],
                 ),
                 cx,
@@ -3707,7 +3707,7 @@ impl DmView {
                             .get("characters")
                             .map(|value| {
                                 let text = format!("{value:?}");
-                                text.contains(&open.character.name())
+                                text.contains(open.character.name())
                                     || text.contains(&open.character.id.to_string())
                             })
                             .unwrap_or(false)
