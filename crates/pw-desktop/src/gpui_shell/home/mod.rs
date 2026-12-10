@@ -28,6 +28,7 @@ use std::path::PathBuf;
 
 mod modal;
 mod note;
+pub(crate) mod note_surface;
 mod panes;
 
 /// A folder path with the home directory written as `~`.

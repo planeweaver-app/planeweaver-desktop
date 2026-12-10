@@ -75,6 +75,7 @@ pub enum NoteSave {
     Failed(String),
     ReadOnly,
     ChangedOnDisk,
+    Deleted,
     FolderGone,
 }
 
@@ -91,6 +92,76 @@ pub struct OpenNote {
 }
 
 impl OpenNote {
+    /// Mark the note dirty: the buffer is ahead of the disk.
+    fn touch(&mut self) {
+        self.dirty = true;
+        self.save = NoteSave::Unsaved;
+    }
+
+    /// Set the tags from the comma-separated Details field.
+    pub fn set_tags_text(&mut self, text: &str) {
+        let tags: Vec<serde_yaml::Value> = text
+            .split(',')
+            .map(str::trim)
+            .filter(|tag| !tag.is_empty())
+            .map(|tag| serde_yaml::Value::String(tag.to_string()))
+            .collect();
+        if tags.is_empty() {
+            self.note.frontmatter.remove("tags");
+        } else {
+            self.note
+                .frontmatter
+                .set("tags", serde_yaml::Value::Sequence(tags));
+        }
+        self.touch();
+    }
+
+    /// Attach a map to the note.
+    pub fn add_map(&mut self, map: &str) {
+        let mut maps = self.note.frontmatter.maps();
+        if !maps.iter().any(|existing| existing == map) {
+            maps.push(map.to_string());
+        }
+        set_string_list(&mut self.note, "maps", &maps);
+        self.touch();
+    }
+
+    /// Remove a map attachment.
+    pub fn remove_map(&mut self, map: &str) {
+        let maps: Vec<String> = self
+            .note
+            .frontmatter
+            .maps()
+            .into_iter()
+            .filter(|existing| existing != map)
+            .collect();
+        set_string_list(&mut self.note, "maps", &maps);
+        self.touch();
+    }
+
+    /// Attach a character to the note.
+    pub fn add_character(&mut self, character: &str) {
+        let mut characters = self.note.frontmatter.characters();
+        if !characters.iter().any(|existing| existing == character) {
+            characters.push(character.to_string());
+        }
+        set_string_list(&mut self.note, "characters", &characters);
+        self.touch();
+    }
+
+    /// Remove a character attachment.
+    pub fn remove_character(&mut self, character: &str) {
+        let characters: Vec<String> = self
+            .note
+            .frontmatter
+            .characters()
+            .into_iter()
+            .filter(|existing| existing != character)
+            .collect();
+        set_string_list(&mut self.note, "characters", &characters);
+        self.touch();
+    }
+
     /// The note's tags, as the Details field edits them.
     pub fn tags_text(&self) -> String {
         self.note.frontmatter.tags().join(", ")
@@ -380,80 +451,36 @@ impl HomeState {
 
     /// Set the tags from the comma-separated Details field.
     pub fn note_set_tags(&mut self, text: &str) {
-        let tags: Vec<serde_yaml::Value> = text
-            .split(',')
-            .map(str::trim)
-            .filter(|tag| !tag.is_empty())
-            .map(|tag| serde_yaml::Value::String(tag.to_string()))
-            .collect();
         if let Some(open) = self.open_note.as_mut() {
-            if tags.is_empty() {
-                open.note.frontmatter.remove("tags");
-            } else {
-                open.note
-                    .frontmatter
-                    .set("tags", serde_yaml::Value::Sequence(tags));
-            }
-            open.dirty = true;
-            open.save = NoteSave::Unsaved;
+            open.set_tags_text(text);
         }
     }
 
     /// Attach a map to the note.
     pub fn note_add_map(&mut self, map: &str) {
         if let Some(open) = self.open_note.as_mut() {
-            let mut maps = open.note.frontmatter.maps();
-            if !maps.iter().any(|existing| existing == map) {
-                maps.push(map.to_string());
-            }
-            set_string_list(&mut open.note, "maps", &maps);
-            open.dirty = true;
-            open.save = NoteSave::Unsaved;
+            open.add_map(map);
         }
     }
 
     /// Attach a character to the note.
     pub fn note_add_character(&mut self, character: &str) {
         if let Some(open) = self.open_note.as_mut() {
-            let mut characters = open.note.frontmatter.characters();
-            if !characters.iter().any(|existing| existing == character) {
-                characters.push(character.to_string());
-            }
-            set_string_list(&mut open.note, "characters", &characters);
-            open.dirty = true;
-            open.save = NoteSave::Unsaved;
+            open.add_character(character);
         }
     }
 
     /// Remove a map attachment.
     pub fn note_remove_map(&mut self, map: &str) {
         if let Some(open) = self.open_note.as_mut() {
-            let maps: Vec<String> = open
-                .note
-                .frontmatter
-                .maps()
-                .into_iter()
-                .filter(|existing| existing != map)
-                .collect();
-            set_string_list(&mut open.note, "maps", &maps);
-            open.dirty = true;
-            open.save = NoteSave::Unsaved;
+            open.remove_map(map);
         }
     }
 
     /// Remove a character attachment.
     pub fn note_remove_character(&mut self, character: &str) {
         if let Some(open) = self.open_note.as_mut() {
-            let characters: Vec<String> = open
-                .note
-                .frontmatter
-                .characters()
-                .into_iter()
-                .filter(|existing| existing != character)
-                .collect();
-            set_string_list(&mut open.note, "characters", &characters);
-            open.dirty = true;
-            open.save = NoteSave::Unsaved;
+            open.remove_character(character);
         }
     }
 
@@ -482,6 +509,12 @@ impl HomeState {
         };
         if !store.campaign_root().is_dir() {
             open.save = NoteSave::FolderGone;
+            return false;
+        }
+        // A note deleted while it was open is not overwritten back into
+        // existence; the window and the tab both say it is gone.
+        if !open.path.is_file() {
+            open.save = NoteSave::Deleted;
             return false;
         }
         open.save = NoteSave::Saving;
@@ -676,6 +709,27 @@ mod tests {
 
     fn refresh(app: &mut crate::App) {
         app.refresh_home();
+    }
+
+    #[test]
+    fn a_deleted_note_is_reported_and_never_recreated() {
+        let (mut app, temp) = home("deleted");
+        write_note(&temp, "Keep.md", "# Keep\n");
+        refresh(&mut app);
+        app.home_open_note(0).unwrap();
+        app.home_note_set_body("text that must not resurrect the file\n");
+        std::fs::remove_file(temp.path().join("Tomb/notes/Keep.md")).unwrap();
+        assert!(!app.home_save_note());
+        assert_eq!(app.home().unwrap().note().unwrap().save, NoteSave::Deleted);
+        assert!(
+            !temp.path().join("Tomb/notes/Keep.md").exists(),
+            "the checked save did not bring the file back"
+        );
+        assert_eq!(
+            app.home().unwrap().note().unwrap().note.body,
+            "text that must not resurrect the file\n",
+            "the buffer is kept"
+        );
     }
 
     #[test]

@@ -7,7 +7,7 @@
 //! I, Escape), because the screen keeps one focus handle and moves a group
 //! between the list, the tabs and the cards.
 
-use super::note::note_updated;
+use super::note_surface::note_updated;
 use super::*;
 use crate::{CampaignForm, HomeFocus, HomeSection, PathRequest, PathTarget};
 use std::path::{Path, PathBuf};
@@ -966,10 +966,10 @@ impl DmView {
         }
 
         let inputs = self.text_inputs(cx);
-        // The note body is a multi-line field, not one of the single-line
-        // inputs above. A focused field owns every printable key, or `q`
-        // would quit the app in the middle of a sentence.
-        let note_body = self.note_body_input.clone();
+        // The note surface owns its own fields; a focused field owns every
+        // printable key, or `q` would quit the app in the middle of a
+        // sentence.
+        let note_surface = self.note_surface.clone();
         let content_scroll = self.home_scroll.clone();
         let campaign_scroll = self.home_campaign_scroll.clone();
         let model = self.model.clone();
@@ -980,11 +980,9 @@ impl DmView {
                     .presentation()
                     .focus_handle()
                     .is_focused(window)
-            }) || note_body
-                .read(cx)
-                .presentation()
-                .focus_handle()
-                .is_focused(window);
+            }) || note_surface
+                .as_ref()
+                .is_some_and(|surface| surface.read(cx).typing(window, cx));
             let event = event.clone();
             model.update(cx, |model, cx| {
                 let before = model
@@ -4507,7 +4505,7 @@ impl DmView {
                 crate::NoteMode::Reader => "home.note.hint.read",
                 crate::NoteMode::Editor => "home.note.hint.edit",
             };
-            let save = super::note::save_key_label();
+            let save = super::note_surface::save_key_label();
             return div()
                 .h(px(32.0))
                 .flex_shrink_0()

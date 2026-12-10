@@ -947,6 +947,7 @@
     "home.note.save.unsaved": "Unsaved",
     "home.note.save.failed": "Save failed: {reason}",
     "home.note.save.readonly": "This campaign's notes folder is read-only",
+    "home.note.save.deleted": "This note was deleted",
     "home.note.save.changed": "This note changed on disk",
     "home.note.save.folder_gone": "The campaign folder is gone; the text is still here.",
     "home.note.title.placeholder": "Untitled note",

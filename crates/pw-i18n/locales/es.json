@@ -947,6 +947,7 @@
     "home.note.save.unsaved": "Sin guardar",
     "home.note.save.failed": "No se pudo guardar: {reason}",
     "home.note.save.readonly": "La carpeta de notas de esta campaña es de solo lectura",
+    "home.note.save.deleted": "Esta nota se eliminó",
     "home.note.save.changed": "Esta nota cambió en el disco",
     "home.note.save.folder_gone": "La carpeta de la campaña desapareció; el texto sigue aquí.",
     "home.note.title.placeholder": "Nota sin título",

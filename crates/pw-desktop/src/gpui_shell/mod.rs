@@ -618,6 +618,7 @@ mod home;
 mod input;
 mod measure;
 mod model;
+mod note_window;
 mod placement;
 mod platform;
 mod player;

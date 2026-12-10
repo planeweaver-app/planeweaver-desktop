@@ -947,6 +947,7 @@
     "home.note.save.unsaved": "未保存",
     "home.note.save.failed": "保存失败：{reason}",
     "home.note.save.readonly": "此战役的笔记文件夹是只读的",
+    "home.note.save.deleted": "此笔记已被删除",
     "home.note.save.changed": "此笔记在磁盘上已改变",
     "home.note.save.folder_gone": "战役文件夹已消失；文本仍在这里。",
     "home.note.title.placeholder": "无标题笔记",

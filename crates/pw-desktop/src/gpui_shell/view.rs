@@ -1,7 +1,6 @@
 //! The DM's window: the view state, the inputs it owns and its frame.
 
 use super::*;
-use gpui_kit::base::text::TextViewState;
 
 // ---------------------------------------------------------------------------
 // The DM's window
@@ -103,26 +102,16 @@ pub(crate) struct DmView {
     pub(crate) character_amount_input: Entity<InputState>,
     /// The character's free-form notes, which are multi-line.
     pub(crate) character_notes_input: Entity<TextareaState>,
-    /// The note editor's title, tags and Markdown body.
-    pub(crate) note_title_input: Entity<InputState>,
-    pub(crate) note_tags_input: Entity<InputState>,
-    pub(crate) note_body_input: Entity<TextareaState>,
-    /// The note whose draft the inputs currently hold.
-    pub(crate) note_loaded: Option<uuid::Uuid>,
+    /// The note reader and editor, shared with a real OS window.
+    pub(crate) note_surface: Option<Entity<super::home::note_surface::NoteSurface>>,
+    /// The note the surface was created for.
+    pub(crate) note_surface_note: Option<uuid::Uuid>,
     /// The autosave generation: a newer edit cancels the older timer.
     pub(crate) note_generation: u64,
     /// A failed write stops the automatic retry until an explicit action.
     pub(crate) note_autosave_stopped: bool,
-    /// Whether the Details panel is open.
-    pub(crate) note_details_open: bool,
     /// Whether the floating note window fills the app window.
     pub(crate) note_maximized: bool,
-    /// Whether the note window's outline column is showing.
-    pub(crate) note_outline_open: bool,
-    /// The reader's parsed Markdown, kept so the outline can scroll it.
-    pub(crate) note_reader_state: Option<Entity<TextViewState>>,
-    /// The note id and render source that state was parsed from.
-    pub(crate) note_reader_key: Option<(uuid::Uuid, String)>,
     /// The typed amount the Combat section's damage, heal and rest controls
     /// use. It is editor state, not saved in the character file.
     pub(crate) character_amount: String,
@@ -254,17 +243,6 @@ impl DmView {
         let character_field_input = cx.new(|cx| InputState::new(window, cx));
         let character_amount_input = cx.new(|cx| InputState::new(window, cx).placeholder("0"));
         let character_notes_input = cx.new(|cx| TextareaState::new(window, cx).default_value(""));
-        let note_title_input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(pw_i18n::t("home.note.title.placeholder"))
-        });
-        let note_tags_input = cx.new(|cx| {
-            InputState::new(window, cx)
-                .placeholder(pw_i18n::t("home.note.details.tags.placeholder"))
-        });
-        let note_body_input = cx.new(|cx| {
-            TextareaState::new(window, cx).placeholder(pw_i18n::t("home.note.body.placeholder"))
-        });
-
         let mut subs = Vec::new();
         let form_name_model = model.clone();
         subs.push(cx.subscribe(
@@ -579,63 +557,6 @@ impl DmView {
                 cx.notify();
             },
         ));
-        let note_title_model = model.clone();
-        subs.push(cx.subscribe(
-            &note_title_input,
-            move |this, state, event: &InputEvent, cx| match event {
-                InputEvent::Change => {
-                    let text = state.read(cx).value().to_string();
-                    note_title_model.update(cx, |model, cx| {
-                        model.app.home_note_set_title(&text);
-                        cx.notify();
-                    });
-                    this.schedule_note_save(cx);
-                }
-                InputEvent::PressEnter { .. } | InputEvent::Blur => {
-                    note_title_model.update(cx, |model, cx| {
-                        model.app.home_save_note();
-                        cx.notify();
-                    });
-                }
-                _ => {}
-            },
-        ));
-        let note_tags_model = model.clone();
-        subs.push(cx.subscribe(
-            &note_tags_input,
-            move |this, state, event: &InputEvent, cx| match event {
-                InputEvent::Change => {
-                    let text = state.read(cx).value().to_string();
-                    note_tags_model.update(cx, |model, cx| {
-                        model.app.home_note_set_tags(&text);
-                        cx.notify();
-                    });
-                    this.schedule_note_save(cx);
-                }
-                InputEvent::PressEnter { .. } | InputEvent::Blur => {
-                    note_tags_model.update(cx, |model, cx| {
-                        model.app.home_save_note();
-                        cx.notify();
-                    });
-                }
-                _ => {}
-            },
-        ));
-        let note_body_model = model.clone();
-        subs.push(cx.subscribe(
-            &note_body_input,
-            move |this, state, event: &InputEvent, cx| {
-                if !matches!(event, InputEvent::Change) {
-                    return;
-                }
-                let text = state.read(cx).value().to_string();
-                note_body_model.update(cx, |model, cx| {
-                    model.app.home_note_set_body(&text);
-                    cx.notify();
-                });
-                this.schedule_note_save(cx);
-            },
-        ));
         let observed = cx.observe(&model, |_, _, cx| cx.notify());
         let map_epoch = model.read(cx).map_epoch;
         let renderer = Renderer::new(device, queue, wgpu::TextureFormat::Rgba8Unorm)
@@ -694,17 +615,11 @@ impl DmView {
             character_field_target: None,
             character_amount_input,
             character_notes_input,
-            note_title_input,
-            note_tags_input,
-            note_body_input,
-            note_loaded: None,
+            note_surface: None,
+            note_surface_note: None,
             note_generation: 0,
             note_autosave_stopped: false,
-            note_details_open: false,
             note_maximized: false,
-            note_outline_open: true,
-            note_reader_state: None,
-            note_reader_key: None,
             character_amount: String::new(),
             map_epoch,
             label_input,
@@ -780,8 +695,6 @@ impl DmView {
             self.library_folder_input.clone(),
             self.character_field_input.clone(),
             self.character_amount_input.clone(),
-            self.note_title_input.clone(),
-            self.note_tags_input.clone(),
         ];
         // The colour pickers own a hex field of their own. Without it here,
         // typing a colour would switch tools on every hex digit: `3` is a

@@ -1316,6 +1316,17 @@ impl App {
         }
     }
 
+    /// Re-read the open campaign's notes after another window saved one.
+    ///
+    /// The list, the excerpt and the index a reader resolves links against
+    /// are the start screen's; a note written in its own OS window must not
+    /// leave them behind.
+    pub fn refresh_note_index(&mut self) {
+        if let Some(home) = self.home.as_mut() {
+            home.refresh_note_index();
+        }
+    }
+
     /// Switch the Notes tab between the list and the preview grid.
     pub fn home_toggle_note_view(&mut self) {
         if let Some(home) = self.home.as_mut() {
