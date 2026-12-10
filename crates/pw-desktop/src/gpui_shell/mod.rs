@@ -445,6 +445,19 @@ pub fn run(args: Args) -> Result<(), String> {
                 let title = view.read(cx).model.read(cx).app.title();
                 window.set_window_title(&title);
                 window.focus(&focus, cx);
+                // A dirty note is written before the window goes away. A save
+                // the disk refused keeps the window up, with the note still in
+                // front and the reason on its status row.
+                let close_model = model_for_dm.clone();
+                window.on_window_should_close(cx, move |_window, cx| {
+                    let mut allowed = true;
+                    close_model.update(cx, |model, _| {
+                        if model.app.home().is_some_and(HomeState::note_dirty) {
+                            allowed = model.app.home_close_note();
+                        }
+                    });
+                    allowed
+                });
                 view
             });
             let (dm_handle, _dm_view) = match opened {

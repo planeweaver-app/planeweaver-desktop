@@ -668,6 +668,101 @@ mod tests {
     }
 
     #[test]
+    fn escape_leaves_the_editor_for_the_reader_and_then_closes_the_note() {
+        let (mut app, temp) = home("escape");
+        write_note(&temp, "Keep.md", "# Keep\n");
+        refresh(&mut app);
+        let index = app
+            .home()
+            .unwrap()
+            .notes()
+            .iter()
+            .position(|entry| entry.note.title == "Keep")
+            .unwrap();
+        app.home_open_note(index).unwrap();
+        app.home_note_mode(NoteMode::Editor);
+        app.home_note_set_body("typed in the editor\n");
+        app.handle_key(crate::Key::Escape);
+        assert_eq!(
+            app.home().unwrap().note().unwrap().mode,
+            NoteMode::Reader,
+            "the first Escape returns to the reader"
+        );
+        assert!(
+            std::fs::read_to_string(temp.path().join("Tomb/notes/Keep.md"))
+                .unwrap()
+                .contains("typed in the editor")
+        );
+        app.handle_key(crate::Key::Escape);
+        assert!(app.home().unwrap().note().is_none(), "the second closes it");
+        assert!(app.home().unwrap().is_campaign_open());
+        app.handle_key(crate::Key::Escape);
+        assert!(
+            !app.home().unwrap().is_campaign_open(),
+            "the third closes the campaign"
+        );
+    }
+
+    #[test]
+    fn closing_the_campaign_flushes_a_dirty_note() {
+        let (mut app, temp) = home("close-flush");
+        write_note(&temp, "Keep.md", "# Keep\n");
+        refresh(&mut app);
+        app.home_open_note(0).unwrap();
+        app.home_note_set_body("written before closing\n");
+        app.home_close_campaign();
+        assert!(!app.home().unwrap().is_campaign_open());
+        assert!(
+            std::fs::read_to_string(temp.path().join("Tomb/notes/Keep.md"))
+                .unwrap()
+                .contains("written before closing")
+        );
+    }
+
+    #[test]
+    fn a_close_whose_save_fails_keeps_the_note_and_the_campaign_open() {
+        use std::os::unix::fs::PermissionsExt;
+        let (mut app, temp) = home("close-fail");
+        write_note(&temp, "Keep.md", "# Keep\n");
+        refresh(&mut app);
+        app.home_open_note(0).unwrap();
+        app.home_note_set_body("kept in memory\n");
+        let notes = temp.path().join("Tomb/notes");
+        let mut permissions = std::fs::metadata(&notes).unwrap().permissions();
+        permissions.set_mode(0o555);
+        std::fs::set_permissions(&notes, permissions).unwrap();
+        assert!(!app.home_close_note());
+        assert!(app.home().unwrap().note().is_some(), "the note stays open");
+        app.home_close_campaign();
+        assert!(
+            app.home().unwrap().is_campaign_open(),
+            "the campaign stays too"
+        );
+        assert_eq!(
+            app.home().unwrap().note().unwrap().note.body,
+            "kept in memory\n"
+        );
+        let mut permissions = std::fs::metadata(&notes).unwrap().permissions();
+        permissions.set_mode(0o755);
+        std::fs::set_permissions(&notes, permissions).unwrap();
+    }
+
+    #[test]
+    fn quitting_flushes_the_note_first() {
+        let (mut app, temp) = home("quit-flush");
+        write_note(&temp, "Keep.md", "# Keep\n");
+        refresh(&mut app);
+        app.home_open_note(0).unwrap();
+        app.home_note_set_body("before quitting\n");
+        assert!(app.handle_key(crate::Key::Q), "Q asks to quit");
+        assert!(
+            std::fs::read_to_string(temp.path().join("Tomb/notes/Keep.md"))
+                .unwrap()
+                .contains("before quitting")
+        );
+    }
+
+    #[test]
     fn the_notes_view_is_remembered_in_the_preference_file() {
         let (mut app, temp) = home("view");
         let path = temp.path().join("notes.json");

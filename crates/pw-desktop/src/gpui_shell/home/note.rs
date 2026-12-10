@@ -26,71 +26,125 @@ enum NoteCommand {
 }
 
 impl DmView {
-    /// The 32 px breadcrumb that replaces the campaign header while a note is
-    /// open.
-    pub(crate) fn home_note_breadcrumb(&self, cx: &mut Context<Self>) -> AnyElement {
-        let theme = cx.theme().clone();
-        let model = self.model.clone();
-        let back = Button::new("pw-note-back")
-            .ghost()
-            .h(px(28.0))
-            .icon(
-                Icon::default()
-                    .path("icons/arrow-left.svg")
-                    .w(px(14.0))
-                    .h(px(14.0)),
-            )
-            .label(pw_i18n::t("home.note.read.back"))
-            .tooltip(pw_i18n::t("home.note.read.back"))
-            .accessibility_label(pw_i18n::t("home.note.read.back"))
-            .on_click(move |_, _, cx| {
-                model.update(cx, |model, cx| {
-                    model.app.home_close_note();
-                    cx.notify();
-                });
-            });
-        let campaign = self
+    /// The floating note window: the reader or the editor in a panel over the
+    /// start screen.
+    ///
+    /// The list, the tabs and the rail stay where they were; the panel is not
+    /// a modal, so the campaign is still the screen underneath. Maximize
+    /// fills the app window and restore returns to the floating rectangle.
+    pub(crate) fn home_note_window(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let Some(open) = self
             .model
             .read(cx)
             .app
             .home()
-            .and_then(HomeState::opened_campaign)
-            .map(|campaign| campaign.name.clone())
-            .unwrap_or_default();
-        div()
-            .h(px(32.0))
+            .and_then(HomeState::note)
+            .cloned()
+        else {
+            // A note closed from the keyboard (Escape) never passes through a
+            // close button, so the panel's own state is reset here.
+            self.note_loaded = None;
+            self.note_maximized = false;
+            return div().into_any_element();
+        };
+        let theme = cx.theme().clone();
+        let viewport = window.viewport_size();
+        let (left, top, width, height) = note_window_rect(
+            viewport.width.as_f32(),
+            viewport.height.as_f32(),
+            self.note_maximized,
+        );
+        let title = open.note.title.clone();
+        let view = cx.entity();
+        let maximize_icon = if self.note_maximized {
+            "icons/minimize-2.svg"
+        } else {
+            "icons/maximize-2.svg"
+        };
+        let maximize_label = if self.note_maximized {
+            pw_i18n::t("home.note.window.restore")
+        } else {
+            pw_i18n::t("home.note.window.maximize")
+        };
+        let close_model = self.model.clone();
+        let close_label = pw_i18n::t("home.note.window.close");
+        let title_bar = div()
+            .h(px(40.0))
             .flex_shrink_0()
             .flex()
             .items_center()
             .gap(px(8.0))
-            .child(back)
+            .px(px(12.0))
+            .border_b_1()
+            .border_color(theme.border)
+            .child(
+                Icon::default()
+                    .path("icons/notebook-text.svg")
+                    .w(px(14.0))
+                    .h(px(14.0))
+                    .text_color(theme.muted_foreground),
+            )
             .child(
                 div()
-                    .flex()
-                    .items_center()
-                    .gap(px(6.0))
+                    .flex_1()
                     .min_w_0()
-                    .text_size(px(12.0))
-                    .text_color(theme.muted_foreground)
-                    .child(campaign)
-                    .child(" / ")
-                    .child(pw_i18n::t("home.section.notes"))
-                    .child(" / ")
-                    .child(
-                        div()
-                            .text_color(theme.foreground)
-                            .font_weight(FontWeight::MEDIUM)
-                            .truncate()
-                            .child(
-                                self.model
-                                    .read(cx)
-                                    .app
-                                    .home()
-                                    .map(HomeState::note_title)
-                                    .unwrap_or_default(),
-                            ),
-                    ),
+                    .text_size(px(13.0))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(theme.foreground)
+                    .truncate()
+                    .child(title),
             )
+            .child(
+                Button::new("pw-note-window-maximize")
+                    .ghost()
+                    .w(px(28.0))
+                    .h(px(28.0))
+                    .icon(Icon::default().path(maximize_icon).w(px(14.0)).h(px(14.0)))
+                    .tooltip(maximize_label)
+                    .accessibility_label(maximize_label)
+                    .on_click(move |_, _, cx| {
+                        view.update(cx, |view, cx| {
+                            view.note_maximized = !view.note_maximized;
+                            cx.notify();
+                        });
+                    }),
+            )
+            .child(
+                Button::new("pw-note-window-close")
+                    .ghost()
+                    .w(px(28.0))
+                    .h(px(28.0))
+                    .icon(Icon::default().path("icons/x.svg").w(px(15.0)).h(px(15.0)))
+                    .tooltip(close_label)
+                    .accessibility_label(close_label)
+                    .on_click(move |_, _, cx| {
+                        close_model.update(cx, |model, cx| {
+                            model.app.home_close_note();
+                            cx.notify();
+                        });
+                    }),
+            );
+        div()
+            .id("pw-note-window")
+            .absolute()
+            .left(px(left))
+            .top(px(top))
+            .w(px(width))
+            .h(px(height))
+            .occlude()
+            .flex()
+            .flex_col()
+            .rounded(px(12.0))
+            .bg(theme.popover)
+            .border_1()
+            .border_color(theme.border)
+            .shadow_lg()
+            .child(title_bar)
+            .child(self.home_note_surface(window, cx))
             .into_any_element()
     }
 
@@ -133,14 +187,11 @@ impl DmView {
             .into_any_element()
     }
 
-    fn note_card(&self, children: Vec<AnyElement>, cx: &App) -> AnyElement {
+    /// The reader's or editor's content, without the window chrome: the
+    /// floating panel owns the surface, the border and the shadow.
+    fn note_card(&self, children: Vec<AnyElement>) -> AnyElement {
         div()
             .size_full()
-            .rounded(px(12.0))
-            .bg(cx.theme().popover)
-            .border_1()
-            .border_color(cx.theme().border)
-            .shadow_sm()
             .flex()
             .flex_col()
             .min_h_0()
@@ -314,7 +365,7 @@ impl DmView {
             }
             children.push(rows.into_any_element());
         }
-        self.note_card(children, cx)
+        self.note_card(children)
     }
 
     fn note_editor(
@@ -453,7 +504,7 @@ impl DmView {
                     cx.stop_propagation();
                 }
             })
-            .child(self.note_card(children, cx))
+            .child(self.note_card(children))
             .into_any_element()
     }
 
@@ -987,6 +1038,22 @@ pub(super) fn note_updated(path: &std::path::Path) -> String {
     format!("{year:04}-{month:02}-{day:02}")
 }
 
+/// The floating note window's rectangle inside an app window.
+///
+/// It is 760 x 520, centred, with at least 48 px of the app window visible
+/// around it on each axis; a smaller window shrinks it rather than letting it
+/// hang off the edge. Maximized it is the app window exactly.
+pub(crate) fn note_window_rect(width: f32, height: f32, maximized: bool) -> (f32, f32, f32, f32) {
+    if maximized {
+        return (0.0, 0.0, width, height);
+    }
+    let panel_width = 760.0_f32.min((width - 96.0).max(360.0));
+    let panel_height = 520.0_f32.min((height - 96.0).max(240.0));
+    let left = ((width - panel_width) / 2.0).max(0.0);
+    let top = ((height - panel_height) / 2.0).max(0.0);
+    (left, top, panel_width, panel_height)
+}
+
 /// Howard Hinnant's days-from-civil inverse, for the reader's absolute date.
 fn civil_from_days(days: i64) -> (i64, u32, u32) {
     let z = days + 719_468;
@@ -1006,18 +1073,32 @@ mod tests {
     use super::*;
 
     #[::core::prelude::v1::test]
-    fn the_note_surface_fits_the_minimum_and_the_design_window() {
-        // docs/notes-editor.md §2.2: 1000 − 248 rail − 48 padding = 704 wide;
-        // 620 − 60 top bar − 32 hint − 36 padding − 32 breadcrumb − 16 gap −
-        // 36 tabs − 16 gap = 392 high.
-        let minimum_width = 1000.0 - 248.0 - 2.0 * 24.0;
-        let minimum_height = 620.0 - 60.0 - 32.0 - 2.0 * 18.0 - 32.0 - 16.0 - 36.0 - 16.0;
-        assert_eq!(minimum_width, 704.0);
-        assert_eq!(minimum_height, 392.0);
-        let design_width = 1280.0 - 248.0 - 2.0 * 24.0;
-        let design_height = 720.0 - 60.0 - 32.0 - 2.0 * 18.0 - 32.0 - 16.0 - 36.0 - 16.0;
-        assert_eq!(design_width, 984.0);
-        assert_eq!(design_height, 492.0);
+    fn the_floating_window_fits_the_minimum_and_the_design_window() {
+        // The tab underneath keeps its own width: 1000 − 248 rail − 48
+        // padding = 704; the note itself floats at 760 x 520 over it.
+        let tab_width = 1000.0 - 248.0 - 2.0 * 24.0;
+        assert_eq!(tab_width, 704.0);
+
+        let (left, top, width, height) = note_window_rect(1000.0, 620.0, false);
+        assert_eq!((width, height), (760.0, 520.0));
+        assert!(left >= 48.0 && top >= 48.0);
+        assert!(left + width <= 1000.0 - 48.0);
+        assert!(top + height <= 620.0 - 48.0);
+
+        let (left, top, width, height) = note_window_rect(1280.0, 720.0, false);
+        assert_eq!((width, height), (760.0, 520.0));
+        assert_eq!((left, top), (260.0, 100.0));
+
+        assert_eq!(
+            note_window_rect(1000.0, 620.0, true),
+            (0.0, 0.0, 1000.0, 620.0)
+        );
+
+        // A window smaller than the design still contains the panel, and the
+        // panel never grows past the space it has.
+        let (left, top, width, height) = note_window_rect(800.0, 500.0, false);
+        assert!(width <= 800.0 - 96.0 + 0.5 && height <= 500.0 - 96.0 + 0.5);
+        assert!(left + width <= 800.0 && top + height <= 500.0);
     }
 
     #[::core::prelude::v1::test]

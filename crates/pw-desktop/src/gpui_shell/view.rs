@@ -114,6 +114,8 @@ pub(crate) struct DmView {
     pub(crate) note_autosave_stopped: bool,
     /// Whether the Details panel is open.
     pub(crate) note_details_open: bool,
+    /// Whether the floating note window fills the app window.
+    pub(crate) note_maximized: bool,
     /// The typed amount the Combat section's damage, heal and rest controls
     /// use. It is editor state, not saved in the character file.
     pub(crate) character_amount: String,
@@ -692,6 +694,7 @@ impl DmView {
             note_generation: 0,
             note_autosave_stopped: false,
             note_details_open: false,
+            note_maximized: false,
             character_amount: String::new(),
             map_epoch,
             label_input,

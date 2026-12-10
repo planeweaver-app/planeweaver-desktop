@@ -139,7 +139,14 @@ impl App {
     }
 
     /// Close the open campaign and show the list on its own.
+    ///
+    /// A note in front is flushed first; a save the disk refused keeps both
+    /// the note and the campaign open, so the text is never dropped by a
+    /// close.
     pub fn home_close_campaign(&mut self) {
+        if !self.home_close_note() {
+            return;
+        }
         if let Some(home) = self.home.as_mut() {
             home.close_campaign();
             home.notice = None;
@@ -1068,7 +1075,19 @@ impl App {
             return false;
         };
         match code {
-            Key::Q => return true,
+            // A dirty note is flushed before the app goes away; a save that
+            // fails keeps the window up so the text is not lost.
+            Key::Q => {
+                if note_open && !self.home_close_note() {
+                    return false;
+                }
+                return true;
+            }
+            // The note is in front of the screen: Escape leaves the editor for
+            // the reader, and the reader for the list, before the campaign.
+            Key::Escape if note_open => {
+                self.home_escape_note();
+            }
             Key::Escape => {
                 if campaign_open {
                     self.home_close_campaign();
@@ -1076,6 +1095,10 @@ impl App {
                     return true;
                 }
             }
+            // The screen behind a floating note does not move: its list, tabs
+            // and rail keep the state they had when the note opened.
+            Key::Tab | Key::ArrowLeft | Key::ArrowUp | Key::ArrowRight | Key::ArrowDown
+                if note_open => {}
             Key::Tab => self.home_focus_next(false),
             Key::ArrowLeft | Key::ArrowUp | Key::ArrowRight | Key::ArrowDown => {
                 let backwards = matches!(code, Key::ArrowLeft | Key::ArrowUp);
@@ -1263,6 +1286,26 @@ impl App {
     /// Leave the note, flushing a pending save.
     pub fn home_close_note(&mut self) -> bool {
         self.home.as_mut().is_some_and(HomeState::close_note)
+    }
+
+    /// Escape while a note is in front.
+    ///
+    /// The editor returns to the reader (flushing what was typed), and the
+    /// reader closes the note. A save the disk refused keeps the note open.
+    pub fn home_escape_note(&mut self) {
+        let editing = self
+            .home
+            .as_ref()
+            .and_then(HomeState::note)
+            .is_some_and(|note| note.mode == super::NoteMode::Editor);
+        if editing {
+            if let Some(home) = self.home.as_mut() {
+                let _ = home.save_note();
+                home.set_note_mode(super::NoteMode::Reader);
+            }
+        } else {
+            let _ = self.home_close_note();
+        }
     }
 
     /// Switch the Notes tab between the list and the preview grid.

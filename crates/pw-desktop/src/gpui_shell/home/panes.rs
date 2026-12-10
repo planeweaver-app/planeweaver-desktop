@@ -155,8 +155,6 @@ struct HomeSnapshot {
     recent_campaigns: Vec<RecentCampaignLine>,
     /// Maps with the newest changes across the library, newest first.
     recent_maps: Vec<RecentMapLine>,
-    /// Whether the Notes tab has a note open.
-    note_open: bool,
     /// Whether the Notes tab shows rows or preview cards.
     note_view: NoteView,
     /// The note the list is pointing at.
@@ -746,7 +744,6 @@ impl DmView {
                 all_maps_collapsed: home.all_maps_collapsed,
                 collapsed: home.collapsed_categories.clone(),
                 new_category_open: home.new_category_open,
-                note_open: home.is_note_open(),
                 note_view: home.note_view(),
                 note_selection: home.note_selection(),
                 note_errors: home
@@ -810,8 +807,9 @@ impl DmView {
             .flex_1()
             .min_h_0()
             .child(self.home_sidebar(&snapshot, cx))
-            .child(self.home_main(&snapshot, window, cx));
+            .child(self.home_main(&snapshot, cx));
 
+        let note_window = self.home_note_window(window, cx);
         let mut root = div()
             .size_full()
             .flex()
@@ -821,7 +819,8 @@ impl DmView {
             .track_focus(&self.focus)
             .child(self.home_top_bar(&snapshot, cx))
             .child(body)
-            .child(self.home_hint(&snapshot, cx));
+            .child(self.home_hint(&snapshot, cx))
+            .child(note_window);
 
         // Focus follows the modal, not every frame: a field the DM clicked
         // keeps the keyboard until the modal changes.
@@ -953,6 +952,10 @@ impl DmView {
         }
 
         let inputs = self.text_inputs(cx);
+        // The note body is a multi-line field, not one of the single-line
+        // inputs above. A focused field owns every printable key, or `q`
+        // would quit the app in the middle of a sentence.
+        let note_body = self.note_body_input.clone();
         let content_scroll = self.home_scroll.clone();
         let campaign_scroll = self.home_campaign_scroll.clone();
         let model = self.model.clone();
@@ -963,7 +966,11 @@ impl DmView {
                     .presentation()
                     .focus_handle()
                     .is_focused(window)
-            });
+            }) || note_body
+                .read(cx)
+                .presentation()
+                .focus_handle()
+                .is_focused(window);
             let event = event.clone();
             model.update(cx, |model, cx| {
                 let before = model
@@ -1632,12 +1639,7 @@ impl DmView {
     }
 
     /// The open campaign, or the way into one.
-    fn home_main(
-        &mut self,
-        snapshot: &HomeSnapshot,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    fn home_main(&mut self, snapshot: &HomeSnapshot, cx: &mut Context<Self>) -> AnyElement {
         let mut main = div()
             .flex_1()
             .min_w_0()
@@ -1666,27 +1668,22 @@ impl DmView {
                 );
             }
             Some(opened) => {
-                if snapshot.note_open {
-                    main = main.child(self.home_note_breadcrumb(cx));
-                } else {
-                    main = main.child(self.home_campaign_header(opened, cx));
-                    if let Some(notice) = &snapshot.notice {
-                        main = main.child(home_status_line("pw-home-notice", notice, true, cx));
-                    }
-                    if let Some(error) = &snapshot.error {
-                        main = main.child(home_status_line("pw-home-error", error, false, cx));
-                    }
+                // The note floats over this screen; the campaign header, the
+                // tabs and the section stay exactly where they were, so the
+                // list is still there when the note closes.
+                main = main.child(self.home_campaign_header(opened, cx));
+                if let Some(notice) = &snapshot.notice {
+                    main = main.child(home_status_line("pw-home-notice", notice, true, cx));
+                }
+                if let Some(error) = &snapshot.error {
+                    main = main.child(home_status_line("pw-home-error", error, false, cx));
                 }
                 main = main.child(self.home_tabs(snapshot, cx));
-                if snapshot.note_open {
-                    main = main.child(self.home_note_surface(window, cx));
-                } else {
-                    main = match snapshot.section {
-                        HomeSection::Maps => main.child(self.home_maps(snapshot, cx)),
-                        HomeSection::Characters => main.child(self.home_characters(snapshot, cx)),
-                        HomeSection::Notes => main.child(self.home_notes(snapshot, cx)),
-                    };
-                }
+                main = match snapshot.section {
+                    HomeSection::Maps => main.child(self.home_maps(snapshot, cx)),
+                    HomeSection::Characters => main.child(self.home_characters(snapshot, cx)),
+                    HomeSection::Notes => main.child(self.home_notes(snapshot, cx)),
+                };
             }
         }
         main.into_any_element()
