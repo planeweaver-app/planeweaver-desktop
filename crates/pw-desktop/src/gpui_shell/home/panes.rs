@@ -3882,6 +3882,17 @@ impl DmView {
         // The breadcrumb is the file manager's title: where the highlighted
         // row lives, not the whole tree repeated as a root row.
         let breadcrumb = self.home_note_breadcrumb(snapshot, cx);
+        // The header and the breadcrumb stay put; the list below them is the
+        // one scroll region, exactly as the Maps and Characters tabs keep
+        // their header above the grid.
+        let mut column = div()
+            .flex()
+            .flex_col()
+            .gap(px(10.0))
+            .flex_1()
+            .min_h_0()
+            .child(header)
+            .child(breadcrumb);
         let mut list = div()
             .id("pw-home-notes-scroll")
             .flex_1()
@@ -3890,9 +3901,7 @@ impl DmView {
             .track_scroll(&self.home_scroll)
             .flex()
             .flex_col()
-            .gap(px(10.0))
-            .child(header)
-            .child(breadcrumb);
+            .gap(px(10.0));
         if let Some(error) = &snapshot.note_folder_error {
             list = list.child(panel_status(StatusTone::Error, error.clone(), cx));
         }
@@ -3913,7 +3922,7 @@ impl DmView {
             NoteView::List => self.home_note_list(snapshot, cx),
             NoteView::Grid => self.home_note_grid(snapshot, cx),
         };
-        list.child(body).into_any_element()
+        column.child(list.child(body)).into_any_element()
     }
 
     /// The path of the highlighted Notes row: `Notes / lore / npcs`.
