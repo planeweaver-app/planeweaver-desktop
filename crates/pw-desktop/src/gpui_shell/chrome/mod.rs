@@ -57,8 +57,8 @@ pub(crate) const HINT_MAX_WIDTH: f32 = 360.0;
 
 /// The brush's preview row, shape pair and whole-map button.
 const BRUSH_HEIGHT: f32 = RAIL_PAD * 2.0 + 44.0 + 8.0 + 32.0 + 8.0 + 32.0;
-/// The Measure tool's line/circle pair and its show-to-players toggle.
-const MEASURE_HEIGHT: f32 = RAIL_PAD * 2.0 + 32.0 + 8.0 + 32.0;
+/// The Measure tool's line/circle/cone tiles and its show-to-players toggle.
+const MEASURE_HEIGHT: f32 = RAIL_PAD * 2.0 + 44.0 + 8.0 + 32.0;
 
 const PANEL_WIDTH: f32 = 380.0;
 const PANEL_INSET: f32 = 16.0;

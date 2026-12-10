@@ -42,19 +42,47 @@ impl DmView {
         let (sx, sy) = (start.x / scale, start.y / scale);
         let (ex, ey) = (end.x / scale, end.y / scale);
         let radius = (ex - sx).hypot(ey - sy);
-        let circle = measurement.mode == crate::MeasureMode::Circle;
+        let mode = measurement.mode;
+        let circle = mode == crate::MeasureMode::Circle;
+        let cone = mode == crate::MeasureMode::Cone;
         let text = if circle {
             format!("r {distance}")
         } else {
             distance
         };
 
+        // A cone's two far corners and its sampled arc, in the overlay's
+        // logical pixels. The map points are projected first so the shape
+        // turns and zooms with the map, exactly like the line and circle.
+        let (mut left, mut right) = (None, None);
+        let mut arc: Vec<(f32, f32)> = Vec::new();
+        if cone {
+            let corners = measurement.cone_arc();
+            for (point, corner) in [(corners.0, &mut left), (corners.1, &mut right)] {
+                let screen = projection.map_to_screen(point);
+                *corner = Some((screen.x / scale, screen.y / scale));
+            }
+            arc = measurement
+                .cone_arc_points(pw_viewer::CONE_ARC_SEGMENTS)
+                .into_iter()
+                .map(|point| {
+                    let screen = projection.map_to_screen(point);
+                    (screen.x / scale, screen.y / scale)
+                })
+                .collect();
+        }
+
         let (label_width, label_height) = (150.0, 24.0);
         let (logical_width, logical_height) = model.last_logical;
-        // The line's label sits beside its midpoint; the circle's sits at
-        // the rim. Both are kept inside the window.
+        // The line's label sits beside its midpoint, the circle's at the
+        // rim, and the cone's along its axis; every one is kept inside the
+        // window.
         let (label_x, label_y) = if circle {
             (sx + radius + 10.0, sy - label_height * 0.5)
+        } else if cone {
+            let anchor_x = sx + (ex - sx) * 0.45;
+            let anchor_y = sy + (ey - sy) * 0.45;
+            (anchor_x + 10.0, anchor_y - label_height * 0.5)
         } else {
             ((sx + ex) * 0.5 + 10.0, (sy + ey) * 0.5 - label_height * 0.5)
         };
@@ -69,14 +97,36 @@ impl DmView {
                 if circle {
                     paint_ring(window, sx, sy, radius, 5.0, halo);
                     paint_ring(window, sx, sy, radius, 2.0, light);
+                } else if let (true, Some(left), Some(right)) = (cone, left, right) {
+                    for (width, color) in [(5.0, halo), (2.0, light)] {
+                        paint_line(window, sx, sy, left.0, left.1, width, color);
+                        paint_line(window, sx, sy, right.0, right.1, width, color);
+                        paint_polyline(window, &arc, width, color);
+                    }
                 } else {
                     paint_line(window, sx, sy, ex, ey, 5.0, halo);
                     paint_line(window, sx, sy, ex, ey, 2.0, light);
                 }
-                paint_dot(window, sx, sy, halo);
-                paint_dot(window, ex, ey, halo);
-                paint_dot(window, sx, sy, light);
-                paint_dot(window, ex, ey, light);
+                let dots: Vec<(f32, f32)> = if cone {
+                    let mut dots = vec![(sx, sy)];
+                    if let Some(left) = left {
+                        dots.push(left);
+                    }
+                    if let Some(right) = right {
+                        dots.push(right);
+                    }
+                    dots
+                } else if circle {
+                    vec![(sx, sy)]
+                } else {
+                    vec![(sx, sy), (ex, ey)]
+                };
+                for (x, y) in dots.iter().copied() {
+                    paint_dot(window, x, y, halo);
+                }
+                for (x, y) in dots {
+                    paint_dot(window, x, y, light);
+                }
             },
         )
         .absolute()
@@ -129,6 +179,20 @@ fn paint_line(window: &mut Window, sx: f32, sy: f32, ex: f32, ey: f32, width: f3
     let mut path = PathBuilder::stroke(px(width));
     path.move_to(point(px(sx), px(sy)));
     path.line_to(point(px(ex), px(ey)));
+    if let Ok(path) = path.build() {
+        window.paint_path(path, color);
+    }
+}
+
+fn paint_polyline(window: &mut Window, points: &[(f32, f32)], width: f32, color: Rgba) {
+    let Some((first, rest)) = points.split_first() else {
+        return;
+    };
+    let mut path = PathBuilder::stroke(px(width));
+    path.move_to(point(px(first.0), px(first.1)));
+    for (x, y) in rest {
+        path.line_to(point(px(*x), px(*y)));
+    }
     if let Ok(path) = path.build() {
         window.paint_path(path, color);
     }

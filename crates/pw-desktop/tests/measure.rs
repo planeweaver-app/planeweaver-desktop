@@ -86,6 +86,91 @@ fn the_line_reports_its_length_and_the_circle_its_radius() {
 }
 
 #[test]
+fn a_cone_starts_at_the_first_click_and_labels_feet_and_squares() {
+    use pw_core::brush::BrushMode;
+
+    let mut app = app();
+    app.set_tool(Tool::Measure);
+    app.set_measure_mode(MeasureMode::Cone);
+    app.cursor = Some(Point::new(350.0, 350.0));
+    app.begin_tool();
+    // Three 70-pixel squares to the right.
+    app.update_measure(Point::new(560.0, 350.0));
+    app.end_measure();
+
+    let cone = app.measurement().expect("a cone");
+    assert_eq!(cone.mode, MeasureMode::Cone);
+    assert_eq!(cone.apex(), Point::new(350.0, 350.0));
+    assert_eq!(cone.text(MeasureUnit::Feet, 70.0), "15.0 ft \u{b7} 3.0 sq");
+    assert_eq!(
+        app.measurement_text().as_deref(),
+        Some("15.0 ft \u{b7} 3.0 sq"),
+        "the chrome reads the model's own label"
+    );
+    // The arc is 53 degrees wide at the drag's distance, and the hit test
+    // is the shape, not its box.
+    let (left, right) = cone.cone_arc();
+    let opening = (right.y - cone.start.y).atan2(right.x - cone.start.x)
+        - (left.y - cone.start.y).atan2(left.x - cone.start.x);
+    assert!(
+        (opening.to_degrees() - 53.0).abs() < 1e-3,
+        "the cone opens 53 degrees, got {}",
+        opening.to_degrees()
+    );
+    assert!(cone.cone_contains(Point::new(450.0, 370.0)));
+    assert!(!cone.cone_contains(Point::new(450.0, 430.0)));
+
+    // The three modes are one selection: switching re-reads the same ends,
+    // and switching back keeps them. Nothing here is a document edit.
+    let revision = app.document.revision.counter;
+    let save_due = app.save_due;
+    app.set_measure_mode(MeasureMode::Line);
+    assert_eq!(
+        app.measurement_text().as_deref(),
+        Some("15.0 ft"),
+        "the line reads the same drag without squares"
+    );
+    app.set_measure_mode(MeasureMode::Cone);
+    assert_eq!(
+        app.measurement().map(|measurement| measurement.end),
+        Some(Point::new(560.0, 350.0))
+    );
+    assert_eq!(app.document.revision.counter, revision);
+    assert_eq!(app.save_due, save_due);
+
+    // A cone in hand does not become an undo step, and Ctrl+Z still takes
+    // back the fog stroke that came before it.
+    let depth = app.undo_depth();
+    app.set_tool(Tool::Reveal);
+    app.cursor = Some(Point::new(350.0, 500.0));
+    app.begin_stroke(BrushMode::Reveal);
+    app.paint_to(Point::new(350.0, 500.0));
+    app.end_stroke();
+    app.set_tool(Tool::Measure);
+    app.set_measure_mode(MeasureMode::Cone);
+    app.cursor = Some(Point::new(350.0, 350.0));
+    app.begin_tool();
+    app.update_measure(Point::new(560.0, 350.0));
+    app.end_measure();
+    assert_eq!(
+        app.undo_depth(),
+        depth + 1,
+        "the stroke is the one new step"
+    );
+    app.modifiers = pw_desktop::Modifiers {
+        control: true,
+        ..pw_desktop::Modifiers::default()
+    };
+    app.handle_key(pw_desktop::Key::Z);
+    app.modifiers = pw_desktop::Modifiers::default();
+    assert_eq!(app.undo_depth(), depth, "the stroke was undone");
+    assert!(
+        app.measurement().is_some(),
+        "the cone is view state and survives an undo"
+    );
+}
+
+#[test]
 fn the_measurement_is_not_a_document_edit_and_is_gone_when_the_tool_changes() {
     let mut app = app();
     let revision = app.document.revision.counter;

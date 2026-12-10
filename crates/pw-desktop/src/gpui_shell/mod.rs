@@ -39,8 +39,8 @@
 //! The deck wears gpui-kit's own light and dark themes, dark by default, and
 //! Settings offers the pair. Collapsed, the dock keeps all seven tools as
 //! icons with their keycaps and folds only the names away; a toggle widens it
-//! in place to the named rows. The brush panel and the Measure mode pair sit
-//! under it and belong to the tool in hand. The map library, token gallery
+//! in place to the named rows. The brush panel and the Measure mode tiles sit
+//! under it, or beside a compact dock, and belong to the tool in hand. The map library, token gallery
 //! and settings are right-hand sheets over the shared `App` state; Share is a
 //! dropdown under its control, because it is a short, transient decision and
 //! not a place the DM works in.
@@ -67,7 +67,7 @@
 //!   smaller resolution that map would recommend. It is scaffolding, not a
 //!   map feature.
 //! * `PLANEWEAVER_GPUI_STEPS` runs driver steps (`tool NAME`, `brush RADIUS
-//!   circle|square`, a one-segment paint, `measure line|circle`, undo, save)
+//!   circle|square`, a one-segment paint, `measure line|circle|cone`, undo, save)
 //!   through the same [`App`] methods the pointer and keys call, then quits.
 //!   `PLANEWEAVER_GPUI_STEPS_KEEP=1` leaves the window open on that state,
 //!   which is how a screenshot of a driven state is taken.

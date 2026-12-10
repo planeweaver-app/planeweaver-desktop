@@ -26,6 +26,7 @@
     "chrome.identity.back.tooltip": "返回战役",
     "chrome.identity.meta": "{width} × {height} · 迷雾 {fog}",
     "chrome.measure.circle": "圆形",
+    "chrome.measure.cone": "锥形",
     "chrome.measure.line": "直线",
     "chrome.measure.share.button": "显示给玩家",
     "chrome.measure.share.label": "向玩家显示测量",

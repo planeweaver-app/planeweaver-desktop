@@ -26,6 +26,7 @@
     "chrome.identity.back.tooltip": "Volver a las campañas",
     "chrome.identity.meta": "{width} × {height} · niebla {fog}",
     "chrome.measure.circle": "Círculo",
+    "chrome.measure.cone": "Cono",
     "chrome.measure.line": "Línea",
     "chrome.measure.share.button": "Mostrar a jugadores",
     "chrome.measure.share.label": "Mostrar la medición a los jugadores",

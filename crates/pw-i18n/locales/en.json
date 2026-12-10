@@ -26,6 +26,7 @@
     "chrome.identity.back.tooltip": "Back to campaigns",
     "chrome.identity.meta": "{width} × {height} · fog {fog}",
     "chrome.measure.circle": "Circle",
+    "chrome.measure.cone": "Cone",
     "chrome.measure.line": "Line",
     "chrome.measure.share.button": "Show to players",
     "chrome.measure.share.label": "Show measurement to players",

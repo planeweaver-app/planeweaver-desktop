@@ -369,7 +369,7 @@ impl DmView {
             .into_any_element()
     }
 
-    /// The Measure tool's line/circle choice, under the dock.
+    /// The Measure tool's line, circle and cone choice, under or beside the dock.
     pub(crate) fn measure_panel(&self, model: &Entity<Model>, cx: &App) -> AnyElement {
         let (tool, mode, shared) = {
             let model = model.read(cx);
@@ -401,20 +401,40 @@ impl DmView {
                 pw_i18n::t("chrome.measure.circle"),
                 "icons/circle-dashed.svg",
             ),
+            (
+                2,
+                MeasureMode::Cone,
+                pw_i18n::t("chrome.measure.cone"),
+                "icons/cone.svg",
+            ),
         ] {
             let selected = mode == candidate;
             let model_for_click = model.clone();
+            // Three modes share the card's 216 px, so each is a small
+            // vertical tile: an icon over its word, both legible at a third
+            // of the row. The held one is the primary, as everywhere else.
             let mut button = Button::new(("pw-measure-mode", index))
                 .w_full()
-                .h(px(32.0))
+                .h(px(44.0))
                 .flex_1()
                 .selected(selected)
-                .icon(Icon::default().path(icon).text_color(if selected {
-                    cx.theme().primary_foreground
-                } else {
-                    cx.theme().muted_foreground
-                }))
-                .child(chrome_text(label))
+                .icon(
+                    Icon::default()
+                        .path(icon)
+                        .w(px(15.0))
+                        .h(px(15.0))
+                        .text_color(if selected {
+                            cx.theme().primary_foreground
+                        } else {
+                            cx.theme().muted_foreground
+                        }),
+                )
+                .child(
+                    div()
+                        .text_size(px(11.0))
+                        .line_height(relative(1.0))
+                        .child(label),
+                )
                 .on_click(move |_, _, cx| {
                     model_for_click.update(cx, |model, cx| {
                         model.app.set_measure_mode(candidate);

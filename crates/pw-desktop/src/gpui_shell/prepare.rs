@@ -426,11 +426,12 @@ pub(crate) fn prepare_app(args: Args) -> crate::App {
 
     // The shared-measure proof: a measurement drawn through the real tool
     // path, with the option on, so the players' picture carries the same
-    // line or circle the DM sees.
+    // line, circle or cone the DM sees.
     if let Ok(value) = std::env::var("PLANEWEAVER_GPUI_SHARE_MEASURE") {
         let parts: Vec<&str> = value.split(',').map(str::trim).collect();
         let mode = match parts.first().copied() {
             Some("circle") => MeasureMode::Circle,
+            Some("cone") => MeasureMode::Cone,
             _ => MeasureMode::Line,
         };
         let numbers: Vec<f32> = parts

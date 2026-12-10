@@ -345,6 +345,7 @@ pub(crate) fn parse_steps(value: &str) -> Vec<Step> {
                     let mode = match rest.split_whitespace().next() {
                         Some("line") => Some(MeasureMode::Line),
                         Some("circle") => Some(MeasureMode::Circle),
+                        Some("cone") => Some(MeasureMode::Cone),
                         _ => None,
                     };
                     let numbers = numbers(rest);
