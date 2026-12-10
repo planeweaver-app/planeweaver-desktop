@@ -555,3 +555,79 @@ fn decode_presentation(
     let buffer = ImageBuffer::<ImageRgba<u8>, Vec<u8>>::from_raw(width, height, bgra)?;
     Some(Arc::new(RenderImage::new(vec![Frame::new(buffer)])))
 }
+
+#[cfg(test)]
+mod presentation_tests {
+    use super::decode_presentation;
+    use pw_store::media::MediaKind;
+    use std::path::PathBuf;
+
+    /// A directory that cleans itself up.
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new(name: &str) -> Self {
+            let path = std::env::temp_dir().join(format!(
+                "planeweaver-presentation-{}-{name}",
+                std::process::id()
+            ));
+            let _ = std::fs::remove_dir_all(&path);
+            std::fs::create_dir_all(&path).unwrap();
+            Self(path)
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn an_animated_gif_keeps_its_frames_and_a_still_is_one_frame() {
+        let directory = TempDir::new("frames");
+        let gif = directory.0.join("trap.gif");
+        let file = std::fs::File::create(&gif).unwrap();
+        let mut encoder = image::codecs::gif::GifEncoder::new(file);
+        for index in 0..3 {
+            let image = image::RgbaImage::from_pixel(6, 4, image::Rgba([index * 40, 20, 200, 255]));
+            encoder
+                .encode_frame(image::Frame::from_parts(
+                    image,
+                    0,
+                    0,
+                    image::Delay::from_numer_denom_ms(80, 1),
+                ))
+                .unwrap();
+        }
+        drop(encoder);
+        let frames = decode_presentation(&gif, MediaKind::Animation).expect("the gif");
+        assert_eq!(frames.frame_count(), 3, "the animation is not flattened");
+        assert!(
+            std::time::Duration::from(frames.delay(0)).as_millis() >= 70,
+            "the frame's own delay survives"
+        );
+
+        let still = directory.0.join("altar.png");
+        image::RgbaImage::from_pixel(2, 2, image::Rgba([200, 10, 30, 255]))
+            .save(&still)
+            .unwrap();
+        let frames = decode_presentation(&still, MediaKind::Image).expect("the still");
+        assert_eq!(frames.frame_count(), 1);
+        let pixel = &frames.as_bytes(0).unwrap()[0..4];
+        assert_eq!(
+            pixel,
+            &[30, 10, 200, 255],
+            "a still arrives in the BGRA order the atlas expects"
+        );
+    }
+
+    #[test]
+    fn a_file_that_is_not_a_picture_is_none() {
+        let directory = TempDir::new("broken");
+        let broken = directory.0.join("broken.png");
+        std::fs::write(&broken, b"not a picture").unwrap();
+        assert!(decode_presentation(&broken, MediaKind::Image).is_none());
+        assert!(decode_presentation(&broken, MediaKind::Animation).is_none());
+    }
+}
