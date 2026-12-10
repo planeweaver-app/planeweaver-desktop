@@ -235,6 +235,7 @@ impl Model {
             last_bounds: None,
         };
         model.configure_share(cx);
+        model.seed_proof_toasts(cx);
         model.start_scenario(cx);
         model.start_open_hook(cx);
         model

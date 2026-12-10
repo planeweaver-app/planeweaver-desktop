@@ -56,7 +56,10 @@ mod notes_view;
 mod path;
 mod screen;
 
-pub use icon::{clear_icon, has_icon, icon_path, set_icon};
+pub use icon::{
+    campaign_icon_preset, clear_icon, has_icon, icon_path, set_icon, set_icon_from_bytes,
+    CampaignIconPreset, CAMPAIGN_ICON_PRESETS,
+};
 
 pub use character::{
     CharacterNotesBlockView, CharacterRow, CharacterSave, CharacterTarget, Coin, OpenCharacter,
@@ -153,6 +156,10 @@ pub enum HomeMenu {
     Campaign { index: usize },
     /// One map card's menu.
     Map { row: HomeRow },
+    /// One character row's menu.
+    Character { index: usize },
+    /// One note row's menu.
+    Note { index: usize },
 }
 
 /// What the start screen is asking the DM to confirm.
@@ -176,6 +183,12 @@ pub enum HomeConfirm {
     },
     /// Delete one character file after a confirmation.
     DeleteCharacter { id: uuid::Uuid, name: String },
+    /// Move one note's file to the campaign's notes trash.
+    DeleteNote {
+        campaign: PathBuf,
+        relative_path: String,
+        title: String,
+    },
 }
 
 impl HomeConfirm {
@@ -187,7 +200,9 @@ impl HomeConfirm {
     /// The campaign the confirmation acts on.
     pub fn campaign(&self) -> &Path {
         match self {
-            Self::DeleteMap { campaign, .. } | Self::DeleteCampaign { campaign, .. } => campaign,
+            Self::DeleteMap { campaign, .. }
+            | Self::DeleteCampaign { campaign, .. }
+            | Self::DeleteNote { campaign, .. } => campaign,
             Self::DeleteCharacter { .. } => Path::new(""),
         }
     }
@@ -200,11 +215,21 @@ impl HomeConfirm {
         }
     }
 
+    /// The note a note delete acts on, when this is one.
+    pub fn note_relative_path(&self) -> Option<&str> {
+        match self {
+            Self::DeleteNote { relative_path, .. } => Some(relative_path),
+            _ => None,
+        }
+    }
+
     /// The map a map delete acts on, when this is one.
     pub fn map_path(&self) -> Option<&Path> {
         match self {
             Self::DeleteMap { path, .. } => Some(path),
-            Self::DeleteCampaign { .. } | Self::DeleteCharacter { .. } => None,
+            Self::DeleteCampaign { .. }
+            | Self::DeleteCharacter { .. }
+            | Self::DeleteNote { .. } => None,
         }
     }
 
@@ -212,7 +237,7 @@ impl HomeConfirm {
     pub fn typed(&self) -> &str {
         match self {
             Self::DeleteCampaign { typed, .. } => typed,
-            Self::DeleteMap { .. } | Self::DeleteCharacter { .. } => "",
+            Self::DeleteMap { .. } | Self::DeleteCharacter { .. } | Self::DeleteNote { .. } => "",
         }
     }
 
@@ -231,7 +256,7 @@ impl HomeConfirm {
     pub fn typed_matches(&self) -> bool {
         match self {
             Self::DeleteCampaign { name, typed, .. } => typed.trim() == name,
-            Self::DeleteMap { .. } | Self::DeleteCharacter { .. } => true,
+            Self::DeleteMap { .. } | Self::DeleteCharacter { .. } | Self::DeleteNote { .. } => true,
         }
     }
 }
@@ -265,6 +290,26 @@ pub struct CampaignRename {
     /// What the DM has typed.
     pub name: String,
     /// The last validation or filesystem error, shown in the form.
+    pub error: Option<String>,
+}
+
+/// Which list an item rename belongs to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RenameTarget {
+    Character,
+    Note,
+}
+
+/// The inline rename form for a character or a note.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ItemRename {
+    pub target: RenameTarget,
+    /// The item's place in `characters()` or `notes()`.
+    pub index: usize,
+    /// Its path under `notes/`, for a note.
+    pub relative_path: String,
+    /// What the DM has typed.
+    pub name: String,
     pub error: Option<String>,
 }
 
@@ -386,6 +431,12 @@ pub struct HomeState {
     pub confirm: Option<HomeConfirm>,
     /// The rename form's draft, when it is in front.
     pub rename: Option<CampaignRename>,
+    /// The character or note rename form, when it is in front.
+    pub item_rename: Option<ItemRename>,
+    /// The campaign whose icon dialog is in front.
+    pub icon_picker: Option<usize>,
+    /// Why the last preset could not be written, inside the dialog.
+    pub icon_picker_error: Option<String>,
     /// The campaign whose directory the last scan could not find.
     ///
     /// It is kept instead of silently closing the campaign: the screen names
@@ -467,6 +518,9 @@ impl HomeState {
             menu_at: None,
             confirm: None,
             rename: None,
+            item_rename: None,
+            icon_picker: None,
+            icon_picker_error: None,
             missing_campaign: None,
             action: 0,
             next_path_id: 0,
@@ -675,6 +729,9 @@ impl HomeState {
         self.menu_at = None;
         self.confirm = None;
         self.rename = None;
+        self.item_rename = None;
+        self.icon_picker = None;
+        self.icon_picker_error = None;
         self.campaign_selection = index;
         self.reset_category_view();
         if changed {
@@ -706,6 +763,9 @@ impl HomeState {
         self.menu_at = None;
         self.confirm = None;
         self.rename = None;
+        self.item_rename = None;
+        self.icon_picker = None;
+        self.icon_picker_error = None;
         self.rows.clear();
         self.characters.clear();
         self.notes.clear();
@@ -900,6 +960,7 @@ impl HomeState {
         self.menu_at = at;
         self.confirm = None;
         self.rename = None;
+        self.item_rename = None;
         true
     }
 
@@ -921,6 +982,7 @@ impl HomeState {
         self.menu_at = at;
         self.confirm = None;
         self.rename = None;
+        self.item_rename = None;
         true
     }
 
@@ -959,6 +1021,7 @@ impl HomeState {
         self.menu = None;
         self.menu_at = None;
         self.rename = None;
+        self.item_rename = None;
         self.error = None;
         true
     }
@@ -976,6 +1039,7 @@ impl HomeState {
         self.menu = None;
         self.menu_at = None;
         self.rename = None;
+        self.item_rename = None;
         self.error = None;
         true
     }
@@ -1007,6 +1071,134 @@ impl HomeState {
         self.menu = None;
         self.menu_at = None;
         self.confirm = None;
+        self.item_rename = None;
+        self.error = None;
+        true
+    }
+
+    /// Open the icon dialog for one campaign.
+    pub fn open_icon_picker(&mut self, index: usize) -> bool {
+        if index >= self.index.campaigns.len() {
+            return false;
+        }
+        self.icon_picker = Some(index);
+        self.icon_picker_error = None;
+        self.menu = None;
+        self.menu_at = None;
+        self.confirm = None;
+        self.rename = None;
+        self.item_rename = None;
+        true
+    }
+
+    /// Open one character's menu under the pointer.
+    pub fn open_character_menu_at(&mut self, index: usize, at: (f32, f32)) -> bool {
+        if index >= self.characters.len() {
+            return false;
+        }
+        self.menu = Some(HomeMenu::Character { index });
+        self.menu_at = Some(at);
+        self.confirm = None;
+        self.rename = None;
+        self.item_rename = None;
+        true
+    }
+
+    /// Open one note's menu under the pointer.
+    pub fn open_note_menu_at(&mut self, index: usize, at: (f32, f32)) -> bool {
+        if index >= self.notes.len() {
+            return false;
+        }
+        self.menu = Some(HomeMenu::Note { index });
+        self.menu_at = Some(at);
+        self.confirm = None;
+        self.rename = None;
+        self.item_rename = None;
+        true
+    }
+
+    /// Open the rename form for a character or a note.
+    pub fn open_item_rename(&mut self, target: RenameTarget, index: usize) -> bool {
+        let (name, relative_path) = match target {
+            RenameTarget::Character => {
+                let Some(entry) = self.characters.get(index) else {
+                    return false;
+                };
+                (entry.character.name().to_string(), String::new())
+            }
+            RenameTarget::Note => {
+                let Some(entry) = self.notes.get(index) else {
+                    return false;
+                };
+                (entry.note.title.clone(), entry.relative_path.clone())
+            }
+        };
+        self.item_rename = Some(ItemRename {
+            target,
+            index,
+            relative_path,
+            name,
+            error: None,
+        });
+        self.menu = None;
+        self.menu_at = None;
+        self.confirm = None;
+        self.rename = None;
+        self.error = None;
+        true
+    }
+
+    /// Apply the character or note rename in front.
+    pub fn submit_item_rename(&mut self) -> Result<String, String> {
+        let Some(rename) = self.item_rename.clone() else {
+            return Err("no rename is in front".to_string());
+        };
+        let name = rename.name.trim().to_string();
+        let result = match rename.target {
+            RenameTarget::Character => self
+                .rename_character(rename.index, &name)
+                .map(|()| pw_i18n::t_args("home.character.renamed", &[("name", &name)])),
+            RenameTarget::Note => self.rename_note(rename.index, &name),
+        };
+        match &result {
+            Ok(_) => {
+                self.item_rename = None;
+                self.error = None;
+            }
+            Err(error) => {
+                if let Some(form) = self.item_rename.as_mut() {
+                    form.error = Some(error.clone());
+                }
+            }
+        }
+        result
+    }
+
+    /// Record what the item rename field holds.
+    pub fn set_item_rename_name(&mut self, name: &str) {
+        if let Some(rename) = self.item_rename.as_mut() {
+            rename.name = name.to_string();
+            rename.error = None;
+        }
+    }
+
+    /// Ask to delete one note, gated on a confirmation.
+    pub fn open_delete_note_confirm(&mut self, index: usize) -> bool {
+        let Some(campaign) = self.opened_campaign().cloned() else {
+            return false;
+        };
+        let Some(entry) = self.notes.get(index) else {
+            return false;
+        };
+        self.confirm = Some(HomeConfirm::DeleteNote {
+            campaign: campaign.path.clone(),
+            relative_path: entry.relative_path.clone(),
+            title: entry.note.title.clone(),
+        });
+        self.menu = None;
+        self.menu_at = None;
+        self.rename = None;
+        self.item_rename = None;
         self.error = None;
         true
     }
@@ -1080,6 +1272,8 @@ impl HomeState {
         self.form_open
             || self.confirm.is_some()
             || self.rename.is_some()
+            || self.item_rename.is_some()
+            || self.icon_picker.is_some()
             || self.path.as_ref().is_some_and(PathRequest::is_unavailable)
     }
 
@@ -1338,7 +1532,14 @@ impl HomeState {
     /// Closing the fallback keeps the form underneath exactly as it was:
     /// cancelling a folder choice must not throw away the name already typed.
     pub fn close_modal(&mut self) {
-        if self.confirm.take().is_some() || self.rename.take().is_some() {
+        if self.confirm.take().is_some()
+            || self.rename.take().is_some()
+            || self.item_rename.take().is_some()
+        {
+            return;
+        }
+        if self.icon_picker.take().is_some() {
+            self.icon_picker_error = None;
             return;
         }
         if self.menu.take().is_some() {
@@ -1627,6 +1828,9 @@ mod tests {
             menu_at: None,
             confirm: None,
             rename: None,
+            item_rename: None,
+            icon_picker: None,
+            icon_picker_error: None,
             missing_campaign: None,
             action: 0,
             next_path_id: 0,

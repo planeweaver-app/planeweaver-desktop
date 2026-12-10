@@ -23,7 +23,6 @@ use pw_store::library::Campaign;
 /// the sentence itself says what happened.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ToastSeverity {
-    Info,
     Success,
     Warning,
     Error,
@@ -33,7 +32,7 @@ impl ToastSeverity {
     /// How long the toast stays when nothing points at it.
     fn lifetime(self) -> Duration {
         match self {
-            Self::Info | Self::Success => Duration::from_secs(6),
+            Self::Success => Duration::from_secs(6),
             Self::Warning => Duration::from_secs(9),
             Self::Error => Duration::from_secs(12),
         }
@@ -41,7 +40,6 @@ impl ToastSeverity {
 
     fn icon(self) -> &'static str {
         match self {
-            Self::Info => "icons/info.svg",
             Self::Success => "icons/circle-check.svg",
             Self::Warning => "icons/triangle-alert.svg",
             Self::Error => "icons/circle-x.svg",
@@ -67,6 +65,9 @@ pub(crate) enum ToastAction {
         folder: Option<String>,
     },
 }
+
+/// One notice waiting to become a toast: its severity, sentence and action.
+type PendingToast = (ToastSeverity, String, Option<(String, ToastAction)>);
 
 /// One toast on the stack.
 #[derive(Debug, Clone)]
@@ -230,6 +231,54 @@ impl Model {
         cx.notify();
     }
 
+    /// Put the proof stack on screen for a screenshot.
+    ///
+    /// Off unless asked for. The three severities and an Undo are on the
+    /// picture so the proof shows the states the surface can take, not only
+    /// the empty one.
+    pub(crate) fn seed_proof_toasts(&mut self, cx: &mut Context<Self>) {
+        if !std::env::var("PLANEWEAVER_GPUI_TOAST").is_ok_and(|value| value != "0") {
+            return;
+        }
+        let undo = self
+            .app
+            .home()
+            .and_then(|home| home.notes().first())
+            .map(|entry| {
+                (
+                    pw_i18n::t("toast.undo").to_string(),
+                    ToastAction::MoveNoteBack {
+                        relative_path: entry.relative_path.clone(),
+                        folder: None,
+                    },
+                )
+            });
+        self.toast(
+            ToastSeverity::Success,
+            pw_i18n::t_args(
+                "home.note.folder.deleted",
+                &[("name", "lore"), ("count", "3")],
+            ),
+            undo,
+            cx,
+        );
+        self.toast(
+            ToastSeverity::Warning,
+            pw_i18n::t("chrome.share.sharing_now").to_string(),
+            None,
+            cx,
+        );
+        self.toast(
+            ToastSeverity::Error,
+            pw_i18n::t_args(
+                "home.error.category",
+                &[("reason", "the folder is not empty")],
+            ),
+            None,
+            cx,
+        );
+    }
+
     /// Move every notice a screen or panel has just left into the stack.
     ///
     /// The fields stay the single place an operation reports to, so `pw-app`
@@ -237,7 +286,7 @@ impl Model {
     /// one-way: once the sentence is a toast, the field is empty and cannot
     /// reappear on a later frame.
     pub(crate) fn drain_notices(&mut self, cx: &mut Context<Self>) {
-        let mut pending: Vec<(ToastSeverity, String, Option<(String, ToastAction)>)> = Vec::new();
+        let mut pending: Vec<PendingToast> = Vec::new();
         if let Some(home) = self.app.home_mut() {
             if let Some(message) = home.notice.take() {
                 let action = home
@@ -415,7 +464,6 @@ mod tests {
     #[::core::prelude::v1::test]
     fn a_success_outlives_a_warning_less_than_a_failure() {
         assert!(ToastSeverity::Success.lifetime() < ToastSeverity::Warning.lifetime());
-        assert!(ToastSeverity::Info.lifetime() <= ToastSeverity::Success.lifetime());
         assert!(ToastSeverity::Warning.lifetime() < ToastSeverity::Error.lifetime());
     }
 
@@ -428,7 +476,7 @@ mod tests {
             "the same sentence does not stack twice"
         );
         for index in 0..5 {
-            stack.push(ToastSeverity::Info, format!("message {index}"), None);
+            stack.push(ToastSeverity::Success, format!("message {index}"), None);
         }
         assert_eq!(stack.items.len(), 4);
         assert_eq!(stack.items.last().unwrap().message, "message 4");

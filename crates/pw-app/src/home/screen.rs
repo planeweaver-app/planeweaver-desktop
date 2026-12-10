@@ -367,6 +367,8 @@ impl App {
             return Err(self.home_fail(pw_i18n::t_args("home.error.icon", &[("reason", &reason)])));
         }
         if let Some(home) = self.home.as_mut() {
+            home.icon_picker = None;
+            home.icon_picker_error = None;
             home.notice = Some(pw_i18n::t_args(
                 "home.notice.icon_set",
                 &[("name", &campaign.name)],
@@ -376,6 +378,57 @@ impl App {
             home.refresh();
         }
         Ok(campaign.name)
+    }
+
+    /// Open a campaign's icon dialog.
+    pub fn home_open_icon_picker(&mut self, index: usize) -> bool {
+        self.home
+            .as_mut()
+            .is_some_and(|home| home.open_icon_picker(index))
+    }
+
+    /// Store one of the shipped presets as a campaign's icon.
+    ///
+    /// A preset that will not decode is reported inside the dialog and the
+    /// dialog stays open; nothing is written and no other tile is affected.
+    pub fn home_choose_icon_preset(&mut self, id: &str) -> Result<(), String> {
+        let Some(index) = self.home.as_ref().and_then(|home| home.icon_picker) else {
+            return Err(pw_i18n::t("home.error.campaign_gone").to_string());
+        };
+        let Some(campaign) = self
+            .home
+            .as_ref()
+            .and_then(|home| home.campaigns().get(index))
+            .cloned()
+        else {
+            return Err(pw_i18n::t("home.error.campaign_gone").to_string());
+        };
+        let Some(preset) = super::campaign_icon_preset(id) else {
+            let message = pw_i18n::t("home.error.icon_preset").to_string();
+            if let Some(home) = self.home.as_mut() {
+                home.icon_picker_error = Some(message.clone());
+            }
+            return Err(message);
+        };
+        if let Err(reason) = super::icon::set_icon_from_bytes(&campaign, preset.bytes) {
+            let message = pw_i18n::t_args("home.error.icon", &[("reason", &reason)]);
+            if let Some(home) = self.home.as_mut() {
+                home.icon_picker_error = Some(message.clone());
+            }
+            return Err(message);
+        }
+        if let Some(home) = self.home.as_mut() {
+            home.icon_picker = None;
+            home.icon_picker_error = None;
+            home.notice = Some(pw_i18n::t_args(
+                "home.notice.icon_set",
+                &[("name", &campaign.name)],
+            ));
+            home.notice_action = None;
+            home.error = None;
+            home.refresh();
+        }
+        Ok(())
     }
 
     /// Remove one campaign's icon.
@@ -498,6 +551,44 @@ impl App {
             .is_some_and(|home| home.open_map_menu(row))
     }
 
+    /// Open one character's menu under the pointer.
+    pub fn home_open_character_menu_at(&mut self, index: usize, at: (f32, f32)) -> bool {
+        self.home
+            .as_mut()
+            .is_some_and(|home| home.open_character_menu_at(index, at))
+    }
+
+    /// Open one note's menu under the pointer.
+    pub fn home_open_note_menu_at(&mut self, index: usize, at: (f32, f32)) -> bool {
+        self.home
+            .as_mut()
+            .is_some_and(|home| home.open_note_menu_at(index, at))
+    }
+
+    /// Open a character's or a note's rename form.
+    pub fn home_open_item_rename(&mut self, target: super::RenameTarget, index: usize) -> bool {
+        self.home
+            .as_mut()
+            .is_some_and(|home| home.open_item_rename(target, index))
+    }
+
+    /// Record what the item rename field holds.
+    pub fn home_set_item_rename_name(&mut self, name: &str) {
+        if let Some(home) = self.home.as_mut() {
+            home.set_item_rename_name(name);
+        }
+    }
+
+    /// Apply the item rename in front.
+    pub fn home_submit_item_rename(&mut self) -> Result<(), String> {
+        let result = self
+            .home
+            .as_mut()
+            .ok_or("the start screen is not showing")?
+            .submit_item_rename();
+        self.finish_home_action(result)
+    }
+
     /// Open one map card's overflow menu under the pointer.
     pub fn home_open_map_menu_at(&mut self, row: HomeRow, at: (f32, f32)) -> bool {
         self.home
@@ -569,6 +660,14 @@ impl App {
                 .as_mut()
                 .expect("the confirmation came from the start screen")
                 .delete_confirmed_character();
+            return self.finish_home_action(result);
+        }
+        if confirm.note_relative_path().is_some() {
+            let result = self
+                .home
+                .as_mut()
+                .expect("the confirmation came from the start screen")
+                .delete_confirmed_note();
             return self.finish_home_action(result);
         }
         if let Some(path) = confirm.map_path() {
@@ -1081,6 +1180,20 @@ impl App {
             }
             return false;
         }
+        if self
+            .home
+            .as_ref()
+            .is_some_and(|home| home.item_rename.is_some())
+        {
+            match code {
+                Key::Escape => self.home_close_modal(),
+                Key::Enter => {
+                    let _ = self.home_submit_item_rename();
+                }
+                _ => {}
+            }
+            return false;
+        }
         if self.home.as_ref().is_some_and(|home| home.menu.is_some()) {
             if code == Key::Escape {
                 self.home_close_menu();
@@ -1399,6 +1512,20 @@ impl App {
             home.toggle_note_view();
         }
     }
+    /// Ask to delete one note, with the confirmation in front.
+    pub fn home_open_delete_note_confirm(&mut self, index: usize) -> bool {
+        self.home
+            .as_mut()
+            .is_some_and(|home| home.open_delete_note_confirm(index))
+    }
+
+    /// Put the Notes list highlight on a row.
+    pub fn home_select_note_row(&mut self, row: usize) {
+        if let Some(home) = self.home.as_mut() {
+            home.select_note_row(row);
+        }
+    }
+
     /// Fold the folder the highlighted row belongs to.
     pub fn home_collapse_note_selection(&mut self) {
         if let Some(home) = self.home.as_mut() {

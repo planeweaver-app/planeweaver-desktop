@@ -12,6 +12,8 @@ pub(crate) enum HomeModalShown {
     Fallback,
     Confirm,
     Rename,
+    ItemRename,
+    IconPicker,
 }
 
 pub(crate) struct DmView {
@@ -49,12 +51,17 @@ pub(crate) struct DmView {
     /// not decode is `None`, so the fallback is not retried every frame.
     pub(crate) campaign_icons:
         HashMap<std::path::PathBuf, (Option<std::time::SystemTime>, Option<Arc<RenderImage>>)>,
+    /// The decoded preset icons for the campaign icon dialog, by preset id.
+    /// Decoded once: a dialog redraw must not re-decode ten PNGs a frame.
+    pub(crate) campaign_icon_presets: HashMap<&'static str, Option<Arc<RenderImage>>>,
     /// The new-campaign form's name field.
     pub(crate) home_campaign_name_input: Entity<InputState>,
     /// The typed campaign name in the delete-campaign confirmation.
     pub(crate) home_confirm_input: Entity<InputState>,
     /// The new name in the rename form.
     pub(crate) home_rename_input: Entity<InputState>,
+    /// The new name in a character's or a note's rename form.
+    pub(crate) home_item_rename_input: Entity<InputState>,
     /// The system dialog's typed fallback, shown only when it cannot open.
     pub(crate) home_path_input: Entity<InputState>,
     /// The new-category name on the start screen.
@@ -317,6 +324,8 @@ impl DmView {
         let home_rename_input = cx.new(|cx| {
             InputState::new(window, cx).placeholder(pw_i18n::t("home.form.name.placeholder"))
         });
+        let home_item_rename_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder(pw_i18n::t("modal.name")));
         let home_path_input = cx
             .new(|cx| InputState::new(window, cx).placeholder(pw_i18n::t("home.path.placeholder")));
         let home_category_input = cx.new(|cx| {
@@ -397,6 +406,26 @@ impl DmView {
                 InputEvent::PressEnter { .. } => {
                     rename_model.update(cx, |model, cx| {
                         let _ = model.app.home_submit_rename();
+                        cx.notify();
+                    });
+                }
+                _ => {}
+            },
+        ));
+        let item_rename_model = model.clone();
+        subs.push(cx.subscribe(
+            &home_item_rename_input,
+            move |_this, state, event: &InputEvent, cx| match event {
+                InputEvent::Change => {
+                    let text = state.read(cx).value().to_string();
+                    item_rename_model.update(cx, |model, cx| {
+                        model.app.home_set_item_rename_name(&text);
+                        cx.notify();
+                    });
+                }
+                InputEvent::PressEnter { .. } => {
+                    item_rename_model.update(cx, |model, cx| {
+                        let _ = model.app.home_submit_item_rename();
                         cx.notify();
                     });
                 }
@@ -784,9 +813,11 @@ impl DmView {
             home_thumbs: HashMap::new(),
             media_thumbs: HashMap::new(),
             campaign_icons: HashMap::new(),
+            campaign_icon_presets: HashMap::new(),
             home_campaign_name_input,
             home_confirm_input,
             home_rename_input,
+            home_item_rename_input,
             home_path_input,
             home_category_input,
             note_folder_input,
@@ -899,6 +930,7 @@ impl DmView {
             self.home_campaign_name_input.clone(),
             self.home_confirm_input.clone(),
             self.home_rename_input.clone(),
+            self.home_item_rename_input.clone(),
             self.home_path_input.clone(),
             self.home_category_input.clone(),
             self.note_folder_input.clone(),
@@ -1088,6 +1120,7 @@ impl DmView {
             (&self.label_input, "tokens.label.placeholder"),
             (&self.home_campaign_name_input, "home.form.name.placeholder"),
             (&self.home_confirm_input, "home.confirm.name.placeholder"),
+            (&self.home_item_rename_input, "modal.name"),
             (&self.home_path_input, "home.path.placeholder"),
             (&self.home_category_input, "home.categories.new.placeholder"),
             (&self.library_folder_input, "library.new_folder.aria"),

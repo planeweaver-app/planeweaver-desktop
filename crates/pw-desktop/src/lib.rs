@@ -67,13 +67,13 @@ pub use pw_app::{
     same_path, sample_document, sample_map, session_path, try_load_map, try_load_map_with_progress,
     view_projection, App, Args, Assets, CampaignForm, CampaignRename, CharacterRow, CharacterSave,
     CharacterSection, CharacterTarget, Coin, FogPreset, GlanceState, HomeConfirm, HomeFocus,
-    HomeMenu, HomeRow, HomeSection, HomeState, Key, LibraryEntry, LoadStage, LoadedMap,
+    HomeMenu, HomeRow, HomeSection, HomeState, ItemRename, Key, LibraryEntry, LoadStage, LoadedMap,
     MeasureMode, MeasureUnit, Measurement, MediaMenu, MediaMove, MediaRow, MediaState, MediaView,
-    Modifiers, NoteMode, NoteMove, NoteRow, NoteSave, NoticeAction, NoteView, OpenCharacter,
-    OpenNote, PathKind, PathRequest, PathState, PathTarget, Presentation, ProfileField, Screen,
-    SelectionAction, SelectionMenu, SettingsScope, SpeedKind, Stroke, TokenEdit, TokenSelection,
-    Tool, ViewportGrab, DEFAULT_CELL_FEET, FEET_TO_METRES, HEIGHT, MAP_ASSET, MAX_BRUSH_RADIUS,
-    MIN_BRUSH_RADIUS, UNDO_DEPTH, USAGE, WIDTH,
+    Modifiers, NoteMode, NoteMove, NoteRow, NoteSave, NoteView, NoticeAction, OpenCharacter,
+    OpenNote, PathKind, PathRequest, PathState, PathTarget, Presentation, ProfileField,
+    RenameTarget, Screen, SelectionAction, SelectionMenu, SettingsScope, SpeedKind, Stroke,
+    TokenEdit, TokenSelection, Tool, ViewportGrab, DEFAULT_CELL_FEET, FEET_TO_METRES, HEIGHT,
+    MAP_ASSET, MAX_BRUSH_RADIUS, MIN_BRUSH_RADIUS, UNDO_DEPTH, USAGE, WIDTH,
 };
 
 /// When the process started, for the cold-start measurement.

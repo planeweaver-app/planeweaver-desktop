@@ -179,6 +179,32 @@ pub(crate) fn prepare_app(args: Args) -> crate::App {
                 app.home_open_campaign(index);
                 app.home_open_campaign_menu(index);
             }
+            // The campaign icon dialog: a preset grid over an open campaign.
+            Ok(value) if value.starts_with("icons") => {
+                let index = hook_index(value);
+                app.home_open_campaign(index);
+                app.home_open_icon_picker(index);
+            }
+            // A note's delete confirmation, for its picture.
+            Ok(value) if value.starts_with("confirm-note") => {
+                let index = hook_index(value);
+                app.home_open_campaign(index);
+                app.home_set_section(crate::HomeSection::Notes);
+                app.home_open_delete_note_confirm(0);
+            }
+            // A character's or a note's context menu, at a stable anchor.
+            Ok(value) if value.starts_with("menu-character") => {
+                let index = hook_index(value);
+                app.home_open_campaign(index);
+                app.home_set_section(crate::HomeSection::Characters);
+                app.home_open_character_menu_at(0, (640.0, 300.0));
+            }
+            Ok(value) if value.starts_with("menu-note") => {
+                let index = hook_index(value);
+                app.home_open_campaign(index);
+                app.home_set_section(crate::HomeSection::Notes);
+                app.home_open_note_menu_at(0, (700.0, 320.0));
+            }
             Ok(value) if value.starts_with("menu-map") => {
                 app.home_open_campaign(hook_index(value));
                 if let Some(row) = app.home().and_then(|home| home.rows.first().copied()) {

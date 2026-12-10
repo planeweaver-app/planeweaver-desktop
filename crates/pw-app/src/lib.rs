@@ -75,9 +75,9 @@ pub use history::UNDO_DEPTH;
 pub use home::{
     validate_campaign_name, CampaignForm, CampaignRename, CharacterNotesBlockView, CharacterRow,
     CharacterSave, CharacterSection, CharacterTarget, Coin, HomeConfirm, HomeFocus, HomeMenu,
-    HomeRow, HomeSection, HomeState, NoteMode, NoteMove, NoteRow, NoteSave, NoteView, NoticeAction,
-    OpenCharacter, OpenNote, PathKind, PathRequest, PathState, PathTarget, ProfileField, Screen,
-    SpeedKind,
+    HomeRow, HomeSection, HomeState, ItemRename, NoteMode, NoteMove, NoteRow, NoteSave, NoteView,
+    NoticeAction, OpenCharacter, OpenNote, PathKind, PathRequest, PathState, PathTarget,
+    ProfileField, RenameTarget, Screen, SpeedKind,
 };
 pub use keys::{Key, Modifiers};
 pub use library::{

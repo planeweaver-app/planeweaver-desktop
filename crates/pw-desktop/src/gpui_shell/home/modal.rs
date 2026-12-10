@@ -265,17 +265,38 @@ fn path_fallback(
     block.into_any_element()
 }
 
+/// Everything the start screen can put in front, in one value.
+///
+/// The layer is one function because only one modal is ever in front; the
+/// struct keeps the call site readable instead of a row of option parameters.
+pub(crate) struct HomeModalState<'a> {
+    pub form_open: bool,
+    pub path: Option<&'a PathRequest>,
+    pub form: &'a CampaignForm,
+    pub confirm: Option<&'a crate::HomeConfirm>,
+    pub rename: Option<&'a crate::CampaignRename>,
+    pub item_rename: Option<&'a crate::ItemRename>,
+    pub icon_picker: Option<usize>,
+    pub icon_picker_error: Option<&'a str>,
+}
+
 impl DmView {
     /// The scrim and the panel in front of the start screen.
     pub(crate) fn home_modal_layer(
         &self,
-        form_open: bool,
-        path: Option<&PathRequest>,
-        form: &CampaignForm,
-        confirm: Option<&crate::HomeConfirm>,
-        rename: Option<&crate::CampaignRename>,
+        state: &HomeModalState<'_>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let HomeModalState {
+            form_open,
+            path,
+            form,
+            confirm,
+            rename,
+            item_rename,
+            icon_picker,
+            icon_picker_error,
+        } = *state;
         let scrim_model = self.model.clone();
         let scrim = div()
             .id("pw-home-modal-scrim")
@@ -303,6 +324,10 @@ impl DmView {
             self.home_confirm_panel(confirm, cx)
         } else if let Some(rename) = rename {
             self.home_rename_panel(rename, cx)
+        } else if let Some(rename) = item_rename {
+            self.home_item_rename_panel(rename, cx)
+        } else if let Some(index) = icon_picker {
+            self.home_icon_picker_panel(index, icon_picker_error, cx)
         } else {
             return div().into_any_element();
         };
@@ -430,6 +455,7 @@ impl DmView {
         let focus = self.focus.clone();
         let is_campaign = confirm.is_delete_campaign();
         let is_character = confirm.character_id().is_some();
+        let is_note = confirm.note_relative_path().is_some();
         let (name, title, purpose, path_line, warning) = match confirm {
             crate::HomeConfirm::DeleteMap { campaign, name, .. } => {
                 let campaign_name = campaign
@@ -457,6 +483,20 @@ impl DmView {
                     ),
                 )
             }
+            crate::HomeConfirm::DeleteNote {
+                relative_path,
+                title,
+                ..
+            } => (
+                title.clone(),
+                pw_i18n::t_args("modal.delete.title", &[("name", title.as_str())]),
+                pw_i18n::t("modal.delete_note.purpose").to_string(),
+                pw_i18n::t_args(
+                    "modal.folder",
+                    &[("path", &format!("notes/{relative_path}"))],
+                ),
+                pw_i18n::t("modal.delete_note.warning").to_string(),
+            ),
             crate::HomeConfirm::DeleteCharacter { id, name } => (
                 name.clone(),
                 pw_i18n::t_args("modal.delete.title", &[("name", name.as_str())]),
@@ -486,6 +526,8 @@ impl DmView {
                 pw_i18n::t_args("modal.delete.aria", &[("name", name.as_str())])
             } else if is_character {
                 pw_i18n::t_args("modal.delete_character.aria", &[("name", name.as_str())])
+            } else if is_note {
+                pw_i18n::t_args("modal.delete_note.aria", &[("name", name.as_str())])
             } else {
                 pw_i18n::t_args("modal.delete_map.aria", &[("name", name.as_str())])
             })
@@ -556,6 +598,8 @@ impl DmView {
         let delete_ready = ready;
         let label = if is_campaign {
             pw_i18n::t("modal.delete_campaign.button")
+        } else if is_note {
+            pw_i18n::t("modal.delete_note.button")
         } else {
             pw_i18n::t("modal.delete_map.button")
         };
@@ -616,6 +660,268 @@ impl DmView {
                             .debug_selector(|| "pw-home-confirm-delete-box".into())
                             .child(delete),
                     ),
+            )
+            .occlude()
+            .into_any_element()
+    }
+
+    /// The campaign icon dialog: ten shipped marks, and Add more for a file.
+    fn home_icon_picker_panel(
+        &self,
+        index: usize,
+        error: Option<&str>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let model = self.model.clone();
+        let cancel_model = self.model.clone();
+        let focus = self.focus.clone();
+        let name = model
+            .read(cx)
+            .app
+            .home()
+            .and_then(|home| home.campaigns().get(index))
+            .map(|campaign| campaign.name.clone())
+            .unwrap_or_else(|| pw_i18n::t("home.menu.a_campaign").to_string());
+        let has_icon = model
+            .read(cx)
+            .app
+            .home()
+            .and_then(|home| home.campaigns().get(index))
+            .is_some_and(pw_app::home::has_icon);
+        let mut grid = div()
+            .id("pw-home-icon-presets")
+            .flex()
+            .flex_wrap()
+            .gap(px(8.0))
+            .role(gpui_kit::Role::List)
+            .aria_label(pw_i18n::t("home.icon.dialog.grid"));
+        for preset in pw_app::home::CAMPAIGN_ICON_PRESETS {
+            let choose_model = model.clone();
+            let id = preset.id;
+            let image = self.preset_image(id);
+            let mut tile = div()
+                .id(format!("pw-home-icon-preset-{id}"))
+                .w(px(68.0))
+                .h(px(68.0))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(9.0))
+                .bg(cx.theme().background)
+                .border_1()
+                .border_color(cx.theme().border)
+                .cursor_pointer()
+                .hover(|style| style.border_color(cx.theme().primary))
+                .role(gpui_kit::Role::Button)
+                .aria_label(pw_i18n::t(preset.label_key))
+                .on_click(move |_, _, cx| {
+                    choose_model.update(cx, |model, cx| {
+                        let _ = model.app.home_choose_icon_preset(id);
+                        cx.notify();
+                    });
+                });
+            if let Some(image) = image {
+                tile = tile.child(
+                    img(ImageSource::Render(image))
+                        .object_fit(ObjectFit::Contain)
+                        .w(px(54.0))
+                        .h(px(54.0)),
+                );
+            } else {
+                // A preset whose PNG will not decode is still a named tile:
+                // the dialog keeps working and the failure is reported on
+                // the press, never as a grid of holes.
+                tile = tile.child(
+                    Icon::default()
+                        .path("icons/image.svg")
+                        .w(px(22.0))
+                        .h(px(22.0))
+                        .text_color(cx.theme().muted_foreground),
+                );
+            }
+            grid = grid.child(tile);
+        }
+        let add_model = model.clone();
+        let add_focus = self.focus.clone();
+        let add = Button::new("pw-home-icon-add-more")
+            .outline()
+            .h(px(30.0))
+            .icon(
+                Icon::default()
+                    .path("icons/image-plus.svg")
+                    .w(px(14.0))
+                    .h(px(14.0)),
+            )
+            .label(pw_i18n::t("home.icon.add_more"))
+            .tooltip(pw_i18n::t("home.icon.add_more.tooltip"))
+            .accessibility_label(pw_i18n::t("home.icon.add_more"))
+            .on_click(move |_, window, cx| {
+                add_model.update(cx, |model, cx| {
+                    model.home_choose_path(crate::PathTarget::CampaignIcon(index), cx);
+                });
+                window.focus(&add_focus, cx);
+            })
+            .into_any_element();
+        let cancel = Button::new("pw-home-icon-cancel")
+            .ghost()
+            .label(pw_i18n::t("modal.cancel"))
+            .on_click(move |_, window, cx| {
+                cancel_model.update(cx, |model, cx| {
+                    model.app.home_close_modal();
+                    cx.notify();
+                });
+                window.focus(&focus, cx);
+            })
+            .into_any_element();
+        let mut footer = div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(8.0))
+            .child(add);
+        let mut trailing = div().flex().items_center().gap(px(8.0));
+        if has_icon {
+            let remove_model = model.clone();
+            trailing = trailing.child(
+                Button::new("pw-home-icon-remove")
+                    .ghost()
+                    .h(px(30.0))
+                    .icon(
+                        Icon::default()
+                            .path("icons/image-off.svg")
+                            .w(px(14.0))
+                            .h(px(14.0))
+                            .text_color(cx.theme().danger),
+                    )
+                    .label(pw_i18n::t("home.campaign.icon.remove"))
+                    .accessibility_label(pw_i18n::t("home.campaign.icon.remove"))
+                    .on_click(move |_, _, cx| {
+                        remove_model.update(cx, |model, cx| {
+                            let _ = model.app.home_clear_campaign_icon(index);
+                            model.app.home_close_modal();
+                            cx.notify();
+                        });
+                    }),
+            );
+        }
+        footer = footer.child(trailing.child(cancel));
+        let mut panel = div()
+            .w(px(470.0))
+            .flex()
+            .flex_col()
+            .gap(px(14.0))
+            .rounded(px(12.0))
+            .bg(cx.theme().popover)
+            .border_1()
+            .border_color(cx.theme().border)
+            .p(px(20.0))
+            .shadow_lg()
+            .debug_selector(|| "pw-home-icon-picker".into())
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(3.0))
+                    .child(
+                        div()
+                            .text_size(px(19.0))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(cx.theme().foreground)
+                            .child(pw_i18n::t("home.icon.dialog.title")),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(12.0))
+                            .text_color(cx.theme().muted_foreground)
+                            .child(pw_i18n::t_args(
+                                "home.icon.dialog.description",
+                                &[("name", &name)],
+                            )),
+                    ),
+            )
+            .child(grid)
+            .child(footer);
+        if let Some(error) = error {
+            panel = panel.child(panel_status(StatusTone::Error, error.to_string(), cx));
+        }
+        panel.occlude().into_any_element()
+    }
+
+    /// A character's or a note's rename form, with the campaign form's
+    /// anatomy and the same field.
+    fn home_item_rename_panel(
+        &self,
+        rename: &crate::ItemRename,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let model = self.model.clone();
+        let cancel_model = self.model.clone();
+        let focus = self.focus.clone();
+        let cancel = Button::new("pw-home-item-rename-cancel")
+            .ghost()
+            .label(pw_i18n::t("modal.cancel"))
+            .on_click(move |_, window, cx| {
+                cancel_model.update(cx, |model, cx| {
+                    model.app.home_close_modal();
+                    cx.notify();
+                });
+                window.focus(&focus, cx);
+            })
+            .into_any_element();
+        let submit = Button::new("pw-home-item-rename-submit")
+            .primary()
+            .label(pw_i18n::t("modal.rename"))
+            .on_click(move |_, _, cx| {
+                model.update(cx, |model, cx| {
+                    let _ = model.app.home_submit_item_rename();
+                    cx.notify();
+                });
+            })
+            .into_any_element();
+        let mut panel = div()
+            .w(px(470.0))
+            .flex()
+            .flex_col()
+            .gap(px(14.0))
+            .rounded(px(12.0))
+            .bg(cx.theme().popover)
+            .border_1()
+            .border_color(cx.theme().border)
+            .p(px(20.0))
+            .shadow_lg()
+            .debug_selector(|| "pw-home-item-rename-panel".into())
+            .child(
+                div()
+                    .text_size(px(19.0))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(cx.theme().foreground)
+                    .child(pw_i18n::t_args(
+                        "modal.rename_item.title",
+                        &[("name", &rename.name)],
+                    )),
+            )
+            .child(
+                Field::new()
+                    .label(pw_i18n::t("modal.name"))
+                    .child(
+                        div()
+                            .debug_selector(|| "pw-home-item-rename-name".into())
+                            .child(Input::new(&self.home_item_rename_input)),
+                    )
+                    .w_full(),
+            );
+        if let Some(error) = &rename.error {
+            panel = panel.child(panel_status(StatusTone::Error, error.clone(), cx));
+        }
+        panel
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_end()
+                    .gap(px(8.0))
+                    .child(cancel)
+                    .child(submit),
             )
             .occlude()
             .into_any_element()

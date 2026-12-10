@@ -323,6 +323,14 @@ impl HomeState {
         self.note_selection
     }
 
+    /// Put the Notes list highlight on a row, by its place in `note_rows`.
+    pub fn select_note_row(&mut self, row: usize) {
+        let rows = self.note_rows().len();
+        if row < rows {
+            self.note_selection = row;
+        }
+    }
+
     /// Open the highlighted row.
     ///
     /// A note row opens the note. Folder rows arrive with the folders
@@ -341,72 +349,68 @@ impl HomeState {
 
     /// The rows the Notes tab draws, in order.
     ///
-    /// Folders are rows of their own and their notes follow them; a folded
-    /// folder contributes its header and nothing under it. The empty path is
-    /// the top level, a row only when the campaign has folders at all.
+    /// The list is a file manager's tree, not a set of map-like groups:
+    /// folders come before the notes at each level, the root is the
+    /// breadcrumb above the list rather than a row of its own, and a folded
+    /// folder contributes its header and nothing under it. The list keeps
+    /// one flat row model, so an arrow always has exactly one next row.
     pub fn note_rows(&self) -> Vec<NoteRow> {
         let folders = self
             .note_index
             .as_ref()
             .map(|index| index.folders.clone())
             .unwrap_or_default();
-        let notes = &self.notes;
         if folders.is_empty() {
-            return notes
+            return self
+                .notes
                 .iter()
                 .enumerate()
                 .map(|(index, _)| NoteRow::Note { index, depth: 0 })
                 .collect();
         }
-        let direct = |folder: &str| -> Vec<(usize, &NoteEntry)> {
-            notes
-                .iter()
-                .enumerate()
-                .filter(|(_, entry)| note_folder_of(entry) == folder)
-                .collect()
-        };
-        let subtree = |folder: &str| -> usize {
-            let prefix = format!("{folder}/");
-            notes
-                .iter()
-                .filter(|entry| {
-                    entry.relative_path == folder || entry.relative_path.starts_with(&prefix)
-                })
-                .count()
-        };
         let mut rows = Vec::new();
-        let root_notes = direct("");
-        rows.push(NoteRow::Folder {
-            path: String::new(),
-            depth: 0,
-            count: root_notes.len(),
-        });
-        if !self.is_note_folder_collapsed("") {
-            for (index, _) in root_notes {
-                rows.push(NoteRow::Note { index, depth: 0 });
-            }
-        }
-        for folder in &folders {
-            if self.note_folder_hidden(folder) {
+        self.note_level("", 0, &folders, &mut rows);
+        rows
+    }
+
+    /// One level of the tree: its folders first, then its own notes.
+    fn note_level(&self, parent: &str, depth: usize, folders: &[String], rows: &mut Vec<NoteRow>) {
+        for folder in folders {
+            if note_folder_parent(folder) != parent {
                 continue;
             }
-            let depth = folder.matches('/').count();
+            let count = folders
+                .iter()
+                .filter(|candidate| {
+                    candidate.as_str() == folder
+                        || candidate
+                            .strip_prefix(folder)
+                            .is_some_and(|rest| rest.starts_with('/'))
+                })
+                .count()
+                + self
+                    .notes
+                    .iter()
+                    .filter(|entry| {
+                        let note_folder = note_folder_of(entry);
+                        note_folder == folder.as_str()
+                            || note_folder.starts_with(&format!("{folder}/"))
+                    })
+                    .count();
             rows.push(NoteRow::Folder {
                 path: folder.clone(),
                 depth,
-                count: subtree(folder),
+                count,
             });
-            if self.is_note_folder_collapsed(folder) {
-                continue;
-            }
-            for (index, _) in direct(folder) {
-                rows.push(NoteRow::Note {
-                    index,
-                    depth: depth + 1,
-                });
+            if !self.is_note_folder_collapsed(folder) {
+                self.note_level(folder, depth + 1, folders, rows);
             }
         }
-        rows
+        for (index, entry) in self.notes.iter().enumerate() {
+            if note_folder_of(entry) == parent {
+                rows.push(NoteRow::Note { index, depth });
+            }
+        }
     }
 
     /// Whether a folder's header is folded.
@@ -414,16 +418,6 @@ impl HomeState {
         self.collapsed_note_folders
             .iter()
             .any(|path| path == folder)
-    }
-
-    /// Whether a folder is hidden by a folded ancestor.
-    fn note_folder_hidden(&self, folder: &str) -> bool {
-        self.collapsed_note_folders.iter().any(|collapsed| {
-            !collapsed.is_empty()
-                && folder.len() > collapsed.len()
-                && folder.starts_with(collapsed.as_str())
-                && folder.as_bytes().get(collapsed.len()) == Some(&b'/')
-        })
     }
 
     /// Fold or unfold a folder, or the top level.
@@ -602,6 +596,98 @@ impl HomeState {
                 Err(message)
             }
         }
+    }
+
+    /// Rename a note by writing its title through the checked save.
+    pub fn rename_note(&mut self, index: usize, title: &str) -> Result<String, String> {
+        let title = title.trim();
+        if title.is_empty() {
+            return Err(pw_i18n::t("home.note.title_required").to_string());
+        }
+        let entry = self
+            .notes
+            .get(index)
+            .cloned()
+            .ok_or_else(|| pw_i18n::t("home.note.error.missing").to_string())?;
+        let store = self
+            .note_store()
+            .ok_or_else(|| pw_i18n::t("home.error.open_campaign").to_string())?;
+        let loaded = store
+            .load(&entry.relative_path)
+            .map_err(|error| error.to_string())?;
+        if self
+            .open_note
+            .as_ref()
+            .is_some_and(|open| open.note.id == entry.note.id)
+        {
+            // The open buffer is the authority while it exists; renaming it
+            // here would be overwritten by its next autosave.
+            self.note_set_title(title);
+            let _ = self.save_note();
+        } else {
+            let mut note = loaded.note;
+            note.title = title.to_string();
+            store
+                .save_checked(&entry.relative_path, &note, loaded.stamp)
+                .map_err(|error| error.to_string())?;
+        }
+        self.refresh_note_index();
+        self.select_note_id(entry.note.id);
+        let message = pw_i18n::t_args("home.note.renamed", &[("name", title)]);
+        self.notice = Some(message.clone());
+        self.notice_action = None;
+        self.error = None;
+        Ok(message)
+    }
+
+    /// Delete the note the confirmation names, into the campaign's notes
+    /// trash so the file is recoverable beside the campaign.
+    pub fn delete_confirmed_note(&mut self) -> Result<String, String> {
+        let Some(HomeConfirm::DeleteNote {
+            campaign,
+            relative_path,
+            title,
+        }) = self.confirm.clone()
+        else {
+            return Err(pw_i18n::t("home.error.nothing_to_delete").to_string());
+        };
+        let store = self
+            .note_store()
+            .ok_or_else(|| pw_i18n::t("home.error.open_campaign").to_string())?;
+        let source = store.notes_dir().join(&relative_path);
+        let trash = campaign
+            .join(pw_store::library::CAMPAIGN_META_DIR)
+            .join("notes-trash");
+        std::fs::create_dir_all(&trash).map_err(|error| error.to_string())?;
+        let file_name = source
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "note.md".to_string());
+        let destination = trash.join(format!(
+            "{}-{file_name}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|duration| duration.as_millis())
+                .unwrap_or(0)
+        ));
+        std::fs::rename(&source, &destination).map_err(|error| error.to_string())?;
+        self.confirm = None;
+        self.menu = None;
+        self.menu_at = None;
+        self.item_rename = None;
+        if self
+            .open_note
+            .as_ref()
+            .is_some_and(|open| open.relative_path == relative_path)
+        {
+            self.open_note = None;
+        }
+        self.refresh();
+        let message = pw_i18n::t_args("home.note.deleted", &[("name", &title)]);
+        self.notice = Some(message.clone());
+        self.notice_action = None;
+        self.error = None;
+        Ok(message)
     }
 
     /// Open the internal path picker for the highlighted note.
@@ -1073,6 +1159,14 @@ fn row_depth(row: &NoteRow) -> usize {
     }
 }
 
+/// The parent of a folder path under `notes/`, or the empty top level.
+pub fn note_folder_parent(folder: &str) -> &str {
+    folder
+        .rsplit_once('/')
+        .map(|(parent, _)| parent)
+        .unwrap_or("")
+}
+
 /// The folder a note lives in, relative to `notes/`; empty at the top.
 fn note_folder_of(entry: &NoteEntry) -> String {
     entry
@@ -1332,7 +1426,10 @@ mod tests {
         refresh(&mut app);
         app.home_set_section(crate::HomeSection::Notes);
         let rows = app.home().unwrap().note_rows();
-        assert!(matches!(rows[0], NoteRow::Folder { ref path, .. } if path.is_empty()));
+        assert!(
+            matches!(rows[0], NoteRow::Folder { ref path, .. } if path == "lore"),
+            "folders lead their level, and the top level is the breadcrumb"
+        );
         assert!(rows
             .iter()
             .any(|row| matches!(row, NoteRow::Folder { path, .. } if path == "lore")));
@@ -1388,6 +1485,61 @@ mod tests {
         app.home_submit_note_move().unwrap();
         assert!(temp.path().join("Tomb/notes/lore/the-keep.md").is_file());
         assert!(!temp.path().join("Tomb/notes/Keep.md").exists());
+    }
+
+    #[test]
+    fn selecting_a_note_row_then_opening_it_reads_that_note() {
+        let (mut app, temp) = home("select-open");
+        write_note(&temp, "Keep.md", "# Keep\n");
+        write_note(&temp, "lore/Hall.md", "# Hall\n");
+        std::fs::create_dir_all(temp.path().join("Tomb/notes/lore")).unwrap();
+        refresh(&mut app);
+        app.home_set_section(crate::HomeSection::Notes);
+        let rows = app.home().unwrap().note_rows();
+        let hall = rows
+            .iter()
+            .position(|row| {
+                matches!(row, NoteRow::Note { index, .. } if app.home().unwrap().notes()[*index].note.title == "Hall")
+            })
+            .unwrap();
+        app.home_select_note_row(hall);
+        assert_eq!(app.home().unwrap().note_selection(), hall);
+        app.home_mut().unwrap().open_selected_note().unwrap();
+        assert_eq!(app.home().unwrap().note().unwrap().note.title, "Hall");
+    }
+
+    #[test]
+    fn a_note_renames_through_its_checked_save() {
+        let (mut app, temp) = home("rename-note");
+        write_note(&temp, "Keep.md", "# Keep\n\nThe old gate.\n");
+        refresh(&mut app);
+        app.home_open_item_rename(crate::RenameTarget::Note, 0);
+        app.home_set_item_rename_name("The New Gate");
+        app.home_submit_item_rename().unwrap();
+        assert_eq!(app.home().unwrap().notes()[0].note.title, "The New Gate");
+        let written = std::fs::read_to_string(temp.path().join("Tomb/notes/Keep.md")).unwrap();
+        assert!(written.contains("The New Gate"), "{written}");
+        assert!(written.contains("The old gate."), "the body survived");
+    }
+
+    #[test]
+    fn deleting_a_note_moves_it_to_the_campaigns_notes_trash() {
+        let (mut app, temp) = home("delete-note");
+        write_note(&temp, "lore/Hall.md", "# Hall\n");
+        std::fs::create_dir_all(temp.path().join("Tomb/notes/lore")).unwrap();
+        refresh(&mut app);
+        app.home_open_delete_note_confirm(0);
+        app.home_confirm_delete().unwrap();
+        assert!(!temp.path().join("Tomb/notes/lore/Hall.md").exists());
+        let trash = temp.path().join("Tomb/.planeweaver/notes-trash");
+        let kept: Vec<_> = std::fs::read_dir(&trash)
+            .unwrap()
+            .filter_map(|entry| entry.ok())
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(kept.len(), 1, "{kept:?}");
+        assert!(kept[0].ends_with("Hall.md"), "{kept:?}");
+        assert!(app.home().unwrap().notes().is_empty());
     }
 
     #[test]

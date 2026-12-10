@@ -18,6 +18,80 @@ pub const ICON_FILE: &str = "icon.png";
 /// The longest side of the stored icon.
 pub const ICON_MAX_EDGE: u32 = 256;
 
+/// One icon a campaign can take without opening a file.
+///
+/// The pixels are embedded in the binary: a preset is product art, not a
+/// campaign file, and it must be there before the DM has chosen anything.
+#[derive(Debug, Clone, Copy)]
+pub struct CampaignIconPreset {
+    pub id: &'static str,
+    /// The catalogue key naming the shape, for the tile's accessible name.
+    pub label_key: &'static str,
+    pub bytes: &'static [u8],
+}
+
+/// The deliberate set the icon dialog offers, in drawing order.
+pub const CAMPAIGN_ICON_PRESETS: [CampaignIconPreset; 10] = [
+    CampaignIconPreset {
+        id: "tower",
+        label_key: "home.icon.preset.tower",
+        bytes: include_bytes!("../../../../assets/campaign-icons/tower.png"),
+    },
+    CampaignIconPreset {
+        id: "book",
+        label_key: "home.icon.preset.book",
+        bytes: include_bytes!("../../../../assets/campaign-icons/book.png"),
+    },
+    CampaignIconPreset {
+        id: "skull",
+        label_key: "home.icon.preset.skull",
+        bytes: include_bytes!("../../../../assets/campaign-icons/skull.png"),
+    },
+    CampaignIconPreset {
+        id: "tree",
+        label_key: "home.icon.preset.tree",
+        bytes: include_bytes!("../../../../assets/campaign-icons/tree.png"),
+    },
+    CampaignIconPreset {
+        id: "eye",
+        label_key: "home.icon.preset.eye",
+        bytes: include_bytes!("../../../../assets/campaign-icons/eye.png"),
+    },
+    CampaignIconPreset {
+        id: "star",
+        label_key: "home.icon.preset.star",
+        bytes: include_bytes!("../../../../assets/campaign-icons/star.png"),
+    },
+    CampaignIconPreset {
+        id: "die",
+        label_key: "home.icon.preset.die",
+        bytes: include_bytes!("../../../../assets/campaign-icons/die.png"),
+    },
+    CampaignIconPreset {
+        id: "flame",
+        label_key: "home.icon.preset.flame",
+        bytes: include_bytes!("../../../../assets/campaign-icons/flame.png"),
+    },
+    CampaignIconPreset {
+        id: "shield",
+        label_key: "home.icon.preset.shield",
+        bytes: include_bytes!("../../../../assets/campaign-icons/shield.png"),
+    },
+    CampaignIconPreset {
+        id: "map",
+        label_key: "home.icon.preset.map",
+        bytes: include_bytes!("../../../../assets/campaign-icons/map.png"),
+    },
+];
+
+/// The preset with this id, when it is one of the ten.
+pub fn campaign_icon_preset(id: &str) -> Option<CampaignIconPreset> {
+    CAMPAIGN_ICON_PRESETS
+        .iter()
+        .copied()
+        .find(|preset| preset.id == id)
+}
+
 /// Where a campaign's icon lives, whether or not it exists.
 pub fn icon_path(campaign: &Campaign) -> PathBuf {
     campaign.path.join(CAMPAIGN_META_DIR).join(ICON_FILE)
@@ -36,6 +110,21 @@ pub fn has_icon(campaign: &Campaign) -> bool {
 /// icon never replaces a working one.
 pub fn set_icon(campaign: &Campaign, source: &Path) -> Result<PathBuf, String> {
     let image = image::open(source).map_err(|error| format!("{}: {error}", source.display()))?;
+    store_icon(campaign, image)
+}
+
+/// Store an embedded preset's PNG as the campaign's icon.
+///
+/// It goes through the same decode, scale and atomic replace as a chosen
+/// file, so the two paths cannot drift. A preset that will not decode is an
+/// error the dialog shows; it never leaves a half-written icon.
+pub fn set_icon_from_bytes(campaign: &Campaign, bytes: &[u8]) -> Result<PathBuf, String> {
+    let image = image::load_from_memory(bytes)
+        .map_err(|error| format!("the preset icon could not be read: {error}"))?;
+    store_icon(campaign, image)
+}
+
+fn store_icon(campaign: &Campaign, image: image::DynamicImage) -> Result<PathBuf, String> {
     let thumbnail = image.thumbnail(ICON_MAX_EDGE, ICON_MAX_EDGE);
     let directory = campaign.path.join(CAMPAIGN_META_DIR);
     std::fs::create_dir_all(&directory)
@@ -198,6 +287,42 @@ mod tests {
         std::fs::write(&text, b"not an image").unwrap();
         assert!(set_icon(&campaign, &text).is_err());
         assert!(!before.exists());
+    }
+
+    #[test]
+    fn the_presets_are_ten_readable_256_px_pngs() {
+        assert_eq!(CAMPAIGN_ICON_PRESETS.len(), 10);
+        let mut ids = std::collections::BTreeSet::new();
+        for preset in CAMPAIGN_ICON_PRESETS {
+            assert!(ids.insert(preset.id), "{} appears once", preset.id);
+            let image = image::load_from_memory(preset.bytes)
+                .unwrap_or_else(|error| panic!("{}: {error}", preset.id));
+            assert_eq!((image.width(), image.height()), (256, 256), "{}", preset.id);
+        }
+        assert!(campaign_icon_preset("tower").is_some());
+        assert!(campaign_icon_preset("not-an-icon").is_none());
+    }
+
+    #[test]
+    fn a_preset_writes_the_same_256_px_icon_a_chosen_file_does() {
+        let (_temp, _library, campaign) = campaign("preset");
+        let bytes = campaign_icon_preset("star").unwrap().bytes;
+        let written = set_icon_from_bytes(&campaign, bytes).unwrap();
+        assert_eq!(
+            written,
+            campaign.path.join(CAMPAIGN_META_DIR).join(ICON_FILE)
+        );
+        let stored = image::open(&written).unwrap();
+        assert_eq!((stored.width(), stored.height()), (256, 256));
+        assert!(has_icon(&campaign));
+    }
+
+    #[test]
+    fn an_unreadable_preset_reports_it_and_writes_nothing() {
+        let (_temp, _library, campaign) = campaign("bad-preset");
+        let error = set_icon_from_bytes(&campaign, b"not a png").unwrap_err();
+        assert!(error.contains("could not be read"), "{error}");
+        assert!(!icon_path(&campaign).exists(), "nothing was invented");
     }
 
     #[cfg(unix)]

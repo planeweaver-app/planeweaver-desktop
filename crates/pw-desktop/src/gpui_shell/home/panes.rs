@@ -168,6 +168,12 @@ pub(crate) struct HomeSnapshot {
     confirm: Option<crate::HomeConfirm>,
     /// The rename form's draft, when it is in front.
     rename: Option<crate::CampaignRename>,
+    /// A character's or a note's rename form.
+    item_rename: Option<crate::ItemRename>,
+    /// The campaign whose icon dialog is in front.
+    icon_picker: Option<usize>,
+    /// Why a preset could not be written, inside the dialog.
+    icon_picker_error: Option<String>,
     /// Which top-bar action the keyboard is on.
     action: usize,
     /// The map cards' preview height, shorter at the minimum window.
@@ -208,6 +214,8 @@ pub(crate) struct HomeSnapshot {
     collapsed_note_folders: Vec<String>,
     /// The note the list is pointing at.
     note_selection: usize,
+    /// The folder that row lives in, for the breadcrumb.
+    note_folder_of_selection: String,
     /// Notes the index could not read.
     note_errors: usize,
 }
@@ -405,6 +413,248 @@ fn menu_separator() -> AnyElement {
         .py(px(3.0))
         .child(Separator::horizontal())
         .into_any_element()
+}
+
+/// The one category control shared by Maps, Characters and Notes folders.
+///
+/// Maps and Characters had grown slightly different headers: one carried a
+/// border and a hover, the other did not, and the New action only appeared
+/// inside edit mode. The three lists now build the same control from the same
+/// padding, icons and states, and New is always there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CategoryKind {
+    Maps,
+    Characters,
+    Notes,
+}
+
+/// The right-hand group of a section header: edit (where the list has an
+/// order to change) and New.
+fn category_tools(
+    kind: CategoryKind,
+    editing: bool,
+    model: &Entity<Model>,
+    cx: &App,
+) -> AnyElement {
+    let edit_model = model.clone();
+    let edit = Button::new(match kind {
+        CategoryKind::Maps => "pw-home-categories-edit",
+        CategoryKind::Characters => "pw-home-character-categories-edit",
+        CategoryKind::Notes => "pw-home-note-categories-edit",
+    })
+    .ghost()
+    .h(px(30.0))
+    .icon(
+        Icon::default()
+            .path(if editing {
+                "icons/check.svg"
+            } else {
+                "icons/pencil.svg"
+            })
+            .w(px(13.0))
+            .h(px(13.0))
+            .text_color(cx.theme().muted_foreground),
+    )
+    .label(if editing {
+        pw_i18n::t("home.categories.done")
+    } else {
+        pw_i18n::t("home.categories.edit")
+    })
+    .tooltip(if editing {
+        pw_i18n::t("home.categories.done")
+    } else {
+        pw_i18n::t("home.categories.edit")
+    })
+    .accessibility_label(if editing {
+        pw_i18n::t("home.categories.done")
+    } else {
+        pw_i18n::t("home.categories.edit")
+    })
+    .on_click(move |_, _, cx| {
+        edit_model.update(cx, |model, cx| {
+            let Some(home) = model.app.home_mut() else {
+                return;
+            };
+            match kind {
+                CategoryKind::Maps => home.set_categories_editing(!editing),
+                CategoryKind::Characters => {
+                    home.set_character_categories_editing(!editing);
+                }
+                CategoryKind::Notes => {}
+            }
+            cx.notify();
+        });
+    });
+    let new_model = model.clone();
+    let new_label = match kind {
+        CategoryKind::Notes => pw_i18n::t("home.note.folder.new"),
+        _ => pw_i18n::t("home.categories.new"),
+    };
+    let new = Button::new(match kind {
+        CategoryKind::Maps => "pw-home-categories-new",
+        CategoryKind::Characters => "pw-home-character-categories-new",
+        CategoryKind::Notes => "pw-home-new-note-folder",
+    })
+    .ghost()
+    .h(px(30.0))
+    .icon(
+        Icon::default()
+            .path(if kind == CategoryKind::Notes {
+                "icons/folder-plus.svg"
+            } else {
+                "icons/plus.svg"
+            })
+            .w(px(13.0))
+            .h(px(13.0))
+            .text_color(cx.theme().muted_foreground),
+    )
+    .label(new_label)
+    .tooltip(new_label)
+    .accessibility_label(new_label)
+    .on_click(move |_, _, cx| {
+        new_model.update(cx, |model, cx| {
+            let Some(home) = model.app.home_mut() else {
+                return;
+            };
+            match kind {
+                CategoryKind::Maps => {
+                    home.set_categories_editing(true);
+                    home.set_new_category_open(true);
+                }
+                CategoryKind::Characters => {
+                    home.set_character_categories_editing(true);
+                    home.set_new_character_category_open(true);
+                }
+                CategoryKind::Notes => {
+                    model.app.home_open_note_folder_field();
+                }
+            }
+            cx.notify();
+        });
+    });
+    let mut group = div().flex().items_center().gap(px(6.0));
+    if kind != CategoryKind::Notes {
+        group = group.child(edit);
+    }
+    group.child(new).into_any_element()
+}
+
+/// The one section header: the primary action, any layout control, and the
+/// category controls at the far edge. Every collection uses this anatomy, so
+/// moving between Maps, Characters and Notes never moves the New control.
+fn section_header(
+    primary: AnyElement,
+    layout: Option<AnyElement>,
+    categories: AnyElement,
+) -> AnyElement {
+    let mut left = div().flex().items_center().gap(px(8.0)).child(primary);
+    if let Some(layout) = layout {
+        left = left.child(layout);
+    }
+    div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap(px(8.0))
+        .child(left)
+        .child(categories)
+        .into_any_element()
+}
+
+/// The one collapsible category header, for Maps and Characters.
+fn category_header(
+    kind: CategoryKind,
+    folder: Option<String>,
+    label: String,
+    count: usize,
+    collapsed: bool,
+    model: &Entity<Model>,
+    cx: &App,
+) -> gpui_kit::Stateful<Div> {
+    let toggle_model = model.clone();
+    let toggle_folder = folder.clone();
+    div()
+        .id(match (&folder, kind) {
+            (Some(folder), CategoryKind::Maps) => format!("pw-home-category-{folder}"),
+            (None, CategoryKind::Maps) => "pw-home-category-all".to_string(),
+            (Some(folder), CategoryKind::Characters) => {
+                format!("pw-home-character-category-{folder}")
+            }
+            (None, CategoryKind::Characters) => "pw-home-character-category-all".to_string(),
+            _ => "pw-home-note-category".to_string(),
+        })
+        .h(px(34.0))
+        .flex()
+        .items_center()
+        .gap(px(8.0))
+        .px(px(4.0))
+        .rounded(px(6.0))
+        .border_1()
+        .border_color(cx.theme().background)
+        .cursor_pointer()
+        .debug_selector(move || match kind {
+            CategoryKind::Maps => "pw-home-category-header".to_string(),
+            CategoryKind::Characters => "pw-home-character-category-header".to_string(),
+            CategoryKind::Notes => "pw-home-note-category-header".to_string(),
+        })
+        .hover(|style| style.border_color(cx.theme().muted_foreground))
+        .role(gpui_kit::Role::Button)
+        .aria_label(pw_i18n::t_args(
+            "home.categories.toggle",
+            &[("category", &label)],
+        ))
+        .aria_expanded(!collapsed)
+        .on_click(move |_, _, cx| {
+            let folder = toggle_folder.clone();
+            toggle_model.update(cx, |model, cx| {
+                let Some(home) = model.app.home_mut() else {
+                    return;
+                };
+                match kind {
+                    CategoryKind::Maps => home.toggle_category(folder.as_deref()),
+                    CategoryKind::Characters => {
+                        home.toggle_character_category(folder.as_deref());
+                    }
+                    CategoryKind::Notes => {}
+                }
+                cx.notify();
+            });
+        })
+        .child(
+            Icon::default()
+                .path(if collapsed {
+                    "icons/chevron-right.svg"
+                } else {
+                    "icons/chevron-down.svg"
+                })
+                .w(px(14.0))
+                .h(px(14.0))
+                .text_color(cx.theme().muted_foreground),
+        )
+        .child(
+            Icon::default()
+                .path(if folder.is_some() {
+                    "icons/folder.svg"
+                } else {
+                    "icons/layers.svg"
+                })
+                .w(px(15.0))
+                .h(px(15.0))
+                .text_color(cx.theme().muted_foreground),
+        )
+        .child(
+            div()
+                .text_size(px(13.0))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(cx.theme().foreground)
+                .child(label.clone()),
+        )
+        .child(
+            div()
+                .text_size(px(11.0))
+                .text_color(cx.theme().muted_foreground)
+                .child(count.to_string()),
+        )
 }
 
 /// One of the welcome screen's two ways in: the button and one line about
@@ -784,6 +1034,9 @@ impl DmView {
                 menu_at: home.menu_at,
                 confirm: home.confirm.clone(),
                 rename: home.rename.clone(),
+                item_rename: home.item_rename.clone(),
+                icon_picker: home.icon_picker,
+                icon_picker_error: home.icon_picker_error.clone(),
                 action: home.action(),
                 preview_height: if window.viewport_size().height < px(700.0) {
                     MAP_PREVIEW_HEIGHT_SHORT
@@ -806,6 +1059,7 @@ impl DmView {
                 note_folder_error: home.note_folder_error.clone(),
                 collapsed_note_folders: home.collapsed_note_folders.clone(),
                 note_selection: home.note_selection(),
+                note_folder_of_selection: home.note_selected_folder(),
                 note_errors: home
                     .note_index
                     .as_ref()
@@ -847,6 +1101,9 @@ impl DmView {
                 },
             }
         };
+        if snapshot.icon_picker.is_some() {
+            self.ensure_preset_icons();
+        }
         let fallback = snapshot
             .path
             .as_ref()
@@ -892,6 +1149,10 @@ impl DmView {
             Some(HomeModalShown::Confirm)
         } else if snapshot.rename.is_some() {
             Some(HomeModalShown::Rename)
+        } else if snapshot.item_rename.is_some() {
+            Some(HomeModalShown::ItemRename)
+        } else if snapshot.icon_picker.is_some() {
+            Some(HomeModalShown::IconPicker)
         } else {
             None
         };
@@ -961,6 +1222,26 @@ impl DmView {
                         .clone();
                     window.focus(&handle, cx);
                 }
+                Some(HomeModalShown::IconPicker) => {
+                    window.focus(&self.focus, cx);
+                }
+                Some(HomeModalShown::ItemRename) => {
+                    let name = snapshot
+                        .item_rename
+                        .as_ref()
+                        .map(|rename| rename.name.clone())
+                        .unwrap_or_default();
+                    self.home_item_rename_input.update(cx, |state, cx| {
+                        state.set_value(name, window, cx);
+                    });
+                    let handle = self
+                        .home_item_rename_input
+                        .read(cx)
+                        .presentation()
+                        .focus_handle()
+                        .clone();
+                    window.focus(&handle, cx);
+                }
                 None => window.focus(&self.focus, cx),
             }
             self.home_modal_shown = shown;
@@ -972,7 +1253,9 @@ impl DmView {
         let modal = snapshot.form_open
             || fallback
             || snapshot.confirm.is_some()
-            || snapshot.rename.is_some();
+            || snapshot.rename.is_some()
+            || snapshot.item_rename.is_some()
+            || snapshot.icon_picker.is_some();
         if !modal {
             if snapshot.new_category_open {
                 if !self.home_category_shown {
@@ -1041,14 +1324,24 @@ impl DmView {
 
         self.sync_media_field_focus(window, cx);
 
-        if snapshot.form_open || fallback || snapshot.confirm.is_some() || snapshot.rename.is_some()
+        if snapshot.form_open
+            || fallback
+            || snapshot.confirm.is_some()
+            || snapshot.rename.is_some()
+            || snapshot.item_rename.is_some()
+            || snapshot.icon_picker.is_some()
         {
             root = root.child(self.home_modal_layer(
-                snapshot.form_open,
-                snapshot.path.as_ref(),
-                &snapshot.form,
-                snapshot.confirm.as_ref(),
-                snapshot.rename.as_ref(),
+                &super::modal::HomeModalState {
+                    form_open: snapshot.form_open,
+                    path: snapshot.path.as_ref(),
+                    form: &snapshot.form,
+                    confirm: snapshot.confirm.as_ref(),
+                    rename: snapshot.rename.as_ref(),
+                    item_rename: snapshot.item_rename.as_ref(),
+                    icon_picker: snapshot.icon_picker,
+                    icon_picker_error: snapshot.icon_picker_error.as_deref(),
+                },
                 cx,
             ));
         }
@@ -1509,15 +1802,19 @@ impl DmView {
         let hover_model = self.model.clone();
         let row_focus = self.focus.clone();
         let open = snapshot.opened == Some(index) && !campaign.missing;
-        let focused = !campaign.missing
-            && snapshot.focus == HomeFocus::Campaigns
-            && snapshot.selection == index;
-        let hover_border = cx.theme().muted_foreground;
+        let selected = !campaign.missing && snapshot.selection == index;
+        let focused = selected && snapshot.focus == HomeFocus::Campaigns;
+        // Selection is a fact about which campaign the rail points at, so it
+        // is drawn whether or not the rail has the keyboard. Hover lifts the
+        // edge to the primary border, the same edge focus uses.
+        let hover_border = cx.theme().primary;
         // The border is always one pixel so a focused row does not change
         // the list's rhythm; unfocused, it is the row's own ground. Hover
         // lifts the edge rather than the fill, because the muted fill under
         // 11 px secondary ink is below 4.5:1 in the light theme.
-        let resting_border = if open {
+        let resting_border = if selected {
+            cx.theme().primary
+        } else if open {
             cx.theme().muted
         } else {
             cx.theme().background
@@ -1601,7 +1898,7 @@ impl DmView {
             .gap(px(10.0))
             .px(px(10.0))
             .rounded(px(8.0))
-            .bg(if open {
+            .bg(if open || selected {
                 cx.theme().muted
             } else {
                 cx.theme().background
@@ -1671,9 +1968,12 @@ impl DmView {
         if !campaign.missing {
             // The overflow button is on every campaign row, and always
             // present for the row the keyboard is on, so its menu is never
-            // pointer-only.
+            // pointer-only. It carries the row's selected state too: the
+            // menu belongs to the campaign the rail points at, and an
+            // unmarked button read as belonging to no row in particular.
             let menu_model = self.model.clone();
             let right_model = self.model.clone();
+            let selected_mark = selected;
             let more = Button::new(("pw-home-campaign-more", index))
                 .ghost()
                 .w(px(32.0))
@@ -1684,8 +1984,19 @@ impl DmView {
                         .path("icons/ellipsis.svg")
                         .w(px(15.0))
                         .h(px(15.0))
-                        .text_color(cx.theme().muted_foreground),
+                        .text_color(if selected_mark || open {
+                            cx.theme().primary
+                        } else {
+                            cx.theme().muted_foreground
+                        }),
                 )
+                .when(selected_mark, |button| {
+                    button
+                        .bg(cx.theme().popover)
+                        .border_1()
+                        .border_color(cx.theme().primary)
+                        .debug_selector(|| "pw-home-campaign-more-selected".into())
+                })
                 .tooltip(pw_i18n::t_args(
                     "home.more_actions",
                     &[("name", &campaign.name)],
@@ -2375,32 +2686,9 @@ impl DmView {
             .into_any_element()
     }
 
-    /// The open campaign's name, size and its two actions: import a map and
-    /// close the campaign. Opening a loose map is the top bar's job.
+    /// The open campaign's name, its size and its one action: close the
+    /// campaign. Adding a map belongs to the Maps section's own header.
     fn home_campaign_header(&self, opened: &OpenedLine, cx: &mut Context<Self>) -> AnyElement {
-        let import_model = self.model.clone();
-        let import_focus = self.focus.clone();
-        let import = Button::new("pw-home-import-image")
-            .outline()
-            .h(px(34.0))
-            .tab_stop(false)
-            .icon(
-                Icon::default()
-                    .path("icons/image-plus.svg")
-                    .w(px(15.0))
-                    .h(px(15.0)),
-            )
-            .label(pw_i18n::t("home.import_image_short"))
-            .tooltip(pw_i18n::t("home.import_into_campaign.tooltip"))
-            .accessibility_label(pw_i18n::t("home.import_into_campaign.label"))
-            .on_click(move |_, window, cx| {
-                import_model.update(cx, |model, cx| {
-                    model.home_choose_path(PathTarget::ImportImageIntoOpened, cx)
-                });
-                window.focus(&import_focus, cx);
-            })
-            .into_any_element();
-
         let meta = pw_i18n::t_args(
             "home.campaign.header.meta",
             &[
@@ -2472,7 +2760,6 @@ impl DmView {
                     .items_center()
                     .gap(px(8.0))
                     .flex_shrink_0()
-                    .child(import)
                     .child(close),
             )
             .into_any_element()
@@ -2634,7 +2921,7 @@ impl DmView {
             .gap(px(10.0))
             .flex_1()
             .min_h_0()
-            .child(self.home_categories_header(snapshot, cx));
+            .child(self.home_maps_header(snapshot, cx));
         if snapshot.new_category_open {
             column = column.child(self.home_new_category_form(snapshot, cx));
         }
@@ -2663,95 +2950,40 @@ impl DmView {
         column.into_any_element()
     }
 
-    /// The Maps tab's one row of management: the label, and the Edit button
-    /// that locks or unlocks the category controls.
-    fn home_categories_header(
-        &self,
-        snapshot: &HomeSnapshot,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let edit_model = self.model.clone();
-        let edit = if snapshot.categories_editing {
-            Button::new("pw-home-categories-done")
-                .outline()
-                .h(px(30.0))
-                .icon(
-                    Icon::default()
-                        .path("icons/check.svg")
-                        .w(px(13.0))
-                        .h(px(13.0)),
-                )
-                .label(pw_i18n::t("home.categories.done"))
-                .tooltip(pw_i18n::t("home.categories.done"))
-                .accessibility_label(pw_i18n::t("home.categories.done"))
-                .on_click(move |_, _, cx| {
-                    edit_model.update(cx, |model, cx| {
-                        model.app.home_set_categories_editing(false);
-                        cx.notify();
-                    });
-                })
-                .into_any_element()
-        } else {
-            Button::new("pw-home-categories-edit")
-                .ghost()
-                .h(px(30.0))
-                .icon(
-                    Icon::default()
-                        .path("icons/pencil.svg")
-                        .w(px(13.0))
-                        .h(px(13.0))
-                        .text_color(cx.theme().muted_foreground),
-                )
-                .label(pw_i18n::t("home.categories.edit"))
-                .tooltip(pw_i18n::t("home.categories.edit"))
-                .accessibility_label(pw_i18n::t("home.categories.edit"))
-                .on_click(move |_, _, cx| {
-                    edit_model.update(cx, |model, cx| {
-                        model.app.home_set_categories_editing(true);
-                        cx.notify();
-                    });
-                })
-                .into_any_element()
-        };
-        let new_model = self.model.clone();
-        let new = Button::new("pw-home-categories-new")
-            .ghost()
+    /// The Maps tab's one header: Add map, and the shared category controls.
+    fn home_maps_header(&self, snapshot: &HomeSnapshot, cx: &mut Context<Self>) -> AnyElement {
+        let add_model = self.model.clone();
+        let add_focus = self.focus.clone();
+        let add = Button::new("pw-home-add-map")
+            .outline()
             .h(px(30.0))
+            .tab_stop(false)
             .icon(
                 Icon::default()
-                    .path("icons/plus.svg")
-                    .w(px(13.0))
-                    .h(px(13.0))
-                    .text_color(cx.theme().muted_foreground),
+                    .path("icons/image-plus.svg")
+                    .w(px(14.0))
+                    .h(px(14.0)),
             )
-            .label(pw_i18n::t("home.categories.new"))
-            .tooltip(pw_i18n::t("home.categories.new"))
-            .accessibility_label(pw_i18n::t("home.categories.new"))
-            .on_click(move |_, _, cx| {
-                new_model.update(cx, |model, cx| {
-                    model.app.home_set_new_category_open(true);
-                    cx.notify();
+            .label(pw_i18n::t("home.add_map"))
+            .tooltip(pw_i18n::t("home.import_into_campaign.tooltip"))
+            .accessibility_label(pw_i18n::t("home.import_into_campaign.label"))
+            .on_click(move |_, window, cx| {
+                add_model.update(cx, |model, cx| {
+                    model.home_choose_path(PathTarget::ImportImageIntoOpened, cx)
                 });
+                window.focus(&add_focus, cx);
             })
             .into_any_element();
-        let mut actions = div().flex().items_center().gap(px(6.0)).child(edit);
-        if snapshot.categories_editing {
-            actions = actions.child(new);
-        }
-        div()
-            .flex()
-            .items_center()
-            .justify_between()
-            .gap(px(8.0))
-            .child(
-                div()
-                    .text_size(px(12.0))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(cx.theme().foreground)
-                    .child(pw_i18n::t("home.categories.title")),
-            )
-            .child(actions)
-            .into_any_element()
+        section_header(
+            add,
+            None,
+            category_tools(
+                CategoryKind::Maps,
+                snapshot.categories_editing,
+                &self.model,
+                cx,
+            ),
+        )
     }
 
     /// The inline new-category field, shown only in edit mode.
@@ -2828,72 +3060,15 @@ impl DmView {
             })
             .collect();
 
-        let toggle_model = self.model.clone();
-        let toggle_folder = folder.map(str::to_string);
-        let chevron = if collapsed {
-            "icons/chevron-right.svg"
-        } else {
-            "icons/chevron-down.svg"
-        };
-        let header = div()
-            .id(match folder {
-                Some(folder) => format!("pw-home-category-{folder}"),
-                None => "pw-home-category-all".to_string(),
-            })
-            .h(px(34.0))
-            .flex()
-            .items_center()
-            .gap(px(8.0))
-            .px(px(4.0))
-            .rounded(px(6.0))
-            .border_1()
-            .border_color(cx.theme().background)
-            .cursor_pointer()
-            .debug_selector(|| "pw-home-category-header".into())
-            .role(gpui_kit::Role::Button)
-            .aria_label(pw_i18n::t_args(
-                "home.categories.toggle",
-                &[("category", &label)],
-            ))
-            .aria_expanded(!collapsed)
-            .on_click(move |_, _, cx| {
-                let folder = toggle_folder.clone();
-                toggle_model.update(cx, |model, cx| {
-                    model.app.home_toggle_category(folder.as_deref());
-                    cx.notify();
-                });
-            })
-            .child(
-                Icon::default()
-                    .path(chevron)
-                    .w(px(14.0))
-                    .h(px(14.0))
-                    .text_color(cx.theme().muted_foreground),
-            )
-            .child(
-                Icon::default()
-                    .path(if folder.is_some() {
-                        "icons/folder.svg"
-                    } else {
-                        "icons/layers.svg"
-                    })
-                    .w(px(15.0))
-                    .h(px(15.0))
-                    .text_color(cx.theme().muted_foreground),
-            )
-            .child(
-                div()
-                    .text_size(px(13.0))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(cx.theme().foreground)
-                    .child(label.clone()),
-            )
-            .child(
-                div()
-                    .text_size(px(11.0))
-                    .text_color(cx.theme().muted_foreground)
-                    .child(maps.len().to_string()),
-            );
+        let header = category_header(
+            CategoryKind::Maps,
+            folder.map(str::to_string),
+            label.clone(),
+            maps.len(),
+            collapsed,
+            &self.model,
+            cx,
+        );
 
         let mut header = header;
         if let Some((index, _)) = category {
@@ -3225,36 +3400,11 @@ impl DmView {
         if snapshot.characters.is_empty() && snapshot.character_folders.is_empty() {
             return self.home_empty_section(HomeSection::Characters, cx);
         }
-        let mut column = div()
-            .id("pw-home-characters-column")
-            .flex()
-            .flex_col()
-            .gap(px(10.0))
-            .flex_1()
-            .min_h_0()
-            .child(self.home_character_categories_header(snapshot, cx));
-        if snapshot.new_character_category_open {
-            column = column.child(self.home_new_character_category_form(snapshot, cx));
-        }
-        let mut groups = div()
-            .id("pw-home-characters-scroll")
-            .flex()
-            .flex_col()
-            .gap(px(14.0))
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
-            .track_scroll(&self.home_scroll)
-            .pb(px(8.0));
-        groups = groups.child(self.home_character_group(None, snapshot, cx));
-        for folder in &snapshot.character_folders {
-            groups = groups.child(self.home_character_group(Some(folder.as_str()), snapshot, cx));
-        }
-        column = column.child(groups);
         let new_model = self.model.clone();
         let new_button = Button::new("pw-home-new-character")
             .outline()
             .h(px(30.0))
+            .tab_stop(false)
             .icon(
                 Icon::default()
                     .path("icons/user-plus.svg")
@@ -3274,6 +3424,7 @@ impl DmView {
         let dicecloud = Button::new("pw-home-dicecloud-import")
             .outline()
             .h(px(30.0))
+            .tab_stop(false)
             .disabled(true)
             .icon(
                 Icon::default()
@@ -3283,91 +3434,43 @@ impl DmView {
             )
             .label(pw_i18n::t("home.dicecloud.import"))
             .tooltip(pw_i18n::t("home.dicecloud.disabled"))
-            .accessibility_label(pw_i18n::t("home.dicecloud.disabled"));
-        column
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.0))
-                    .child(new_button)
-                    .child(dicecloud),
-            )
-            .into_any_element()
-    }
-
-    fn home_character_categories_header(
-        &self,
-        snapshot: &HomeSnapshot,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let edit_model = self.model.clone();
-        let edit = Button::new("pw-home-character-categories-edit")
-            .ghost()
-            .h(px(30.0))
-            .icon(
-                Icon::default()
-                    .path(if snapshot.character_categories_editing {
-                        "icons/check.svg"
-                    } else {
-                        "icons/pencil.svg"
-                    })
-                    .w(px(13.0))
-                    .h(px(13.0)),
-            )
-            .label(if snapshot.character_categories_editing {
-                pw_i18n::t("home.categories.done")
-            } else {
-                pw_i18n::t("home.categories.edit")
-            })
-            .tooltip(pw_i18n::t("home.categories.edit"))
-            .on_click(move |_, _, cx| {
-                edit_model.update(cx, |model, cx| {
-                    if let Some(home) = model.app.home_mut() {
-                        let editing = !home.character_categories_editing;
-                        home.set_character_categories_editing(editing);
-                    }
-                    cx.notify();
-                });
-            });
-        let new_model = self.model.clone();
-        let new = Button::new("pw-home-character-categories-new")
-            .ghost()
-            .h(px(30.0))
-            .icon(
-                Icon::default()
-                    .path("icons/plus.svg")
-                    .w(px(13.0))
-                    .h(px(13.0)),
-            )
-            .label(pw_i18n::t("home.categories.new"))
-            .tooltip(pw_i18n::t("home.categories.new"))
-            .on_click(move |_, _, cx| {
-                new_model.update(cx, |model, cx| {
-                    if let Some(home) = model.app.home_mut() {
-                        home.set_new_character_category_open(true);
-                    }
-                    cx.notify();
-                });
-            });
-        let mut actions = div().flex().items_center().gap(px(6.0)).child(edit);
-        if snapshot.character_categories_editing {
-            actions = actions.child(new);
-        }
-        div()
+            .accessibility_label(pw_i18n::t("home.dicecloud.disabled"))
+            .into_any_element();
+        let mut column = div()
+            .id("pw-home-characters-column")
             .flex()
-            .items_center()
-            .justify_between()
-            .gap(px(8.0))
-            .child(
-                div()
-                    .text_size(px(12.0))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(cx.theme().foreground)
-                    .child(pw_i18n::t("home.categories.title")),
-            )
-            .child(actions)
-            .into_any_element()
+            .flex_col()
+            .gap(px(10.0))
+            .flex_1()
+            .min_h_0()
+            .child(section_header(
+                new_button,
+                Some(dicecloud),
+                category_tools(
+                    CategoryKind::Characters,
+                    snapshot.character_categories_editing,
+                    &self.model,
+                    cx,
+                ),
+            ));
+        if snapshot.new_character_category_open {
+            column = column.child(self.home_new_character_category_form(snapshot, cx));
+        }
+        let mut groups = div()
+            .id("pw-home-characters-scroll")
+            .flex()
+            .flex_col()
+            .gap(px(14.0))
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .track_scroll(&self.home_scroll)
+            .pb(px(8.0));
+        groups = groups.child(self.home_character_group(None, snapshot, cx));
+        for folder in &snapshot.character_folders {
+            groups = groups.child(self.home_character_group(Some(folder.as_str()), snapshot, cx));
+        }
+        column.child(groups).into_any_element()
     }
 
     fn home_new_character_category_form(
@@ -3437,70 +3540,15 @@ impl DmView {
             .filter(|(_, character)| character.folder.as_deref() == category)
             .map(|(index, _)| index)
             .collect();
-        let toggle_model = self.model.clone();
-        let toggle_folder = category.map(str::to_string);
-        let mut header = div()
-            .id(match category {
-                Some(folder) => format!("pw-home-character-category-{folder}"),
-                None => "pw-home-character-category-all".to_string(),
-            })
-            .h(px(34.0))
-            .flex()
-            .items_center()
-            .gap(px(8.0))
-            .px(px(4.0))
-            .rounded(px(6.0))
-            .cursor_pointer()
-            .role(gpui_kit::Role::Button)
-            .aria_expanded(!collapsed)
-            .aria_label(pw_i18n::t_args(
-                "home.categories.toggle",
-                &[("category", &label)],
-            ))
-            .on_click(move |_, _, cx| {
-                let folder = toggle_folder.clone();
-                toggle_model.update(cx, |model, cx| {
-                    if let Some(home) = model.app.home_mut() {
-                        home.toggle_character_category(folder.as_deref());
-                    }
-                    cx.notify();
-                });
-            })
-            .child(
-                Icon::default()
-                    .path(if collapsed {
-                        "icons/chevron-right.svg"
-                    } else {
-                        "icons/chevron-down.svg"
-                    })
-                    .w(px(14.0))
-                    .h(px(14.0))
-                    .text_color(cx.theme().muted_foreground),
-            )
-            .child(
-                Icon::default()
-                    .path(if category.is_some() {
-                        "icons/folder.svg"
-                    } else {
-                        "icons/layers.svg"
-                    })
-                    .w(px(15.0))
-                    .h(px(15.0))
-                    .text_color(cx.theme().muted_foreground),
-            )
-            .child(
-                div()
-                    .text_size(px(13.0))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(cx.theme().foreground)
-                    .child(label.clone()),
-            )
-            .child(
-                div()
-                    .text_size(px(11.0))
-                    .text_color(cx.theme().muted_foreground)
-                    .child(indices.len().to_string()),
-            );
+        let mut header = category_header(
+            CategoryKind::Characters,
+            category.map(str::to_string),
+            label.clone(),
+            indices.len(),
+            collapsed,
+            &self.model,
+            cx,
+        );
         if let Some(folder) = category {
             if snapshot.character_categories_editing {
                 let delete_model = self.model.clone();
@@ -3639,6 +3687,48 @@ impl DmView {
                             .child(character.detail.clone()),
                     ),
             );
+        let menu_model = self.model.clone();
+        let right_model = self.model.clone();
+        let more = Button::new(("pw-home-character-more", index))
+            .ghost()
+            .w(px(28.0))
+            .h(px(24.0))
+            .tab_stop(false)
+            .icon(
+                Icon::default()
+                    .path("icons/ellipsis.svg")
+                    .w(px(14.0))
+                    .h(px(14.0))
+                    .text_color(cx.theme().muted_foreground),
+            )
+            .tooltip(pw_i18n::t_args(
+                "home.more_actions",
+                &[("name", &character.name)],
+            ))
+            .accessibility_label(pw_i18n::t_args(
+                "home.more_actions",
+                &[("name", &character.name)],
+            ))
+            .on_click(move |event, _, cx| {
+                cx.stop_propagation();
+                let at = event.position();
+                let at = (at.x.as_f32(), at.y.as_f32());
+                menu_model.update(cx, |model, cx| {
+                    model.app.home_open_character_menu_at(index, at);
+                    cx.notify();
+                });
+            })
+            .into_any_element();
+        row = row
+            .child(more)
+            .on_mouse_down(MouseButton::Right, move |event, _, cx| {
+                cx.stop_propagation();
+                let at = (event.position.x.as_f32(), event.position.y.as_f32());
+                right_model.update(cx, |model, cx| {
+                    model.app.home_open_character_menu_at(index, at);
+                    cx.notify();
+                });
+            });
         if snapshot.character_categories_editing {
             let up_model = self.model.clone();
             let down_model = self.model.clone();
@@ -3754,6 +3844,7 @@ impl DmView {
         let new_note = Button::new("pw-home-new-note")
             .outline()
             .h(px(30.0))
+            .tab_stop(false)
             .icon(
                 Icon::default()
                     .path("icons/notebook-pen.svg")
@@ -3770,40 +3861,19 @@ impl DmView {
                 });
             })
             .into_any_element();
-        let folder_model = self.model.clone();
-        let new_folder = Button::new("pw-home-new-note-folder")
-            .ghost()
-            .h(px(30.0))
-            .icon(
-                Icon::default()
-                    .path("icons/folder-plus.svg")
-                    .w(px(14.0))
-                    .h(px(14.0)),
-            )
-            .label(pw_i18n::t("home.note.folder.new"))
-            .tooltip(pw_i18n::t("home.note.folder.new.tooltip"))
-            .accessibility_label(pw_i18n::t("home.note.folder.new"))
-            .on_click(move |_, _, cx| {
-                folder_model.update(cx, |model, cx| {
-                    model.app.home_open_note_folder_field();
-                    cx.notify();
-                });
-            })
-            .into_any_element();
-        let header = div()
-            .flex()
-            .items_center()
-            .justify_between()
-            .gap(px(8.0))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.0))
-                    .child(new_note)
-                    .child(new_folder),
-            )
-            .child(self.home_note_view_toggle(snapshot, cx));
+        let header = section_header(
+            new_note,
+            Some(self.home_note_view_toggle(snapshot, cx)),
+            category_tools(
+                CategoryKind::Notes,
+                snapshot.categories_editing,
+                &self.model,
+                cx,
+            ),
+        );
+        // The breadcrumb is the file manager's title: where the highlighted
+        // row lives, not the whole tree repeated as a root row.
+        let breadcrumb = self.home_note_breadcrumb(snapshot, cx);
         let mut list = div()
             .id("pw-home-notes-scroll")
             .flex_1()
@@ -3813,7 +3883,8 @@ impl DmView {
             .flex()
             .flex_col()
             .gap(px(10.0))
-            .child(header);
+            .child(header)
+            .child(breadcrumb);
         if let Some(error) = &snapshot.note_folder_error {
             list = list.child(panel_status(StatusTone::Error, error.clone(), cx));
         }
@@ -3835,6 +3906,51 @@ impl DmView {
             NoteView::Grid => self.home_note_grid(snapshot, cx),
         };
         list.child(body).into_any_element()
+    }
+
+    /// The path of the highlighted Notes row: `Notes / lore / npcs`.
+    fn home_note_breadcrumb(&self, snapshot: &HomeSnapshot, cx: &mut Context<Self>) -> AnyElement {
+        let folder = snapshot.note_folder_of_selection.clone();
+        let mut trail = div()
+            .id("pw-home-note-breadcrumb")
+            .flex()
+            .items_center()
+            .gap(px(5.0))
+            .h(px(26.0))
+            .debug_selector(|| "pw-home-note-breadcrumb".into())
+            .role(gpui_kit::Role::Navigation)
+            .aria_label(pw_i18n::t("home.note.breadcrumb.label"))
+            .child(
+                Icon::default()
+                    .path("icons/notebook-text.svg")
+                    .w(px(13.0))
+                    .h(px(13.0))
+                    .text_color(cx.theme().muted_foreground),
+            )
+            .child(
+                div()
+                    .text_size(px(11.0))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(cx.theme().foreground)
+                    .child(pw_i18n::t("home.section.notes")),
+            );
+        for segment in folder.split('/').filter(|part| !part.is_empty()) {
+            trail = trail
+                .child(
+                    Icon::default()
+                        .path("icons/chevron-right.svg")
+                        .w(px(11.0))
+                        .h(px(11.0))
+                        .text_color(cx.theme().muted_foreground),
+                )
+                .child(
+                    div()
+                        .text_size(px(11.0))
+                        .text_color(cx.theme().muted_foreground)
+                        .child(segment.to_string()),
+                );
+        }
+        trail.into_any_element()
     }
 
     /// The list/grid pair beside the Notes tab's New note control.
@@ -4010,7 +4126,8 @@ impl DmView {
         bar.into_any_element()
     }
 
-    /// One folder header: chevron, name, count, delete, and a drop target.
+    /// One folder row: chevron, folder icon, name, count, delete, and a
+    /// drop target. It is the file manager's folder line, not a map group.
     fn home_note_folder_row(
         &self,
         path: &str,
@@ -4024,34 +4141,35 @@ impl DmView {
             .collapsed_note_folders
             .iter()
             .any(|folder| folder == path);
-        let label = if path.is_empty() {
-            pw_i18n::t("home.note.folder.all").to_string()
-        } else {
-            path.rsplit('/').next().unwrap_or(path).to_string()
-        };
-        let toggle_model = self.model.clone();
+        let label = path.rsplit('/').next().unwrap_or(path).to_string();
+        let select_model = self.model.clone();
         let toggle_path = path.to_string();
         let delete_model = self.model.clone();
         let delete_path = path.to_string();
-        let drop_folder = if path.is_empty() {
-            None
-        } else {
-            Some(path.to_string())
-        };
+        let drop_folder = Some(path.to_string());
         let drop_model = self.model.clone();
         let drop_border = theme.primary;
+        let row_index = snapshot
+            .note_rows
+            .iter()
+            .position(|row| matches!(row, crate::NoteRow::Folder { path: candidate, .. } if candidate == path))
+            .unwrap_or(0);
+        let selected = row_index == snapshot.note_selection;
         let mut row = div()
             .id(format!("pw-home-note-folder-{path}"))
-            .h(px(34.0))
+            .h(px(36.0))
             .flex_shrink_0()
             .flex()
             .items_center()
             .gap(px(8.0))
-            .pl(px(4.0 + depth as f32 * 12.0))
-            .pr(px(6.0))
-            .rounded(px(6.0))
-            .border_1()
-            .border_color(theme.background)
+            .pl(px(10.0 + depth as f32 * 14.0))
+            .pr(px(8.0))
+            .border_b_1()
+            .border_color(theme.border)
+            .when(selected, |row| {
+                row.bg(theme.muted).border_l_2().border_color(theme.primary)
+            })
+            .when(selected, |row| row.aria_active_descendant())
             .cursor_pointer()
             .role(gpui_kit::Role::Button)
             .aria_label(pw_i18n::t_args(
@@ -4061,7 +4179,8 @@ impl DmView {
             .aria_expanded(!collapsed)
             .on_click(move |_, _, cx| {
                 let path = toggle_path.clone();
-                toggle_model.update(cx, |model, cx| {
+                select_model.update(cx, |model, cx| {
+                    model.app.home_select_note_row(row_index);
                     model.app.home_toggle_note_folder(&path);
                     cx.notify();
                 });
@@ -4089,17 +4208,15 @@ impl DmView {
             )
             .child(
                 Icon::default()
-                    .path(if path.is_empty() {
-                        "icons/layers.svg"
-                    } else {
-                        "icons/folder.svg"
-                    })
+                    .path("icons/folder.svg")
                     .w(px(15.0))
                     .h(px(15.0))
                     .text_color(theme.muted_foreground),
             )
             .child(
                 div()
+                    .flex_1()
+                    .min_w_0()
                     .text_size(px(13.0))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(theme.foreground)
@@ -4108,50 +4225,55 @@ impl DmView {
             )
             .child(
                 div()
+                    .w(px(96.0))
+                    .flex_shrink_0()
+                    .text_right()
                     .text_size(px(11.0))
                     .text_color(theme.muted_foreground)
-                    .child(count.to_string()),
+                    .child(pw_i18n::tn("home.note.folder.count", count as u64, &[])),
             );
-        if !path.is_empty() {
-            let delete_label = pw_i18n::t_args("home.note.folder.delete", &[("name", path)]);
-            row = row.child(div().flex_1()).child(
-                Button::new(format!("pw-home-note-folder-delete-{path}"))
-                    .ghost()
-                    .w(px(24.0))
-                    .h(px(24.0))
-                    .tab_stop(false)
-                    .icon(
-                        Icon::default()
-                            .path("icons/trash.svg")
-                            .w(px(13.0))
-                            .h(px(13.0))
-                            .text_color(theme.danger),
-                    )
-                    .tooltip(pw_i18n::t("home.note.folder.delete.tooltip"))
-                    .accessibility_label(delete_label)
-                    .on_click(move |_, _, cx| {
-                        cx.stop_propagation();
-                        let path = delete_path.clone();
-                        delete_model.update(cx, |model, cx| {
-                            let _ = model.app.home_delete_note_folder(&path);
-                            cx.notify();
-                        });
-                    }),
-            );
-        }
+        let delete_label = pw_i18n::t_args("home.note.folder.delete", &[("name", path)]);
+        row = row.child(
+            Button::new(format!("pw-home-note-folder-delete-{path}"))
+                .ghost()
+                .w(px(24.0))
+                .h(px(24.0))
+                .tab_stop(false)
+                .icon(
+                    Icon::default()
+                        .path("icons/trash.svg")
+                        .w(px(13.0))
+                        .h(px(13.0))
+                        .text_color(theme.danger),
+                )
+                .tooltip(pw_i18n::t("home.note.folder.delete.tooltip"))
+                .accessibility_label(delete_label)
+                .on_click(move |_, _, cx| {
+                    cx.stop_propagation();
+                    let path = delete_path.clone();
+                    delete_model.update(cx, |model, cx| {
+                        let _ = model.app.home_delete_note_folder(&path);
+                        cx.notify();
+                    });
+                }),
+        );
         row.into_any_element()
     }
 
-    /// One note row in the list.
+    /// One note row in the list: the name in the name column and the
+    /// changed date in the changed column, the way a file manager reads.
     fn home_note_row(
         &self,
         index: usize,
         note: &NoteLine,
         depth: usize,
+        row_index: usize,
         selected: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let open_model = self.model.clone();
+        let select_model = self.model.clone();
+        let menu_model = self.model.clone();
+        let right_model = self.model.clone();
         let move_model = self.model.clone();
         let drag = NoteDrag {
             relative_path: note.relative_path.clone(),
@@ -4159,27 +4281,46 @@ impl DmView {
         };
         div()
             .id(("pw-home-note", index))
+            .h(px(36.0))
             .flex()
-            .items_start()
-            .gap(px(10.0))
-            .pl(px(10.0 + depth as f32 * 12.0))
-            .pr(px(10.0))
-            .py(px(10.0))
-            .when(index > 0, |row| {
-                row.border_t_1().border_color(cx.theme().border)
+            .items_center()
+            .gap(px(8.0))
+            .pl(px(10.0 + depth as f32 * 14.0))
+            .pr(px(8.0))
+            .border_b_1()
+            .border_color(cx.theme().border)
+            .when(selected, |row| {
+                row.bg(cx.theme().muted)
+                    .border_l_2()
+                    .border_color(cx.theme().primary)
             })
-            .when(selected, |row| row.bg(cx.theme().muted))
             .when(selected, |row| row.aria_active_descendant())
             .cursor_pointer()
             .role(gpui_kit::Role::ListItem)
+            .aria_label(pw_i18n::t_args(
+                "home.note.row.label",
+                &[("name", &note.title), ("date", &note.date)],
+            ))
             .on_drag(drag, |drag, _, _, cx| {
                 cx.new(|_| NoteDragPreview {
                     title: drag.title.clone(),
                 })
             })
-            .on_click(move |_, _, cx| {
-                open_model.update(cx, |model, cx| {
-                    let _ = model.app.home_open_note(index);
+            .on_click(move |event, _, cx| {
+                let open = event.click_count() >= 2;
+                select_model.update(cx, |model, cx| {
+                    model.app.home_select_note_row(row_index);
+                    if open {
+                        let _ = model.app.home_open_note(index);
+                    }
+                    cx.notify();
+                });
+            })
+            .on_mouse_down(MouseButton::Right, move |event, _, cx| {
+                cx.stop_propagation();
+                let at = (event.position.x.as_f32(), event.position.y.as_f32());
+                right_model.update(cx, |model, cx| {
+                    model.app.home_open_note_menu_at(index, at);
                     cx.notify();
                 });
             })
@@ -4188,31 +4329,57 @@ impl DmView {
                     .path("icons/notebook-text.svg")
                     .w(px(15.0))
                     .h(px(15.0))
-                    .mt(px(1.0))
                     .text_color(cx.theme().muted_foreground),
             )
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .gap(px(1.0))
-                    .child(
-                        div()
-                            .text_size(px(13.0))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(cx.theme().foreground)
-                            .truncate()
-                            .child(note.title.clone()),
+                    .text_size(px(13.0))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(cx.theme().foreground)
+                    .truncate()
+                    .child(note.title.clone()),
+            )
+            .child(
+                div()
+                    .w(px(96.0))
+                    .flex_shrink_0()
+                    .text_right()
+                    .text_size(px(11.0))
+                    .text_color(cx.theme().muted_foreground)
+                    .child(note.date.clone()),
+            )
+            .child(
+                Button::new(format!("pw-home-note-more-{index}"))
+                    .ghost()
+                    .w(px(24.0))
+                    .h(px(24.0))
+                    .tab_stop(false)
+                    .icon(
+                        Icon::default()
+                            .path("icons/ellipsis.svg")
+                            .w(px(13.0))
+                            .h(px(13.0))
+                            .text_color(cx.theme().muted_foreground),
                     )
-                    .child(
-                        div()
-                            .text_size(px(11.0))
-                            .text_color(cx.theme().muted_foreground)
-                            .truncate()
-                            .child(note.excerpt.clone()),
-                    ),
+                    .tooltip(pw_i18n::t_args(
+                        "home.more_actions",
+                        &[("name", &note.title)],
+                    ))
+                    .accessibility_label(pw_i18n::t_args(
+                        "home.more_actions",
+                        &[("name", &note.title)],
+                    ))
+                    .on_click(move |event, _, cx| {
+                        cx.stop_propagation();
+                        let at = event.position();
+                        let at = (at.x.as_f32(), at.y.as_f32());
+                        menu_model.update(cx, |model, cx| {
+                            model.app.home_open_note_menu_at(index, at);
+                            cx.notify();
+                        });
+                    }),
             )
             .child(
                 Button::new(format!("pw-home-note-move-{index}"))
@@ -4240,8 +4407,37 @@ impl DmView {
             .into_any_element()
     }
 
-    /// The notes as one card of rows, folders included.
+    /// The notes as one card of rows, folders included, with a column head.
     fn home_note_list(&self, snapshot: &HomeSnapshot, cx: &mut Context<Self>) -> AnyElement {
+        let head = div()
+            .h(px(30.0))
+            .flex()
+            .items_center()
+            .gap(px(8.0))
+            .pl(px(10.0))
+            .pr(px(8.0))
+            .border_b_1()
+            .border_color(cx.theme().border)
+            .child(div().w(px(15.0)))
+            .child(
+                div()
+                    .flex_1()
+                    .text_size(px(11.0))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(cx.theme().muted_foreground)
+                    .child(pw_i18n::t("home.note.column.name")),
+            )
+            .child(
+                div()
+                    .w(px(96.0))
+                    .flex_shrink_0()
+                    .text_right()
+                    .text_size(px(11.0))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(cx.theme().muted_foreground)
+                    .child(pw_i18n::t("home.note.column.changed")),
+            )
+            .child(div().w(px(48.0)));
         let mut card = div()
             .id("pw-home-note-list")
             .w_full()
@@ -4251,21 +4447,23 @@ impl DmView {
             .border_1()
             .border_color(cx.theme().border)
             .shadow_sm()
-            .p(px(2.0))
+            .overflow_hidden()
             .role(gpui_kit::Role::List)
-            .aria_label(pw_i18n::t("home.section.notes"));
+            .aria_label(pw_i18n::t("home.section.notes"))
+            .child(head);
         for (row_index, row) in snapshot.note_rows.iter().enumerate() {
             match row {
-                NoteRow::Folder { path, depth, count } => {
+                crate::NoteRow::Folder { path, depth, count } => {
                     card =
                         card.child(self.home_note_folder_row(path, *depth, *count, snapshot, cx));
                 }
-                NoteRow::Note { index, depth } => {
+                crate::NoteRow::Note { index, depth } => {
                     let Some(note) = snapshot.notes.get(*index) else {
                         continue;
                     };
                     let selected = row_index == snapshot.note_selection;
-                    card = card.child(self.home_note_row(*index, note, *depth, selected, cx));
+                    card = card
+                        .child(self.home_note_row(*index, note, *depth, row_index, selected, cx));
                 }
             }
         }
@@ -4284,14 +4482,14 @@ impl DmView {
             .aria_label(pw_i18n::t("home.section.notes"));
         for (row_index, row) in snapshot.note_rows.iter().enumerate() {
             match row {
-                NoteRow::Folder { path, depth, count } => {
+                crate::NoteRow::Folder { path, depth, count } => {
                     grid = grid.child(
                         div()
                             .w_full()
                             .child(self.home_note_folder_row(path, *depth, *count, snapshot, cx)),
                     );
                 }
-                NoteRow::Note { index, .. } => {
+                crate::NoteRow::Note { index, .. } => {
                     let Some(note) = snapshot.notes.get(*index) else {
                         continue;
                     };
@@ -4318,8 +4516,9 @@ impl DmView {
         selected: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let open_model = self.model.clone();
-        let move_model = self.model.clone();
+        let select_model = self.model.clone();
+        let menu_model = self.model.clone();
+        let right_model = self.model.clone();
         let drag = NoteDrag {
             relative_path: relative_path.to_string(),
             title: note.title.clone(),
@@ -4348,9 +4547,34 @@ impl DmView {
                     title: drag.title.clone(),
                 })
             })
-            .on_click(move |_, _, cx| {
-                open_model.update(cx, |model, cx| {
-                    let _ = model.app.home_open_note(index);
+            .on_click(move |event, _, cx| {
+                let open = event.click_count() >= 2;
+                select_model.update(cx, |model, cx| {
+                    if open {
+                        let _ = model.app.home_open_note(index);
+                    } else {
+                        model.app.home_select_note_row(
+                            model
+                                .app
+                                .home()
+                                .and_then(|home| {
+                                    home.note_rows()
+                                        .iter()
+                                        .position(|row| {
+                                            matches!(row, crate::NoteRow::Note { index: candidate, .. } if *candidate == index)
+                                        })
+                                })
+                                .unwrap_or(0),
+                        );
+                    }
+                    cx.notify();
+                });
+            })
+            .on_mouse_down(MouseButton::Right, move |event, _, cx| {
+                cx.stop_propagation();
+                let at = (event.position.x.as_f32(), event.position.y.as_f32());
+                right_model.update(cx, |model, cx| {
+                    model.app.home_open_note_menu_at(index, at);
                     cx.notify();
                 });
             })
@@ -4408,24 +4632,32 @@ impl DmView {
                             .child(note.date.clone()),
                     )
                     .child(
-                        Button::new(format!("pw-home-note-card-move-{index}"))
+                        Button::new(format!("pw-home-note-card-more-{index}"))
                             .ghost()
                             .w(px(22.0))
                             .h(px(22.0))
                             .tab_stop(false)
                             .icon(
                                 Icon::default()
-                                    .path("icons/folder-input.svg")
+                                    .path("icons/ellipsis.svg")
                                     .w(px(12.0))
                                     .h(px(12.0))
                                     .text_color(cx.theme().muted_foreground),
                             )
-                            .tooltip(pw_i18n::t("home.note.folder.move.tooltip"))
-                            .accessibility_label(pw_i18n::t("home.note.folder.move.tooltip"))
-                            .on_click(move |_, _, cx| {
+                            .tooltip(pw_i18n::t_args(
+                                "home.more_actions",
+                                &[("name", &note.title)],
+                            ))
+                            .accessibility_label(pw_i18n::t_args(
+                                "home.more_actions",
+                                &[("name", &note.title)],
+                            ))
+                            .on_click(move |event, _, cx| {
                                 cx.stop_propagation();
-                                move_model.update(cx, |model, cx| {
-                                    model.app.home_begin_note_move_for(index);
+                                let at = event.position();
+                                let at = (at.x.as_f32(), at.y.as_f32());
+                                menu_model.update(cx, |model, cx| {
+                                    model.app.home_open_note_menu_at(index, at);
                                     cx.notify();
                                 });
                             }),
@@ -4568,7 +4800,7 @@ impl DmView {
                         .w(px(15.0))
                         .h(px(15.0)),
                 )
-                .label(pw_i18n::t("home.import_image"))
+                .label(pw_i18n::t("home.add_map"))
                 .tooltip(pw_i18n::t("home.empty.import.tooltip"))
                 .accessibility_label(pw_i18n::t("home.import_into_campaign.label"))
                 .on_click(move |_, window, cx| {
@@ -4614,6 +4846,12 @@ impl DmView {
                     let fallback = (HOME_SIDEBAR + 4.0, 60.0 + 56.0 + index as f32 * 54.0 + 4.0);
                     menu_origin(snapshot.menu_at, fallback, window, (240.0, 360.0))
                 }
+                crate::HomeMenu::Character { .. } | crate::HomeMenu::Note { .. } => menu_origin(
+                    snapshot.menu_at,
+                    (window.0 * 0.5, window.1 * 0.4),
+                    window,
+                    (240.0, 240.0),
+                ),
                 crate::HomeMenu::Map { row } => {
                     let logical_width = window.0;
                     let content =
@@ -4643,6 +4881,8 @@ impl DmView {
         let body = match menu {
             crate::HomeMenu::Campaign { index } => self.campaign_menu(index, snapshot, cx),
             crate::HomeMenu::Map { row } => self.map_menu(row, snapshot, cx),
+            crate::HomeMenu::Character { index } => self.character_menu(index, snapshot, cx),
+            crate::HomeMenu::Note { index } => self.note_menu(index, snapshot, cx),
         };
         div()
             .absolute()
@@ -4728,8 +4968,9 @@ impl DmView {
             cx,
             move |_, _, cx| {
                 choose_model.update(cx, |model, cx| {
-                    model.home_choose_path(PathTarget::CampaignIcon(index), cx);
+                    model.app.home_open_icon_picker(index);
                     model.app.home_close_menu();
+                    cx.notify();
                 });
             },
         );
@@ -4966,6 +5207,294 @@ impl DmView {
             .into_any_element()
     }
 
+    /// A character row's menu: open, rename, move to a category, delete.
+    fn character_menu(
+        &self,
+        index: usize,
+        snapshot: &HomeSnapshot,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let model = self.model.clone();
+        let name = snapshot
+            .characters
+            .get(index)
+            .map(|character| character.name.clone())
+            .unwrap_or_else(|| pw_i18n::t("home.character.a_character").to_string());
+        let current_folder = snapshot
+            .characters
+            .get(index)
+            .and_then(|character| character.folder.clone());
+        let open_model = model.clone();
+        let open = menu_item(
+            ("pw-home-menu-open-character", index),
+            "icons/id-card.svg",
+            pw_i18n::t("home.character.menu.open"),
+            Some(pw_i18n::t("home.character.menu.open.tooltip").to_string()),
+            false,
+            cx,
+            move |_, _, cx| {
+                open_model.update(cx, |model, cx| {
+                    let _ = model.app.home_open_character(index);
+                    model.app.home_close_menu();
+                    cx.notify();
+                });
+            },
+        );
+        let rename_model = model.clone();
+        let rename = menu_item(
+            ("pw-home-menu-rename-character", index),
+            "icons/pencil.svg",
+            pw_i18n::t("home.character.menu.rename"),
+            Some(pw_i18n::t("home.character.menu.rename.tooltip").to_string()),
+            false,
+            cx,
+            move |_, _, cx| {
+                rename_model.update(cx, |model, cx| {
+                    model
+                        .app
+                        .home_open_item_rename(crate::RenameTarget::Character, index);
+                    cx.notify();
+                });
+            },
+        );
+        let mut moves = Vec::new();
+        if current_folder.is_some() {
+            let move_model = model.clone();
+            moves.push(menu_item(
+                ("pw-home-menu-character-move-top", index),
+                "icons/layers.svg",
+                pw_i18n::t("home.character.menu.move.all"),
+                None,
+                false,
+                cx,
+                move |_, _, cx| {
+                    move_model.update(cx, |model, cx| {
+                        if let Some(home) = model.app.home_mut() {
+                            let _ = home.move_character_to_folder(index, None);
+                        }
+                        model.app.home_close_menu();
+                        cx.notify();
+                    });
+                },
+            ));
+        }
+        for (folder_index, folder) in snapshot.character_folders.iter().enumerate() {
+            if current_folder.as_deref() == Some(folder.as_str()) {
+                continue;
+            }
+            let move_model = model.clone();
+            let target = folder.clone();
+            let label = pw_i18n::t_args("home.character.menu.move.to", &[("category", folder)]);
+            moves.push(menu_item(
+                ("pw-home-menu-character-move", folder_index),
+                "icons/folder-input.svg",
+                label,
+                None,
+                false,
+                cx,
+                move |_, _, cx| {
+                    let target = target.clone();
+                    move_model.update(cx, |model, cx| {
+                        if let Some(home) = model.app.home_mut() {
+                            let _ = home.move_character_to_folder(index, Some(&target));
+                        }
+                        model.app.home_close_menu();
+                        cx.notify();
+                    });
+                },
+            ));
+        }
+        let delete_model = model.clone();
+        let delete = menu_item(
+            ("pw-home-menu-delete-character", index),
+            "icons/trash.svg",
+            pw_i18n::t("home.character.menu.delete"),
+            Some(pw_i18n::t("home.character.menu.delete.tooltip").to_string()),
+            true,
+            cx,
+            move |_, _, cx| {
+                delete_model.update(cx, |model, cx| {
+                    if let Some(home) = model.app.home_mut() {
+                        home.open_delete_character_confirm(index);
+                    }
+                    cx.notify();
+                });
+            },
+        );
+        let mut menu = menu_panel(cx)
+            .aria_label(pw_i18n::t_args("home.more_actions", &[("name", &name)]))
+            .max_h(px(320.0))
+            .overflow_y_scrollbar()
+            .child(open)
+            .child(rename);
+        if !moves.is_empty() {
+            menu = menu.child(menu_separator());
+            for item in moves {
+                menu = menu.child(item);
+            }
+        }
+        menu.child(menu_separator())
+            .child(delete)
+            .into_any_element()
+    }
+
+    /// A note row's menu: open, rename, move to a folder, delete.
+    fn note_menu(
+        &self,
+        index: usize,
+        snapshot: &HomeSnapshot,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let model = self.model.clone();
+        let Some(note) = snapshot.notes.get(index) else {
+            return div().into_any_element();
+        };
+        let name = note.title.clone();
+        let relative_path = note.relative_path.clone();
+        let open_model = model.clone();
+        let open = menu_item(
+            ("pw-home-menu-open-note", index),
+            "icons/notebook-text.svg",
+            pw_i18n::t("home.note.menu.open"),
+            Some(pw_i18n::t("home.note.menu.open.tooltip").to_string()),
+            false,
+            cx,
+            move |_, _, cx| {
+                open_model.update(cx, |model, cx| {
+                    let _ = model.app.home_open_note(index);
+                    model.app.home_close_menu();
+                    cx.notify();
+                });
+            },
+        );
+        let rename_model = model.clone();
+        let rename = menu_item(
+            ("pw-home-menu-rename-note", index),
+            "icons/pencil.svg",
+            pw_i18n::t("home.note.menu.rename"),
+            Some(pw_i18n::t("home.note.menu.rename.tooltip").to_string()),
+            false,
+            cx,
+            move |_, _, cx| {
+                rename_model.update(cx, |model, cx| {
+                    model
+                        .app
+                        .home_open_item_rename(crate::RenameTarget::Note, index);
+                    cx.notify();
+                });
+            },
+        );
+        let mut moves = Vec::new();
+        let mut folders: Vec<String> = snapshot
+            .note_rows
+            .iter()
+            .filter_map(|row| match row {
+                crate::NoteRow::Folder { path, .. } => Some(path.clone()),
+                crate::NoteRow::Note { .. } => None,
+            })
+            .collect();
+        folders.sort();
+        folders.dedup();
+        let current_folder = relative_path
+            .rsplit_once('/')
+            .map(|(parent, _)| parent.to_string())
+            .unwrap_or_default();
+        if !current_folder.is_empty() {
+            let move_model = model.clone();
+            let path = relative_path.clone();
+            moves.push(menu_item(
+                ("pw-home-menu-note-move-top", index),
+                "icons/layers.svg",
+                pw_i18n::t("home.note.menu.move.top"),
+                None,
+                false,
+                cx,
+                move |_, _, cx| {
+                    let path = path.clone();
+                    move_model.update(cx, |model, cx| {
+                        let _ = model.app.home_move_note_to_folder(&path, None);
+                        model.app.home_close_menu();
+                        cx.notify();
+                    });
+                },
+            ));
+        }
+        for (folder_index, folder) in folders.iter().enumerate() {
+            if folder == &current_folder {
+                continue;
+            }
+            let move_model = model.clone();
+            let path = relative_path.clone();
+            let target = folder.clone();
+            let label = pw_i18n::t_args("home.note.menu.move.to", &[("folder", folder)]);
+            moves.push(menu_item(
+                ("pw-home-menu-note-move", folder_index),
+                "icons/folder-input.svg",
+                label,
+                None,
+                false,
+                cx,
+                move |_, _, cx| {
+                    let path = path.clone();
+                    let target = target.clone();
+                    move_model.update(cx, |model, cx| {
+                        let _ = model.app.home_move_note_to_folder(&path, Some(&target));
+                        model.app.home_close_menu();
+                        cx.notify();
+                    });
+                },
+            ));
+        }
+        let picker_model = model.clone();
+        moves.push(menu_item(
+            ("pw-home-menu-note-move-picker", index),
+            "icons/folder-input.svg",
+            pw_i18n::t("home.note.menu.move.picker"),
+            Some(pw_i18n::t("home.note.folder.move.tooltip").to_string()),
+            false,
+            cx,
+            move |_, _, cx| {
+                picker_model.update(cx, |model, cx| {
+                    model.app.home_begin_note_move_for(index);
+                    model.app.home_close_menu();
+                    cx.notify();
+                });
+            },
+        ));
+        let delete_model = model.clone();
+        let delete = menu_item(
+            ("pw-home-menu-delete-note", index),
+            "icons/trash.svg",
+            pw_i18n::t("home.note.menu.delete"),
+            Some(pw_i18n::t("home.note.menu.delete.tooltip").to_string()),
+            true,
+            cx,
+            move |_, _, cx| {
+                delete_model.update(cx, |model, cx| {
+                    if let Some(home) = model.app.home_mut() {
+                        home.open_delete_note_confirm(index);
+                    }
+                    cx.notify();
+                });
+            },
+        );
+        let mut menu = menu_panel(cx)
+            .aria_label(pw_i18n::t_args("home.more_actions", &[("name", &name)]))
+            .max_h(px(320.0))
+            .overflow_y_scrollbar()
+            .child(open)
+            .child(rename);
+        if !moves.is_empty() {
+            menu = menu.child(menu_separator());
+            for item in moves {
+                menu = menu.child(item);
+            }
+        }
+        menu.child(menu_separator())
+            .child(delete)
+            .into_any_element()
+    }
+
     /// The bottom row: what the pointer and keys mean right now.
     ///
     /// The shortcuts themselves live in the controls' tooltips and in the
@@ -5046,6 +5575,20 @@ impl DmView {
             .into_any_element()
     }
 
+    /// Decode the shipped preset icons once, for the icon dialog.
+    fn ensure_preset_icons(&mut self) {
+        for preset in pw_app::home::CAMPAIGN_ICON_PRESETS {
+            self.campaign_icon_presets
+                .entry(preset.id)
+                .or_insert_with(|| decode_bytes(preset.bytes));
+        }
+    }
+
+    /// The decoded preset, when its PNG could be read.
+    pub(crate) fn preset_image(&self, id: &str) -> Option<Arc<RenderImage>> {
+        self.campaign_icon_presets.get(id).cloned().flatten()
+    }
+
     /// The decoded preview of one map, from the library's 320 px cache.
     ///
     /// The first frame for a map generates or finds the cache file and
@@ -5067,6 +5610,18 @@ impl DmView {
         self.home_thumbs.insert(map_path, image.clone());
         image
     }
+}
+
+/// Decode an embedded PNG into the BGRA image GPUI's atlas expects.
+fn decode_bytes(bytes: &[u8]) -> Option<Arc<RenderImage>> {
+    let image = image::load_from_memory(bytes).ok()?.to_rgba8();
+    let (width, height) = image.dimensions();
+    let mut bgra = image.into_raw();
+    for pixel in bgra.as_chunks_mut::<4>().0 {
+        pixel.swap(0, 2);
+    }
+    let buffer = ImageBuffer::<ImageRgba<u8>, Vec<u8>>::from_raw(width, height, bgra)?;
+    Some(Arc::new(RenderImage::new(vec![Frame::new(buffer)])))
 }
 
 #[cfg(test)]
