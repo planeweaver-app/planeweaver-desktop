@@ -288,10 +288,11 @@ impl App {
         self.settings_scope = SettingsScope::Document;
         self.library_open = false;
         self.tokens_open = false;
-        // Settings is a full-window mode, not a right-hand sheet: a popover
-        // would be hidden behind it, so opening Settings closes it instead
-        // of leaving an invisible card owning Escape.
-        self.share.open = false;
+        // Settings is a right-hand sheet on the map, so the Share popover
+        // stays open beside it. Tokens is another side sheet and is closed
+        // above; the two sheets never share the column.
+        // (The global Settings screen still closes Share because it covers
+        // the whole window.)
         self.settings_notice = None;
         self.settings_error = None;
         self.sync_settings_drafts();

@@ -1147,6 +1147,37 @@ impl DmView {
             .into_any_element()
     }
 
+    /// The document Settings sheet, beside the map.
+    ///
+    /// It is the same section vocabulary as the full-window screen, in the
+    /// 380 px right-hand sheet: a fixed header, one scrolling body and the
+    /// Apply/Reset foot. It never writes the document on open or close; only
+    /// Apply does.
+    pub(crate) fn settings_panel(
+        &mut self,
+        model: &Entity<Model>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let scope = model.read(cx).app.settings_scope();
+        if !self.settings_panel_visible {
+            self.settings_panel_visible = true;
+            window.focus(&self.focus, cx);
+            self.sync_inputs(Some(Panel::Settings), true, window, cx);
+        } else {
+            self.sync_inputs(Some(Panel::Settings), false, window, cx);
+        }
+        let body = self.settings_body(model, scope, cx);
+        let footer = self.settings_footer(model, scope, cx);
+        self.panel_card(
+            Panel::Settings,
+            pw_i18n::t("panel.settings.title"),
+            body,
+            Some(footer),
+            cx,
+        )
+    }
+
     /// The full-window Settings screen.
     ///
     /// It is a mode of the same window, not a sheet: the editor's document,

@@ -230,6 +230,10 @@ fn the_floating_surfaces_are_separate_targets() {
         assert!(!overlaps(layout.view, panel), "view stays clear at {width}");
         assert!(!overlaps(layout.share, panel));
         assert!(!overlaps(layout.nav, panel));
+        assert!(
+            panel.x > width / 2.0,
+            "the sheet keeps the map's centre visible at {width}"
+        );
     }
 }
 
@@ -520,8 +524,12 @@ fn the_shell_names_the_panel_the_app_has_open() {
     assert_eq!(panel_of(&app), None);
     app.open_settings();
     assert_eq!(panel_of(&app), Some(Panel::Settings));
+    assert_eq!(app.settings_scope(), crate::SettingsScope::Document);
     app.open_tokens();
     assert_eq!(panel_of(&app), Some(Panel::Tokens));
+    assert!(!app.settings_open, "Tokens closes the Settings sheet");
+    app.open_settings();
+    assert!(!app.tokens_open, "Settings closes the Tokens sheet");
     app.close_panels();
     assert_eq!(panel_of(&app), None);
     // Share is a popover, not a sheet: it owns Escape and its own inputs,
@@ -573,15 +581,19 @@ fn the_share_picker_and_a_sheet_stay_open_and_usable_together() {
     assert!(!app.handle_key(Key::Escape));
     assert!(!app.tokens_open, "the next Escape closes the sheet");
 
-    // Settings is a full-window mode, not a sheet: opening it closes the
-    // popover rather than hiding it behind the screen and leaving it to own
-    // Escape.
+    // Document Settings is a right-hand sheet, so the popover stays open
+    // beside it. Escape still belongs to Share first; the next press closes
+    // the sheet.
     app.open_share();
     app.open_settings();
-    assert!(!app.share.open, "Settings closes the popover");
+    assert!(app.share.open, "Settings sits beside the popover");
     assert!(app.settings_open);
+    assert_eq!(panel_of(&app), Some(Panel::Settings));
     assert!(!app.handle_key(Key::Escape));
-    assert!(!app.settings_open, "Escape closes Settings");
+    assert!(!app.share.open, "the first Escape closes Share");
+    assert!(app.settings_open, "the sheet stays open");
+    assert!(!app.handle_key(Key::Escape));
+    assert!(!app.settings_open, "the next Escape closes Settings");
 
     // Closing every sheet is not the same command as closing the picker.
     app.open_library();
@@ -589,6 +601,19 @@ fn the_share_picker_and_a_sheet_stay_open_and_usable_together() {
     app.close_panels();
     assert!(app.share.open, "close_panels leaves the popover alone");
     assert!(!app.library_open);
+}
+
+#[test]
+fn the_sheet_leaves_the_map_s_centre_visible() {
+    for (width, height) in [(1280.0, 720.0), (1000.0, 620.0)] {
+        let layout = chrome_layout(width, height, sheet(Tool::Select));
+        let panel = layout.panel.expect("an open sheet");
+        assert!(
+            panel.x > width / 2.0,
+            "the sheet starts right of the map's centre at {width}"
+        );
+        assert!(panel.width == 380.0);
+    }
 }
 
 #[test]

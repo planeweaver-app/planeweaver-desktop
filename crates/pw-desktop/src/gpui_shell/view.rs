@@ -86,6 +86,8 @@ pub(crate) struct DmView {
     /// Whether the settings screen was up on the last frame, so its inputs
     /// are filled once per opening instead of once per frame.
     pub(crate) settings_visible: bool,
+    /// Whether the document Settings sheet was up on the last frame.
+    pub(crate) settings_panel_visible: bool,
     /// The character document screen's scroll position.
     pub(crate) character_scroll: ScrollHandle,
     /// Whether the character screen was up on the last frame.
@@ -692,6 +694,7 @@ impl DmView {
             )),
             settings_scroll: ScrollHandle::new(),
             settings_visible: false,
+            settings_panel_visible: false,
             character_scroll: ScrollHandle::new(),
             character_visible: false,
             character_field_input,

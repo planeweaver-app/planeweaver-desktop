@@ -38,15 +38,22 @@ impl Render for DmView {
         // The map may have just been installed: its pixels are new, so the
         // renderer's textures are the previous map's until this runs.
         self.sync_map_textures(cx);
-        // Settings is a full-window screen, not a sheet. It draws instead of
-        // the map or the start screen, and because nothing here touches the
-        // document, camera, tool or open campaign, Back returns to exactly
-        // the place the DM left.
-        if self.model.read(cx).app.settings_open {
+        // The global Settings screen is a full-window mode. The document's
+        // Settings is a right-hand sheet, so it falls through to the normal
+        // map frame and is appended with the other sheets below.
+        if self.model.read(cx).app.settings_open
+            && self.model.read(cx).app.settings_scope() == crate::SettingsScope::Global
+        {
+            self.settings_panel_visible = false;
             crate::note_first_frame();
             return self.settings_screen(window, cx);
         }
         self.settings_visible = false;
+        if !(self.model.read(cx).app.settings_open
+            && self.model.read(cx).app.settings_scope() == crate::SettingsScope::Document)
+        {
+            self.settings_panel_visible = false;
+        }
         // The character document screen is the same kind of mode: it draws
         // instead of the campaign pane and returns to the Characters tab.
         if self.model.read(cx).app.home_character_open() {
@@ -276,8 +283,7 @@ impl Render for DmView {
                 root = root.child(self.tokens_panel(&model, cx));
             }
             Some(Panel::Settings) => {
-                // Settings is a full-window screen and returns before this
-                // point; the arm stays for the exhaustive match.
+                root = root.child(self.settings_panel(&model, window, cx));
             }
             None => {}
         }

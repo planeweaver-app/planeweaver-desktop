@@ -1631,6 +1631,7 @@ mod tests {
         app.open_settings();
         assert!(app.settings_open);
         assert_eq!(app.settings_scope(), SettingsScope::Document);
+        app.settings_grid_size = 90;
         let during = (
             app.document.id,
             app.map_path.clone(),
@@ -1648,5 +1649,9 @@ mod tests {
             app.tool,
         );
         assert_eq!(after, before, "Back returns to the same place");
+        assert_eq!(
+            app.document.grid.square_size, 70,
+            "closing the sheet drops the unapplied draft"
+        );
     }
 }

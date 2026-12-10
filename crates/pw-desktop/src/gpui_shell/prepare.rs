@@ -592,10 +592,10 @@ pub(crate) fn prepare_app(args: Args) -> crate::App {
     let panel = std::env::var("PLANEWEAVER_GPUI_PANEL")
         .or_else(|_| std::env::var("PLANEWEAVER_PANEL"))
         .ok();
-    // Two surfaces can be opened together for a proof: `tokens+share`
-    // shows the picker beside a sheet, which is the coexistence the popover
-    // is built for. Settings is a full-window screen, so it is not a third
-    // surface here: opening it closes the picker.
+    // Two surfaces can be opened together for a proof: `tokens+share` and
+    // `settings+share` show the picker beside a sheet, which is the
+    // coexistence the popover is built for. The global Settings screen still
+    // closes the picker; the document Settings sheet sits beside it.
     if let Some(panel) = panel.as_deref() {
         for part in panel.split(['+', ',']) {
             match part.trim() {
