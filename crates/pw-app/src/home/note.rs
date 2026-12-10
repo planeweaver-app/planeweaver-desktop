@@ -514,6 +514,7 @@ impl HomeState {
                     "home.note.folder.created",
                     &[("name", &created)],
                 ));
+                self.notice_action = None;
                 Ok(created)
             }
             Err(error) => {
@@ -539,6 +540,7 @@ impl HomeState {
                     "home.note.folder.deleted",
                     &[("name", folder), ("count", &moved.to_string())],
                 ));
+                self.notice_action = None;
                 self.note_folder_error = None;
                 Ok(moved)
             }
@@ -560,6 +562,14 @@ impl HomeState {
             .note_store()
             .ok_or_else(|| pw_i18n::t("home.error.open_campaign").to_string())?;
         let open_id = self.open_note.as_ref().map(|open| open.note.id);
+        let previous_folder = self
+            .notes
+            .iter()
+            .find(|entry| entry.relative_path == relative_path)
+            .and_then(|entry| {
+                let folder = note_folder_of(entry);
+                (!folder.is_empty()).then(|| folder.to_string())
+            });
         match store.move_note(relative_path, folder) {
             Ok(moved) => {
                 self.refresh_note_index();
@@ -578,6 +588,10 @@ impl HomeState {
                         &[("name", &name), ("folder", folder)],
                     ),
                     None => pw_i18n::t_args("home.note.folder.moved_top", &[("name", &name)]),
+                });
+                self.notice_action = Some(NoticeAction::MoveNote {
+                    relative_path: moved.relative_path.clone(),
+                    folder: previous_folder,
                 });
                 self.note_folder_error = None;
                 Ok(())
@@ -670,6 +684,7 @@ impl HomeState {
                     "home.note.folder.moved_path",
                     &[("path", &moved.relative_path)],
                 ));
+                self.notice_action = None;
                 Ok(())
             }
             Err(error) => {

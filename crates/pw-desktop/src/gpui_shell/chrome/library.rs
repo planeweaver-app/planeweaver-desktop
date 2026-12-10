@@ -48,22 +48,19 @@ impl DmView {
         model: &Entity<Model>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let (campaign, selection, notice, error) = {
+        let (campaign, selection, error) = {
             let model = model.read(cx);
             let app = &model.app;
             (
                 app.library_campaign.clone(),
                 app.library_selection,
-                app.library_notice.clone(),
                 app.library_error.clone(),
             )
         };
-        // A notice or an error is a panel-level event, so both are the first
-        // thing in the body, above the first section, on the same surface.
+        // A failure stays beside the controls; a success has already become a
+        // toast, so the panel body is not pushed down by a sentence the DM
+        // has read.
         let mut body = div().flex().flex_col().gap(px(PANEL_SECTION_GAP));
-        if let Some(notice) = notice {
-            body = body.child(panel_status(StatusTone::Success, notice, cx));
-        }
         if let Some(error) = error {
             body = body.child(panel_status(StatusTone::Error, error, cx));
         }

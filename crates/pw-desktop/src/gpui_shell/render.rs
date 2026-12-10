@@ -34,7 +34,13 @@ impl DmView {
 impl Render for DmView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let startup_model = self.model.clone();
-        startup_model.update(cx, |model, cx| model.service_open_install(cx));
+        startup_model.update(cx, |model, cx| {
+            model.service_open_install(cx);
+            // A screen or panel reports a finished action into its own
+            // field; this is the one place that turns those fields into the
+            // stack, whichever screen is about to draw.
+            model.drain_notices(cx);
+        });
         // The map may have just been installed: its pixels are new, so the
         // renderer's textures are the previous map's until this runs.
         self.sync_map_textures(cx);
@@ -46,7 +52,13 @@ impl Render for DmView {
         {
             self.settings_panel_visible = false;
             crate::note_first_frame();
-            return self.settings_screen(window, cx);
+            let screen = self.settings_screen(window, cx);
+            return div()
+                .size_full()
+                .relative()
+                .child(screen)
+                .child(self.toast_layer(cx))
+                .into_any_element();
         }
         self.settings_visible = false;
         if !(self.model.read(cx).app.settings_open
@@ -58,7 +70,13 @@ impl Render for DmView {
         // instead of the campaign pane and returns to the Characters tab.
         if self.model.read(cx).app.home_character_open() {
             crate::note_first_frame();
-            return self.character_screen(window, cx);
+            let screen = self.character_screen(window, cx);
+            return div()
+                .size_full()
+                .relative()
+                .child(screen)
+                .child(self.toast_layer(cx))
+                .into_any_element();
         }
         self.character_visible = false;
         // The start screen is a mode of this window, not a second window: no
@@ -78,9 +96,15 @@ impl Render for DmView {
                     .relative()
                     .child(home)
                     .child(overlay)
+                    .child(self.toast_layer(cx))
                     .into_any_element();
             }
-            return home.into_any_element();
+            return div()
+                .size_full()
+                .relative()
+                .child(home)
+                .child(self.toast_layer(cx))
+                .into_any_element();
         }
 
         let viewport = window.viewport_size();
@@ -299,6 +323,7 @@ impl Render for DmView {
         if model.read(cx).context_menu.is_some() {
             root = root.child(self.token_menu(&model, cx));
         }
+        root = root.child(self.toast_layer(cx));
         // Presses and releases are captured at the root so a stroke that
         // ends over chrome still ends: the panel's own handlers may consume
         // the bubble, but never the capture.

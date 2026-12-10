@@ -287,6 +287,7 @@ impl App {
             }
         }
         self.library_notice = Some(message.clone());
+        self.library_notice_action = None;
         self.library_error = None;
         Ok(message)
     }
@@ -312,13 +313,17 @@ impl App {
                 std::env::temp_dir().join("planeweaver-thumbnails"),
             )
         });
-        library
+        let report = library
             .delete(&campaign, &map)
             .map_err(|error| error.to_string())?;
         let name = map_display_name(&map);
         self.refresh_library();
         let message = pw_i18n::t_args("library.notice.trashed", &[("name", &name)]);
         self.library_notice = Some(message.clone());
+        self.library_notice_action = Some(NoticeAction::RestoreMap {
+            campaign: campaign.clone(),
+            entry: report.entry.id.clone(),
+        });
         self.library_error = None;
         Ok(message)
     }
@@ -352,7 +357,7 @@ impl App {
             .as_ref()
             .ok_or_else(|| pw_i18n::t("library.error.not_loaded").to_string())?
             .clone();
-        library
+        let report = library
             .delete(campaign, &map)
             .map_err(|error| error.to_string())?;
         self.refresh_library();
@@ -362,6 +367,10 @@ impl App {
             &[("name", &map_display_name(&map))],
         );
         self.library_notice = Some(message.clone());
+        self.library_notice_action = Some(NoticeAction::RestoreMap {
+            campaign: campaign.clone(),
+            entry: report.entry.id.clone(),
+        });
         self.library_error = None;
         Ok(message)
     }
@@ -390,6 +399,7 @@ impl App {
             pw_i18n::t_args("library.notice.restored", &[("name", &name)])
         };
         self.library_notice = Some(message.clone());
+        self.library_notice_action = None;
         self.library_error = None;
         Ok(message)
     }
@@ -433,6 +443,7 @@ impl App {
             pw_i18n::t_args("library.notice.restored", &[("name", &name)])
         };
         self.library_notice = Some(message.clone());
+        self.library_notice_action = None;
         self.library_error = None;
         Ok(message)
     }
@@ -462,6 +473,7 @@ impl App {
                 "library.notice.moved",
                 &[("name", &map_display_name(&map))],
             ));
+            self.library_notice_action = None;
             self.library_error = None;
         }
         Ok(moved)
@@ -478,6 +490,7 @@ impl App {
         folder: Option<&str>,
     ) -> Result<(), String> {
         let (campaign, map) = self.library_map(path)?;
+        let previous_folder = map.folder.clone();
         let library = self
             .campaign_library
             .as_ref()
@@ -512,6 +525,10 @@ impl App {
             ),
             None => pw_i18n::t_args("library.notice.top", &[("name", &name)]),
         });
+        self.library_notice_action = Some(NoticeAction::MoveMap {
+            path: destination,
+            folder: previous_folder,
+        });
         self.library_error = None;
         Ok(())
     }
@@ -533,6 +550,7 @@ impl App {
         self.refresh_library();
         let message = pw_i18n::t_args("library.notice.folder_created", &[("folder", name.trim())]);
         self.library_notice = Some(message.clone());
+        self.library_notice_action = None;
         self.library_error = None;
         Ok(message)
     }

@@ -190,6 +190,7 @@ use placement::*;
 use player::*;
 use prepare::*;
 use share::*;
+use toast::*;
 use trace::*;
 use view::*;
 
@@ -669,6 +670,7 @@ mod player;
 mod prepare;
 mod render;
 mod share;
+mod toast;
 mod trace;
 mod view;
 

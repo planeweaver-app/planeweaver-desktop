@@ -164,6 +164,8 @@ pub struct App {
     /// The library panel's success line, for the last add, delete, restore,
     /// move or folder action.
     pub library_notice: Option<String>,
+    /// The one action that line can take back, when there is one.
+    pub library_notice_action: Option<NoticeAction>,
     /// The screens the application can capture itself onto.
     ///
     /// The registry picks a backend and demotes it if it fails, so a
@@ -531,6 +533,7 @@ impl App {
             library_campaign: None,
             library_recent: Vec::new(),
             library_notice: None,
+            library_notice_action: None,
             capture: None,
             painting: None,
             pending_paint: None,

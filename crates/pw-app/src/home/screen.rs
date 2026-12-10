@@ -216,6 +216,7 @@ impl App {
                 "home.notice.category_created",
                 &[("category", &created)],
             ));
+            home.notice_action = None;
             home.error = None;
             home.refresh();
         }
@@ -278,6 +279,7 @@ impl App {
                     &[("category", folder), ("count", &moved.to_string())],
                 )
             });
+            home.notice_action = None;
             home.error = None;
             home.refresh();
         }
@@ -316,6 +318,11 @@ impl App {
             .find(|map| crate::same_path(&map.path, path))
             .map(|map| map.name.clone())
             .unwrap_or_default();
+        let previous_folder = campaign
+            .maps
+            .iter()
+            .find(|map| crate::same_path(&map.path, path))
+            .and_then(|map| map.folder.clone());
         let destination = match super::categories::move_map(&library, &campaign, path, folder) {
             Ok(destination) => destination,
             Err(error) => {
@@ -332,6 +339,10 @@ impl App {
                     &[("name", &name), ("category", folder)],
                 ),
                 None => pw_i18n::t_args("home.notice.map_moved_top", &[("name", &name)]),
+            });
+            home.notice_action = Some(super::NoticeAction::MoveMap {
+                path: destination.clone(),
+                folder: previous_folder,
             });
             home.error = None;
             home.refresh();
@@ -360,6 +371,7 @@ impl App {
                 "home.notice.icon_set",
                 &[("name", &campaign.name)],
             ));
+            home.notice_action = None;
             home.error = None;
             home.refresh();
         }
@@ -388,6 +400,7 @@ impl App {
                     "home.notice.icon_removed",
                     &[("name", &campaign.name)],
                 ));
+                home.notice_action = None;
                 home.error = None;
                 home.refresh();
             }
@@ -577,6 +590,13 @@ impl App {
                     if let Some(home) = self.home.as_mut() {
                         home.confirm = None;
                         home.notice = Some(message);
+                        home.notice_action =
+                            home.library.trash(&entry).into_iter().next().map(|trash| {
+                                super::NoticeAction::RestoreMap {
+                                    campaign: entry.clone(),
+                                    entry: trash.id,
+                                }
+                            });
                         home.error = None;
                         home.refresh();
                     }
@@ -613,6 +633,7 @@ impl App {
             Ok(message) => {
                 if let Some(home) = self.home.as_mut() {
                     home.notice = Some(message);
+                    home.notice_action = None;
                     home.error = None;
                     home.refresh();
                 }

@@ -236,6 +236,27 @@ impl HomeConfirm {
     }
 }
 
+/// An operation a notice can take back.
+///
+/// A notice is a sentence on the screen; this is the same notice with the one
+/// action the disk can genuinely reverse. It travels beside `notice`, so a
+/// window can offer Undo without knowing which method wrote the sentence.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NoticeAction {
+    /// Put a map back from the campaign's trash.
+    RestoreMap { campaign: Campaign, entry: String },
+    /// Put a map back where it was before a move between categories.
+    MoveMap {
+        path: PathBuf,
+        folder: Option<String>,
+    },
+    /// Put a note back where it was before a move between folders.
+    MoveNote {
+        relative_path: String,
+        folder: Option<String>,
+    },
+}
+
 /// The rename form's draft, opened from one campaign.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CampaignRename {
@@ -341,6 +362,8 @@ pub struct HomeState {
     pub import_source: String,
     /// What the last import or creation did, for the screen to say.
     pub notice: Option<String>,
+    /// The one action that notice can take back, when there is one.
+    pub notice_action: Option<NoticeAction>,
     /// What went wrong: a configuration file, a scan or an import.
     pub error: Option<String>,
     /// Whether the new-campaign form is in front.
@@ -435,6 +458,7 @@ impl HomeState {
             notes: Vec::new(),
             import_source: String::new(),
             notice: None,
+            notice_action: None,
             error: None,
             form_open: false,
             path: None,
@@ -1248,6 +1272,7 @@ impl HomeState {
         self.refresh();
         let message = pw_i18n::t_args("home.notice.trashed_system", &[("name", &report.name)]);
         self.notice = Some(message.clone());
+        self.notice_action = None;
         self.error = None;
         Ok(message)
     }
@@ -1303,6 +1328,7 @@ impl HomeState {
             &[("old", &entry.name), ("new", rename.name.trim())],
         );
         self.notice = Some(message.clone());
+        self.notice_action = None;
         self.error = None;
         Ok(message)
     }
@@ -1420,6 +1446,7 @@ impl HomeState {
             HomeFocus::Cards
         };
         self.notice = Some(message.clone());
+        self.notice_action = None;
         self.error = None;
         if report.copied_count() == 0 {
             // Nothing arrived, so this is not a success line. The reason is
@@ -1591,6 +1618,7 @@ mod tests {
             notes: Vec::new(),
             import_source: String::new(),
             notice: None,
+            notice_action: None,
             error: None,
             form_open: false,
             path: None,

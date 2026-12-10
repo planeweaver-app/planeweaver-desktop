@@ -811,11 +811,10 @@ impl DmView {
         };
         let mut body = div().flex().flex_col().gap(px(SETTINGS_SECTION_GAP));
 
-        // The screen's own result, when Apply wrote or refused.
+        // The screen's own result, when Apply wrote or refused. A success is
+        // a toast; the failure stays here, where the fields that caused it
+        // are.
         if scope == crate::SettingsScope::Global {
-            if let Some(notice) = model.read(cx).app.settings_notice.clone() {
-                body = body.child(panel_status(StatusTone::Success, notice, cx));
-            }
             if let Some(error) = model.read(cx).app.settings_error.clone() {
                 body = body.child(panel_status(StatusTone::Error, error, cx));
             }

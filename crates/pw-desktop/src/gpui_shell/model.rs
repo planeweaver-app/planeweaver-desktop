@@ -170,6 +170,8 @@ pub(crate) struct Model {
     pub(crate) hint_width: f32,
     /// The open token context menu, if any.
     pub(crate) context_menu: Option<ContextMenu>,
+    /// The stack of transient reports over whatever screen is showing.
+    pub(crate) toasts: ToastStack,
     /// The Share panel's shell side: the compositor policy, the casting
     /// child and the rule prompt.
     pub(crate) share: ShareRuntime,
@@ -225,6 +227,7 @@ impl Model {
                 .map_or(true, |value| value != "open"),
             hint_width: HINT_MAX_WIDTH,
             context_menu: None,
+            toasts: ToastStack::default(),
             share: ShareRuntime::default(),
             trace: Trace::from_env(),
             input_log: std::env::var("PLANEWEAVER_GPUI_LOG_INPUT").is_ok_and(|v| v != "0"),
@@ -784,6 +787,11 @@ impl Model {
         cx: &mut Context<Self>,
     ) {
         if self.ignore_input {
+            return;
+        }
+        // A toast floats over the screen and owns the press it was clicked
+        // through: Undo must not also begin a stroke on the map below.
+        if self.toasts.items.iter().any(|toast| toast.hovered) {
             return;
         }
         self.note_gesture();

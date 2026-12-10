@@ -1070,6 +1070,9 @@
     "media.video.pending": "Video is imported and listed, but playback waits for the decoding decision.",
     "panel.media.description": "The campaign's pictures, animations and video, and the one the players see.",
     "panel.media.title": "Media",
-    "path.title.media_folder": "Choose a folder of media"
+    "path.title.media_folder": "Choose a folder of media",
+    "toast.dismiss": "Dismiss this message",
+    "toast.undo": "Undo",
+    "toast.undo.label": "Undo: {message}"
   }
 }

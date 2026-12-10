@@ -179,6 +179,7 @@ impl HomeState {
             HomeFocus::Cards
         };
         self.notice = Some(message.clone());
+        self.notice_action = None;
         self.error = None;
         self.form = CampaignForm::default();
         self.form_open = false;

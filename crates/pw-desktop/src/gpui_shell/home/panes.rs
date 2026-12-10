@@ -156,7 +156,6 @@ pub(crate) struct HomeSnapshot {
     trash: Vec<TrashLine>,
     roots: Vec<PathBuf>,
     scan_errors: Vec<pw_store::library::ScanFailure>,
-    notice: Option<String>,
     error: Option<String>,
     form_open: bool,
     path: Option<PathRequest>,
@@ -777,7 +776,6 @@ impl DmView {
                     .unwrap_or_default(),
                 roots: home.roots().to_vec(),
                 scan_errors: home.index.errors.clone(),
-                notice: home.notice.clone(),
                 error: home.error.clone(),
                 form_open: home.form_is_open(),
                 path: home.path().cloned(),
@@ -1780,9 +1778,6 @@ impl DmView {
                 // tabs and the section stay exactly where they were, so the
                 // list is still there when the note closes.
                 main = main.child(self.home_campaign_header(opened, cx));
-                if let Some(notice) = &snapshot.notice {
-                    main = main.child(home_status_line("pw-home-notice", notice, true, cx));
-                }
                 if let Some(error) = &snapshot.error {
                     main = main.child(home_status_line("pw-home-error", error, false, cx));
                 }

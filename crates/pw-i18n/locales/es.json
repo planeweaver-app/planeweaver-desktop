@@ -1070,6 +1070,9 @@
     "media.video.pending": "El vídeo se importa y se lista, pero su reproducción espera la decisión de decodificación.",
     "panel.media.description": "Las imágenes, animaciones y vídeos de la campaña, y el que ven los jugadores.",
     "panel.media.title": "Medios",
-    "path.title.media_folder": "Elige una carpeta de medios"
+    "path.title.media_folder": "Elige una carpeta de medios",
+    "toast.dismiss": "Cerrar este aviso",
+    "toast.undo": "Deshacer",
+    "toast.undo.label": "Deshacer: {message}"
   }
 }

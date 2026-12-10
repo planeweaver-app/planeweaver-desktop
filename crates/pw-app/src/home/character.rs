@@ -432,6 +432,7 @@ impl HomeState {
             "home.character.category.deleted",
             &[("count", &moved.to_string())],
         ));
+        self.notice_action = None;
         Ok(())
     }
 
@@ -513,6 +514,7 @@ impl HomeState {
         self.rebuild_opened(None);
         let message = pw_i18n::t_args("home.character.deleted", &[("name", &name)]);
         self.notice = Some(message.clone());
+        self.notice_action = None;
         self.error = None;
         Ok(message)
     }

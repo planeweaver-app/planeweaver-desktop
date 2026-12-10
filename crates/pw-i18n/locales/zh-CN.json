@@ -1070,6 +1070,9 @@
     "media.video.pending": "视频会被导入并列出，但播放仍在等待解码方案的决定。",
     "panel.media.description": "战役的图片、动画和视频，以及玩家正在看的那一个。",
     "panel.media.title": "媒体",
-    "path.title.media_folder": "选择媒体文件夹"
+    "path.title.media_folder": "选择媒体文件夹",
+    "toast.dismiss": "关闭此提示",
+    "toast.undo": "撤销",
+    "toast.undo.label": "撤销：{message}"
   }
 }
