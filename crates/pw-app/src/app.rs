@@ -197,6 +197,10 @@ pub struct App {
     pub media_open: bool,
     /// The campaign's media, shared by the Media tab and the Media panel.
     pub media: MediaState,
+    /// The Notes panel: the open map's notes and the campaign's notes tree.
+    pub notes_open: bool,
+    /// The Notes panel's state.
+    pub notes_panel: NotesPanelState,
     /// The picture the players' window draws instead of the map, when one
     /// is being shown. View state: closing the panel or leaving the campaign
     /// clears it, and it is never written into a session.
@@ -499,6 +503,8 @@ impl App {
             settings_open: false,
             media_open: false,
             media: MediaState::default(),
+            notes_open: false,
+            notes_panel: NotesPanelState::default(),
             presentation: None,
             presentation_revision: 0,
             settings_scope: SettingsScope::Document,

@@ -25,10 +25,10 @@ tvpipe = { version = "=0.4.1", default-features = false, features = ["airplay", 
 # the core repository by git, pinned to a release tag's rev. The wrapper's
 # tools/dev/gitconfig points that URL at ../core for local work.
 pw-cast = { path = "../../crates/pw-cast" }
-pw-core = { package = "planeweaver-core", git = "https://github.com/planeweaver-app/planeweaver-core", rev = "149429895e4b72b6258377deefa3a41d1d45cab6" }
-pw-viewer = { package = "planeweaver-viewer", git = "https://github.com/planeweaver-app/planeweaver-core", rev = "149429895e4b72b6258377deefa3a41d1d45cab6" }
-pw-render = { package = "planeweaver-render", git = "https://github.com/planeweaver-app/planeweaver-core", rev = "149429895e4b72b6258377deefa3a41d1d45cab6" }
-pw-store = { package = "planeweaver-store", git = "https://github.com/planeweaver-app/planeweaver-core", rev = "149429895e4b72b6258377deefa3a41d1d45cab6" }
+pw-core = { package = "planeweaver-core", git = "https://github.com/planeweaver-app/planeweaver-core", rev = "7c8a4863115fc19a244f7e93e10f55e8419faa92" }
+pw-viewer = { package = "planeweaver-viewer", git = "https://github.com/planeweaver-app/planeweaver-core", rev = "7c8a4863115fc19a244f7e93e10f55e8419faa92" }
+pw-render = { package = "planeweaver-render", git = "https://github.com/planeweaver-app/planeweaver-core", rev = "7c8a4863115fc19a244f7e93e10f55e8419faa92" }
+pw-store = { package = "planeweaver-store", git = "https://github.com/planeweaver-app/planeweaver-core", rev = "7c8a4863115fc19a244f7e93e10f55e8419faa92" }
 # The headless renderer needs a device. The desktop client creates it from its
 # window; a cast has no window, so this crate creates one without a surface.
 wgpu = "30"

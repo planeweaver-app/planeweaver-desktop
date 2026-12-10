@@ -10,6 +10,7 @@ real battle map. Nothing here is a mock-up.
 | `token-panel.png` | The token panel: the token gallery, the tokens on this map, the label editor and the size and rotation controls. |
 | `share-panel.png` | The Share panel, with the Screen and Chromecast tabs and the screens the session found. |
 | `campaign-library.png` | A campaign in the start screen, with its maps, characters and notes. |
+| `notes-panel/` | The map's Notes sheet at 1280×720 and 1000×620, Dark and Light, with the map's own notes above the campaign's tree. |
 | `start-screen.png` | The start screen: the campaigns, the library and the keyboard hints. |
 
 ## How they were made

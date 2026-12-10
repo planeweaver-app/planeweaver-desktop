@@ -31,6 +31,7 @@ mod modal;
 mod note;
 mod note_highlight;
 pub(crate) mod note_surface;
+pub(crate) mod note_tree;
 pub(crate) mod panes;
 
 /// A folder path with the home directory written as `~`.

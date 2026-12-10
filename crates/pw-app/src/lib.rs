@@ -50,6 +50,7 @@ pub mod keys;
 pub mod library;
 pub mod measure;
 pub mod media;
+pub mod notes_panel;
 pub mod paint;
 pub mod panels;
 pub mod ping;
@@ -88,6 +89,7 @@ pub use media::{
     load_media_view, media_view_path, save_media_view, MediaMenu, MediaMove, MediaRow, MediaState,
     MediaView, Presentation, MEDIA_VIEW_ENV,
 };
+pub use notes_panel::NotesPanelState;
 pub use paint::Stroke;
 pub use panels::{FogPreset, SettingsScope};
 pub use ping::Ping;

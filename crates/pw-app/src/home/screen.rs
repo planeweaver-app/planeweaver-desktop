@@ -1530,6 +1530,9 @@ impl App {
         if let Some(home) = self.home.as_mut() {
             home.refresh_note_index();
         }
+        // The panel is a second surface on the same files; a note written in
+        // its own window must not leave the panel's rows behind either.
+        self.sync_notes_panel();
     }
 
     /// Switch the Notes tab between the list and the preview grid.

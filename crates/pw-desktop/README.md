@@ -459,6 +459,7 @@ bare X11 session, with `DISPLAY`.
 | `s` | save the fog now |
 | `m` | open the map library |
 | `g` | open the token panel (`g` again closes it) |
+| `n` | open the notes panel (`n` again closes it) |
 | `,` | open the settings (`g` and `,` switch panels; Escape closes) |
 | `escape` | close an open panel; with none open, save and quit |
 | `q` | save and quit (never while a panel or text field owns the keyboard) |
@@ -612,9 +613,9 @@ fog migration come back on restart; `load_session` adopts the saved grid and
 fog when the map image is the same size.
 
 A panel owns the keyboard while it is open: the map's tool, pan, zoom and
-publish shortcuts do not fire. `escape` closes it, `g` and `,` switch panels,
-and `m` switches to the map library. While a text field has focus, even those
-keys are text.
+publish shortcuts do not fire. `escape` closes it, `g`, `,` and `n` switch
+panels, and `m` switches to the map library. While a text field has focus,
+even those keys are text.
 
 ## The map library
 
@@ -659,6 +660,21 @@ reason, and **nothing is replaced**: the old map, its fog, its tokens and
 the players' picture are exactly as they were. Maps are listed by file
 extension and decoded only when opened, so a large collection lists
 quickly and a broken file is reported at the moment it matters.
+
+## The notes panel
+
+`n`, or the **Notes** button beside Maps, Tokens, Media and Settings, opens
+the campaign's notes over the map. The top region is about the map on screen:
+its notes, each opening the note in the same surface as the Notes tab, and
+**New note**. A map with no notes yet gets a folder under `notes/` named after
+it (sanitised, and ` (2)` when the name is taken); the note records the map in
+its `maps:` frontmatter. Renaming or moving the map later does not move the
+notes or rewrite that path. The bottom region is the campaign's whole notes
+tree, drawn by the same component as the Notes tab: breadcrumb, folders first,
+fold, drag onto a folder, the internal path picker, and create or delete a
+folder. It has its own scroll and a fixed height, so the map's notes cannot
+eat the tree. Closing the sheet hides it and nothing else; an open note keeps
+its own window and draft.
 
 ## The DM's view and the players' preview
 

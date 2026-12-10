@@ -590,8 +590,12 @@ fn the_shell_names_the_panel_the_app_has_open() {
     assert_eq!(panel_of(&app), Some(Panel::Media));
     assert!(!app.tokens_open, "Media closes the Tokens sheet");
     assert!(!app.presenting().is_some(), "nothing is presented yet");
+    app.open_notes_panel();
+    assert_eq!(panel_of(&app), Some(Panel::Notes));
+    assert!(!app.media_open, "Notes closes the Media sheet");
     app.open_settings();
     assert!(!app.tokens_open, "Settings closes the Tokens sheet");
+    assert!(!app.notes_open, "Settings closes the Notes sheet");
     app.close_panels();
     assert_eq!(panel_of(&app), None);
     // Share is a popover, not a sheet: it owns Escape and its own inputs,

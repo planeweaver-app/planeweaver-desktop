@@ -238,6 +238,12 @@ impl DmView {
                 Panel::Media,
             ),
             (
+                pw_i18n::t("chrome.nav.notes"),
+                "N",
+                "icons/notebook-text.svg",
+                Panel::Notes,
+            ),
+            (
                 pw_i18n::t("chrome.nav.settings"),
                 ",",
                 "icons/settings.svg",

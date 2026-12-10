@@ -630,6 +630,7 @@ pub(crate) fn prepare_app(args: Args) -> crate::App {
                 "library" => app.open_library(),
                 "tokens" => app.open_tokens(),
                 "media" => app.open_media(),
+                "notes" => app.open_notes_panel(),
                 "settings" => {
                     if app.is_home() {
                         app.open_home_settings();

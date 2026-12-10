@@ -254,6 +254,7 @@ impl App {
         self.tokens_open = false;
         self.settings_open = false;
         self.media_open = false;
+        self.notes_open = false;
         self.stop_presentation();
         self.library_error = None;
         self.refresh_library();
@@ -289,6 +290,7 @@ impl App {
         self.library_open = false;
         self.settings_open = false;
         self.media_open = false;
+        self.notes_open = false;
         self.stop_presentation();
         self.scan_token_images();
         self.ensure_selected_token();
@@ -313,6 +315,7 @@ impl App {
         self.library_open = false;
         self.tokens_open = false;
         self.media_open = false;
+        self.notes_open = false;
         self.stop_presentation();
         // Settings is a right-hand sheet on the map, so the Share popover
         // stays open beside it. Tokens is another side sheet and is closed
@@ -335,6 +338,7 @@ impl App {
         self.library_open = false;
         self.tokens_open = false;
         self.media_open = false;
+        self.notes_open = false;
         self.stop_presentation();
         self.share.open = false;
         self.settings_notice = None;
@@ -475,6 +479,11 @@ impl App {
         self.media.menu = None;
         self.media.new_folder = None;
         self.media.moving = None;
+        self.notes_open = false;
+        self.notes_panel.error = None;
+        self.notes_panel.folder_error = None;
+        self.notes_panel.moving = None;
+        self.notes_panel.new_folder = None;
         self.stop_presentation();
         self.library_error = None;
     }

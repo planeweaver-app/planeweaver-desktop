@@ -95,6 +95,7 @@ impl App {
                 Key::G => self.open_tokens(),
                 Key::Comma => self.open_settings(),
                 Key::I => self.open_media(),
+                Key::N => self.open_notes_panel(),
                 Key::ArrowUp => self.library_move(-1),
                 Key::ArrowDown => self.library_move(1),
                 Key::Enter => {
@@ -104,7 +105,7 @@ impl App {
             }
             return false;
         }
-        if self.tokens_open || self.settings_open || self.media_open {
+        if self.tokens_open || self.settings_open || self.media_open || self.notes_open {
             match code {
                 Key::Escape => self.close_panels(),
                 Key::I => {
@@ -119,6 +120,18 @@ impl App {
                 Key::Backspace if self.media_open => self.media_go_up(),
                 Key::Enter if self.media_open => {
                     let _ = self.media_activate();
+                }
+                Key::ArrowUp if self.notes_open => self.notes_panel_move(-1),
+                Key::ArrowDown if self.notes_open => self.notes_panel_move(1),
+                Key::Enter if self.notes_open => {
+                    let _ = self.notes_panel_activate();
+                }
+                Key::N => {
+                    if self.notes_open {
+                        self.close_notes_panel();
+                    } else {
+                        self.open_notes_panel();
+                    }
                 }
                 Key::G => {
                     if self.tokens_open {
@@ -156,6 +169,10 @@ impl App {
             }
             Key::I => {
                 self.open_media();
+                return false;
+            }
+            Key::N => {
+                self.open_notes_panel();
                 return false;
             }
             Key::Escape | Key::Q => {

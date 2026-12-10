@@ -266,6 +266,7 @@ impl Render for DmView {
         }
 
         self.sync_media_field_focus(window, cx);
+        self.sync_notes_panel_focus(window, cx);
         let mut root = div()
             .size_full()
             .relative()
@@ -310,6 +311,9 @@ impl Render for DmView {
             }
             Some(Panel::Media) => {
                 root = root.child(self.media_panel(&model, cx));
+            }
+            Some(Panel::Notes) => {
+                root = root.child(self.notes_panel(&model, cx));
             }
             Some(Panel::Settings) => {
                 root = root.child(self.settings_panel(&model, window, cx));
@@ -370,7 +374,28 @@ impl Render for DmView {
                 .as_ref()
                 .is_some_and(|surface| surface.read(cx).typing(window, cx));
             let event = event.clone();
-            model.update(cx, |model, cx| model.key(&event, typing, cx));
+            let pending = model.update(cx, |model, cx| {
+                model.key(&event, typing, cx);
+                model.app.take_notes_panel_open()
+            });
+            // Enter in the Notes panel asks for a note rather than opening
+            // one inside the keyboard model; the window belongs to the shell.
+            if let Some(index) = pending {
+                let entity = model.clone();
+                model.update(cx, |model, cx| {
+                    match model.app.notes_panel_open_row(index) {
+                        Ok((campaign, loaded)) => {
+                            if let Err(error) = super::note_window::open_loaded_note_window(
+                                cx, &entity, campaign, loaded,
+                            ) {
+                                model.app.notes_panel.error = Some(error);
+                            }
+                        }
+                        Err(error) => model.app.notes_panel.error = Some(error),
+                    }
+                    cx.notify();
+                });
+            }
         })
         .into_any_element()
     }

@@ -429,6 +429,13 @@ impl Model {
                     self.app.open_media();
                 }
             }
+            Panel::Notes => {
+                if self.app.notes_open {
+                    self.app.close_notes_panel();
+                } else {
+                    self.app.open_notes_panel();
+                }
+            }
             Panel::Settings => {
                 if self.app.settings_open {
                     self.app.close_settings();

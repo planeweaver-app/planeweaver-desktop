@@ -360,47 +360,7 @@ impl HomeState {
             .as_ref()
             .map(|index| index.folders.clone())
             .unwrap_or_default();
-        if folders.is_empty() {
-            return self
-                .notes
-                .iter()
-                .enumerate()
-                .map(|(index, _)| NoteRow::Note { index, depth: 0 })
-                .collect();
-        }
-        let mut rows = Vec::new();
-        self.note_level("", 0, &folders, &mut rows);
-        rows
-    }
-
-    /// One level of the tree: its folders first, then its own notes.
-    fn note_level(&self, parent: &str, depth: usize, folders: &[String], rows: &mut Vec<NoteRow>) {
-        for folder in folders {
-            if note_folder_parent(folder) != parent {
-                continue;
-            }
-            let count = self
-                .notes
-                .iter()
-                .filter(|entry| {
-                    let note_folder = note_folder_of(entry);
-                    note_folder == folder.as_str() || note_folder.starts_with(&format!("{folder}/"))
-                })
-                .count();
-            rows.push(NoteRow::Folder {
-                path: folder.clone(),
-                depth,
-                count,
-            });
-            if !self.is_note_folder_collapsed(folder) {
-                self.note_level(folder, depth + 1, folders, rows);
-            }
-        }
-        for (index, entry) in self.notes.iter().enumerate() {
-            if note_folder_of(entry) == parent {
-                rows.push(NoteRow::Note { index, depth });
-            }
-        }
+        note_rows_for(&self.notes, &folders, &self.collapsed_note_folders)
     }
 
     /// Whether a folder's header is folded.
@@ -1185,8 +1145,64 @@ pub fn note_folder_parent(folder: &str) -> &str {
         .unwrap_or("")
 }
 
+/// The file manager's flat rows for a campaign's notes.
+///
+/// One implementation for the Notes tab and the map's Notes panel: folders
+/// lead their level, each contributes its header and then its children
+/// unless it is folded, and the root is the breadcrumb rather than a row.
+pub(crate) fn note_rows_for(
+    notes: &[NoteEntry],
+    folders: &[String],
+    collapsed: &[String],
+) -> Vec<NoteRow> {
+    if folders.is_empty() {
+        return notes
+            .iter()
+            .enumerate()
+            .map(|(index, _)| NoteRow::Note { index, depth: 0 })
+            .collect();
+    }
+    fn level(
+        notes: &[NoteEntry],
+        parent: &str,
+        depth: usize,
+        folders: &[String],
+        collapsed: &[String],
+        rows: &mut Vec<NoteRow>,
+    ) {
+        for folder in folders {
+            if note_folder_parent(folder) != parent {
+                continue;
+            }
+            let count = notes
+                .iter()
+                .filter(|entry| {
+                    let note_folder = note_folder_of(entry);
+                    note_folder == folder.as_str() || note_folder.starts_with(&format!("{folder}/"))
+                })
+                .count();
+            rows.push(NoteRow::Folder {
+                path: folder.clone(),
+                depth,
+                count,
+            });
+            if !collapsed.iter().any(|path| path == folder) {
+                level(notes, folder, depth + 1, folders, collapsed, rows);
+            }
+        }
+        for (index, entry) in notes.iter().enumerate() {
+            if note_folder_of(entry) == parent {
+                rows.push(NoteRow::Note { index, depth });
+            }
+        }
+    }
+    let mut rows = Vec::new();
+    level(notes, "", 0, folders, collapsed, &mut rows);
+    rows
+}
+
 /// The folder a note lives in, relative to `notes/`; empty at the top.
-fn note_folder_of(entry: &NoteEntry) -> String {
+pub(crate) fn note_folder_of(entry: &NoteEntry) -> String {
     entry
         .relative_path
         .rsplit_once('/')

@@ -34,10 +34,10 @@ const RAIL_HEIGHT: f32 = RAIL_PAD * 2.0
     + RAIL_GAP
     + RAIL_TOGGLE;
 
-const NAV_WIDTH: f32 = 452.0;
+const NAV_WIDTH: f32 = 565.0;
 /// The four-button row at its icon-only width, when the window is too
 /// narrow to hold four labelled buttons beside the view switch and a sheet.
-const NAV_COMPACT_WIDTH: f32 = 196.0;
+const NAV_COMPACT_WIDTH: f32 = 245.0;
 const NAV_HEIGHT: f32 = 48.0;
 const NAV_GAP: f32 = 4.0;
 
@@ -301,11 +301,11 @@ pub(crate) fn chrome_layout(view_width: f32, view_height: f32, state: ChromeInpu
     };
     let rail_height = RAIL_HEIGHT;
     let rail_top = HUD_EDGE + IDENTITY_HEIGHT + HUD_GAP;
-    // Four labelled buttons take 452 points. At the minimum window that
+    // Five labelled buttons take 565 points. At the minimum window that
     // would push the view switch under an open sheet, so the row keeps its
-    // four targets and drops the words; every button keeps its icon, its
+    // five targets and drops the words; every button keeps its icon, its
     // tooltip and its accessible name.
-    let nav_width = if width < 1120.0 {
+    let nav_width = if width < 1240.0 {
         NAV_COMPACT_WIDTH
     } else {
         NAV_WIDTH
@@ -495,6 +495,7 @@ pub(crate) enum Panel {
     Library,
     Tokens,
     Media,
+    Notes,
     Settings,
 }
 
@@ -509,6 +510,8 @@ pub(crate) fn panel_of(app: &crate::App) -> Option<Panel> {
         Some(Panel::Tokens)
     } else if app.media_open {
         Some(Panel::Media)
+    } else if app.notes_open {
+        Some(Panel::Notes)
     } else if app.settings_open {
         Some(Panel::Settings)
     } else {
@@ -523,6 +526,7 @@ mod library;
 mod media;
 mod menu;
 mod navigation;
+mod notes;
 mod overlay;
 mod panel;
 

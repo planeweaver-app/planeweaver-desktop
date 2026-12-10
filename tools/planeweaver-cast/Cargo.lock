@@ -794,7 +794,7 @@ dependencies = [
 [[package]]
 name = "planeweaver-core"
 version = "0.1.0"
-source = "git+https://github.com/planeweaver-app/planeweaver-core?rev=149429895e4b72b6258377deefa3a41d1d45cab6#149429895e4b72b6258377deefa3a41d1d45cab6"
+source = "git+https://github.com/planeweaver-app/planeweaver-core?rev=7c8a4863115fc19a244f7e93e10f55e8419faa92#7c8a4863115fc19a244f7e93e10f55e8419faa92"
 dependencies = [
  "serde",
  "serde_json",
@@ -805,7 +805,7 @@ dependencies = [
 [[package]]
 name = "planeweaver-render"
 version = "0.1.0"
-source = "git+https://github.com/planeweaver-app/planeweaver-core?rev=149429895e4b72b6258377deefa3a41d1d45cab6#149429895e4b72b6258377deefa3a41d1d45cab6"
+source = "git+https://github.com/planeweaver-app/planeweaver-core?rev=7c8a4863115fc19a244f7e93e10f55e8419faa92#7c8a4863115fc19a244f7e93e10f55e8419faa92"
 dependencies = [
  "ab_glyph",
  "bytemuck",
@@ -818,7 +818,7 @@ dependencies = [
 [[package]]
 name = "planeweaver-store"
 version = "0.1.0"
-source = "git+https://github.com/planeweaver-app/planeweaver-core?rev=149429895e4b72b6258377deefa3a41d1d45cab6#149429895e4b72b6258377deefa3a41d1d45cab6"
+source = "git+https://github.com/planeweaver-app/planeweaver-core?rev=7c8a4863115fc19a244f7e93e10f55e8419faa92#7c8a4863115fc19a244f7e93e10f55e8419faa92"
 dependencies = [
  "image",
  "markdown",
@@ -834,7 +834,7 @@ dependencies = [
 [[package]]
 name = "planeweaver-viewer"
 version = "0.1.0"
-source = "git+https://github.com/planeweaver-app/planeweaver-core?rev=149429895e4b72b6258377deefa3a41d1d45cab6#149429895e4b72b6258377deefa3a41d1d45cab6"
+source = "git+https://github.com/planeweaver-app/planeweaver-core?rev=7c8a4863115fc19a244f7e93e10f55e8419faa92#7c8a4863115fc19a244f7e93e10f55e8419faa92"
 dependencies = [
  "planeweaver-core",
  "serde",

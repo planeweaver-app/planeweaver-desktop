@@ -51,7 +51,7 @@ mod categories;
 mod character;
 mod form;
 mod icon;
-mod note;
+pub(crate) mod note;
 mod notes_view;
 mod path;
 mod screen;

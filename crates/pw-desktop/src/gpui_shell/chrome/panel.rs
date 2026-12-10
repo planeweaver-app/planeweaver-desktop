@@ -354,6 +354,11 @@ impl Panel {
                 t("panel.media.title"),
                 t("panel.media.description"),
             ),
+            Panel::Notes => (
+                "icons/notebook-text.svg",
+                t("panel.notes.title"),
+                t("panel.notes.description"),
+            ),
             Panel::Settings => (
                 "icons/settings.svg",
                 t("panel.settings.title"),

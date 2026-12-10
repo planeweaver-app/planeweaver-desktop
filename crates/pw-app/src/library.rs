@@ -175,7 +175,7 @@ impl App {
 
     /// The campaign library, loading the environment's configuration on
     /// first use so an ordinary editor run never reads it.
-    fn ensure_campaign_library(&mut self) {
+    pub(crate) fn ensure_campaign_library(&mut self) {
         if self.campaign_library.is_some() {
             return;
         }
@@ -192,7 +192,7 @@ impl App {
     }
 
     /// The campaign that owns the open map, if any.
-    fn find_open_campaign(&self) -> Option<Campaign> {
+    pub(crate) fn find_open_campaign(&self) -> Option<Campaign> {
         let path = self.map_path.as_ref()?;
         let library = self.campaign_library.as_ref()?;
         library
@@ -720,6 +720,7 @@ impl App {
         self.library_error = None;
         self.tokens_open = false;
         self.settings_open = false;
+        self.notes_open = false;
         self.refresh_library();
 
         eprintln!(

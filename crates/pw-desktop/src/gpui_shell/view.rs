@@ -100,6 +100,11 @@ pub(crate) struct DmView {
     /// The right-hand sheet's scroll position, so the proof can show the
     /// part of a long panel that is below the first screen.
     pub(crate) panel_scroll: ScrollHandle,
+    /// The Notes panel's map-notes list and its whole notes tree. Each is a
+    /// scroll region of its own: the top one stays small so the tree keeps
+    /// the room it needs.
+    pub(crate) notes_map_scroll: ScrollHandle,
+    pub(crate) notes_tree_scroll: ScrollHandle,
     /// Whether the theme dropdown is open. The button and the list share it;
     /// it starts closed unless the proof hook asks for the open state.
     pub(crate) theme_menu_open: std::rc::Rc<std::cell::Cell<bool>>,
@@ -709,12 +714,17 @@ impl DmView {
                     let text = state.read(cx).value().to_string();
                     folder_model.update(cx, |model, cx| {
                         model.app.home_set_note_folder_draft(&text);
+                        model.app.notes_panel_set_folder_draft(&text);
                         cx.notify();
                     });
                 }
                 InputEvent::PressEnter { .. } => {
                     folder_model.update(cx, |model, cx| {
-                        let _ = model.app.home_create_note_folder();
+                        if model.app.notes_open {
+                            let _ = model.app.notes_panel_create_folder();
+                        } else {
+                            let _ = model.app.home_create_note_folder();
+                        }
                         cx.notify();
                     });
                 }
@@ -729,12 +739,17 @@ impl DmView {
                     let text = state.read(cx).value().to_string();
                     move_model.update(cx, |model, cx| {
                         model.app.home_set_note_move_draft(&text);
+                        model.app.notes_panel_set_move_draft(&text);
                         cx.notify();
                     });
                 }
                 InputEvent::PressEnter { .. } => {
                     move_model.update(cx, |model, cx| {
-                        let _ = model.app.home_submit_note_move();
+                        if model.app.notes_open {
+                            let _ = model.app.notes_panel_submit_move();
+                        } else {
+                            let _ = model.app.home_submit_note_move();
+                        }
                         cx.notify();
                     });
                 }
@@ -835,6 +850,8 @@ impl DmView {
             home_campaign_scroll: ScrollHandle::new(),
             home_welcome_scroll: ScrollHandle::new(),
             panel_scroll: ScrollHandle::new(),
+            notes_map_scroll: ScrollHandle::new(),
+            notes_tree_scroll: ScrollHandle::new(),
             theme_menu_open: std::rc::Rc::new(std::cell::Cell::new(
                 std::env::var("PLANEWEAVER_GPUI_THEME_MENU").is_ok_and(|value| value != "0"),
             )),
@@ -1107,6 +1124,68 @@ impl DmView {
             // Dropping the panel makes the pickers forget the token, so
             // reopening it fills them from the selection.
             self.property_token = None;
+        }
+    }
+
+    /// Focus the Notes panel's open field once per opening, and give the
+    /// keyboard back when it closes. The tab's own fields are handled by the
+    /// start screen; this is the sheet's copy of the same rule.
+    pub(crate) fn sync_notes_panel_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (open, folder_open, move_open, folder_draft, moving) = {
+            let app = &self.model.read(cx).app;
+            (
+                app.notes_open,
+                app.notes_panel.new_folder.is_some(),
+                app.notes_panel.moving.is_some(),
+                app.notes_panel.new_folder.clone().unwrap_or_default(),
+                app.notes_panel.moving.clone(),
+            )
+        };
+        if !open {
+            if self.note_folder_shown || self.note_move_shown {
+                self.note_folder_shown = false;
+                self.note_move_shown = false;
+                window.focus(&self.focus, cx);
+            }
+            return;
+        }
+        if folder_open && !self.note_folder_shown {
+            self.note_folder_shown = true;
+            self.note_folder_input
+                .update(cx, |state, cx| state.set_value(folder_draft, window, cx));
+            let handle = self
+                .note_folder_input
+                .read(cx)
+                .presentation()
+                .focus_handle()
+                .clone();
+            window.focus(&handle, cx);
+        } else if !folder_open && self.note_folder_shown {
+            self.note_folder_shown = false;
+            if !move_open {
+                window.focus(&self.focus, cx);
+            }
+        }
+        if let Some(moving) = moving {
+            if !self.note_move_shown {
+                self.note_move_shown = true;
+                let draft = moving.draft.clone();
+                self.note_move_input.update(cx, |state, cx| {
+                    state.set_value(draft, window, cx);
+                });
+                let handle = self
+                    .note_move_input
+                    .read(cx)
+                    .presentation()
+                    .focus_handle()
+                    .clone();
+                window.focus(&handle, cx);
+            }
+        } else if self.note_move_shown {
+            self.note_move_shown = false;
+            if !folder_open {
+                window.focus(&self.focus, cx);
+            }
         }
     }
 

@@ -15,7 +15,7 @@ use super::home::note_surface::{NoteOps, NoteSurface, NoteView};
 use super::*;
 use pw_store::characters::CharacterStore;
 use pw_store::library::Campaign;
-use pw_store::notes::{NoteIndex, NoteStore};
+use pw_store::notes::{LoadedNote, NoteIndex, NoteStore};
 use std::sync::Arc;
 use uuid::Uuid;
 
@@ -25,7 +25,7 @@ use uuid::Uuid;
 /// an independent session, so it starts from what is saved. The caller saves a
 /// dirty draft first.
 pub(crate) fn open_note_window(app: &mut App, model: &Entity<Model>) -> Result<(), String> {
-    let (campaign, relative_path, title) = {
+    let (campaign, relative_path) = {
         let model = model.read(app);
         let home = model
             .app
@@ -38,16 +38,28 @@ pub(crate) fn open_note_window(app: &mut App, model: &Entity<Model>) -> Result<(
             .opened_campaign()
             .cloned()
             .ok_or_else(|| pw_i18n::t("home.error.open_campaign").to_string())?;
-        (
-            campaign,
-            open.relative_path.clone(),
-            open.note.title.clone(),
-        )
+        (campaign, open.relative_path.clone())
     };
     let store = NoteStore::from_campaign(&campaign);
     let loaded = store
         .load(&relative_path)
         .map_err(|error| error.to_string())?;
+    open_loaded_note_window(app, model, campaign, loaded)
+}
+
+/// Open a note that has already been read, in its own window.
+///
+/// The Notes panel loads through the store's checked read and hands the note
+/// here, so the window and the panel cannot disagree about which file was
+/// opened. The window still saves through the store's checked write.
+pub(crate) fn open_loaded_note_window(
+    app: &mut App,
+    model: &Entity<Model>,
+    campaign: Campaign,
+    loaded: LoadedNote,
+) -> Result<(), String> {
+    let title = loaded.note.title.clone();
+    let store = NoteStore::from_campaign(&campaign);
     let session = OpenNote {
         note: loaded.note,
         relative_path: loaded.relative_path,
@@ -71,7 +83,7 @@ pub(crate) fn open_note_window(app: &mut App, model: &Entity<Model>) -> Result<(
             app,
         ))),
         titlebar: Some(TitlebarOptions {
-            title: Some(title.clone().into()),
+            title: Some(title.into()),
             appears_transparent: false,
             ..Default::default()
         }),
