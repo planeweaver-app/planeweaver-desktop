@@ -255,8 +255,12 @@ fn the_dock_starts_collapsed_and_its_controls_wait_for_it() {
         .rail_controls
         .expect("the brush controls stay with the tool in hand");
     assert!(
-        (closed_controls.y - (closed.rail.y + closed.rail.height + 10.0)).abs() < 1e-4,
-        "at the design height the brush controls sit beneath the column"
+        (closed_controls.x - (closed.rail.x + closed.rail.width + 10.0)).abs() < 1e-4,
+        "the compact dock's card sits beside it"
+    );
+    assert!(
+        (closed_controls.y - closed.rail.y).abs() < 1e-4,
+        "the compact dock's card starts level with the dock"
     );
     let controls = open.rail_controls.expect("the open dock's brush controls");
     assert!((controls.y - (open.rail.y + open.rail.height + 10.0)).abs() < 1e-4);
@@ -278,6 +282,60 @@ fn the_dock_starts_collapsed_and_its_controls_wait_for_it() {
         assert!(
             beside.y + beside.height <= tight.nav.y,
             "the tight layout still clears the navigation"
+        );
+    }
+}
+
+#[test]
+fn the_compact_tool_card_anchors_beside_the_dock_and_clears_the_map_centre() {
+    // The tool card belongs to the tool in hand: a compact dock keeps it
+    // level with the dock's top, beside the icon column; an expanded dock
+    // keeps its old place under the rows. The anchors are pinned at both
+    // window sizes so a future layout change cannot quietly move one.
+    for (width, height) in [(1280.0, 720.0), (1000.0, 620.0)] {
+        let compact = chrome_layout(width, height, collapsed(Tool::Measure));
+        let card = compact.rail_controls.expect("the compact Measure card");
+        assert!(
+            (card.x - (compact.rail.x + compact.rail.width + 10.0)).abs() < 1e-4,
+            "compact card x at {width}x{height}: {}",
+            card.x
+        );
+        assert!(
+            (card.y - compact.rail.y).abs() < 1e-4,
+            "compact card y at {width}x{height}: {}",
+            card.y
+        );
+        assert!((card.width - 216.0).abs() < 1e-4);
+        assert!(card.height > 0.0);
+        assert!(
+            !(card.x <= width * 0.5
+                && width * 0.5 <= card.x + card.width
+                && card.y <= height * 0.5
+                && height * 0.5 <= card.y + card.height),
+            "the compact card leaves the map's centre visible at {width}x{height}"
+        );
+
+        let expanded = chrome_layout(width, height, state(Tool::Measure));
+        let card = expanded.rail_controls.expect("the expanded Measure card");
+        if height == 720.0 {
+            assert!(
+                (card.x - expanded.rail.x).abs() < 1e-4
+                    && (card.y - (expanded.rail.y + expanded.rail.height + 10.0)).abs() < 1e-4,
+                "the expanded card stays under the dock at the design size"
+            );
+        } else {
+            assert!(
+                (card.x - (expanded.rail.x + expanded.rail.width + 10.0)).abs() < 1e-4
+                    && (card.y - expanded.rail.y).abs() < 1e-4,
+                "the short window still moves the expanded card beside the dock"
+            );
+        }
+        assert!(
+            !(card.x <= width * 0.5
+                && width * 0.5 <= card.x + card.width
+                && card.y <= height * 0.5
+                && height * 0.5 <= card.y + card.height),
+            "the expanded card leaves the map's centre visible at {width}x{height}"
         );
     }
 }

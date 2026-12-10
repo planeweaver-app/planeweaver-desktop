@@ -310,7 +310,14 @@ pub(crate) fn chrome_layout(view_width: f32, view_height: f32, state: ChromeInpu
     } else {
         0.0
     };
-    let controls_below = rail_top + rail_height + HUD_GAP + controls_height <= nav_top - HUD_GAP;
+    // The compact dock is a narrow icon column, so its tool card sits beside
+    // it at the dock's own top, level with the row it belongs to. Stacking it
+    // under the column would leave a card wider than the dock floating below
+    // it, away from the tool that owns it; the expanded dock keeps the card
+    // under it whenever the height allows, as it always has. The short-window
+    // fallback is the same side placement for both states.
+    let controls_below = !state.rail_collapsed
+        && rail_top + rail_height + HUD_GAP + controls_height <= nav_top - HUD_GAP;
     let controls_top = if controls_below {
         rail_top + rail_height + HUD_GAP
     } else {
