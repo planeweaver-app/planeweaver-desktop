@@ -349,6 +349,11 @@ impl Panel {
                 t("panel.tokens.title"),
                 t("panel.tokens.description"),
             ),
+            Panel::Media => (
+                "icons/images.svg",
+                t("panel.media.title"),
+                t("panel.media.description"),
+            ),
             Panel::Settings => (
                 "icons/settings.svg",
                 t("panel.settings.title"),

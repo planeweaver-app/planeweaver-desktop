@@ -253,6 +253,8 @@ impl App {
         self.library_open = true;
         self.tokens_open = false;
         self.settings_open = false;
+        self.media_open = false;
+        self.stop_presentation();
         self.library_error = None;
         self.refresh_library();
         // Start where the DM already is: the map they are looking at is
@@ -286,6 +288,8 @@ impl App {
         self.tokens_open = true;
         self.library_open = false;
         self.settings_open = false;
+        self.media_open = false;
+        self.stop_presentation();
         self.scan_token_images();
         self.ensure_selected_token();
         if self.token_selection.is_empty() {
@@ -308,6 +312,8 @@ impl App {
         self.settings_scope = SettingsScope::Document;
         self.library_open = false;
         self.tokens_open = false;
+        self.media_open = false;
+        self.stop_presentation();
         // Settings is a right-hand sheet on the map, so the Share popover
         // stays open beside it. Tokens is another side sheet and is closed
         // above; the two sheets never share the column.
@@ -328,6 +334,8 @@ impl App {
         self.settings_scope = SettingsScope::Global;
         self.library_open = false;
         self.tokens_open = false;
+        self.media_open = false;
+        self.stop_presentation();
         self.share.open = false;
         self.settings_notice = None;
         self.settings_error = None;
@@ -463,6 +471,11 @@ impl App {
         self.library_open = false;
         self.tokens_open = false;
         self.settings_open = false;
+        self.media_open = false;
+        self.media.menu = None;
+        self.media.new_folder = None;
+        self.media.moving = None;
+        self.stop_presentation();
         self.library_error = None;
     }
 
@@ -471,7 +484,7 @@ impl App {
     /// Share is deliberately absent: it is a dropdown under its own control
     /// and does not take the right-hand column the sheets live in.
     pub fn panel_open(&self) -> bool {
-        self.library_open || self.tokens_open || self.settings_open
+        self.library_open || self.tokens_open || self.settings_open || self.media_open
     }
 
     /// Nothing has to be selected, but keeping the selection across an

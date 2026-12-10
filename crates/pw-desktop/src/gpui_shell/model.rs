@@ -418,6 +418,13 @@ impl Model {
                     self.app.open_tokens();
                 }
             }
+            Panel::Media => {
+                if self.app.media_open {
+                    self.app.close_media();
+                } else {
+                    self.app.open_media();
+                }
+            }
             Panel::Settings => {
                 if self.app.settings_open {
                     self.app.close_settings();

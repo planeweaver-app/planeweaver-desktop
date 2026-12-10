@@ -1,0 +1,1014 @@
+//! The Media tab: a file manager over the campaign's `media/` folder.
+//!
+//! Folders come first, then the pictures, animations and video. The layout is
+//! rows or preview cards; the breadcrumb walks back up; a drag files an item
+//! into a folder; the right-click menu acts on the row under the pointer.
+//! Import copies a folder's media into the campaign without moving or
+//! overwriting anything (the store's rule), and a still becomes a lossless
+//! WebP on the way in.
+//!
+//! Nothing here scans or writes a file: the state and the rules are
+//! [`crate::MediaState`] and `pw_store::media`; this module draws them.
+
+use super::*;
+use crate::gpui_shell::home::panes::{
+    home_status_line, menu_item, menu_origin, menu_panel, relative_time, HomeSnapshot, HOME_SIDEBAR,
+};
+use crate::{HomeFocus, MediaRow, MediaView, PathTarget};
+
+use pw_store::media::{MediaEntry, MediaKind};
+
+/// A folder name or item name's first letters, for a card without a picture.
+fn media_initials(name: &str) -> String {
+    let mut letters = name
+        .split_whitespace()
+        .filter_map(|word| word.chars().next());
+    match (letters.next(), letters.next_back()) {
+        (Some(first), Some(last)) => format!("{}{}", first.to_uppercase(), last.to_uppercase()),
+        (Some(only), None) => only.to_uppercase().to_string(),
+        _ => "?".to_string(),
+    }
+}
+
+fn media_kind_word(kind: MediaKind) -> String {
+    match kind {
+        MediaKind::Image => pw_i18n::t("media.kind.image").to_string(),
+        MediaKind::Animation => pw_i18n::t("media.kind.animation").to_string(),
+        MediaKind::Video => pw_i18n::t("media.kind.video").to_string(),
+    }
+}
+
+fn media_kind_icon(kind: MediaKind) -> &'static str {
+    match kind {
+        MediaKind::Image => "icons/image.svg",
+        MediaKind::Animation => "icons/image-play.svg",
+        MediaKind::Video => "icons/film.svg",
+    }
+}
+
+impl DmView {
+    /// The open campaign's media, as a file manager.
+    pub(crate) fn home_media(
+        &mut self,
+        _snapshot: &HomeSnapshot,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let model = self.model.clone();
+        let (crumbs, rows, selected, view, notice, error, new_folder, moving, has_campaign) = {
+            let model = self.model.read(cx);
+            let app = &model.app;
+            let rows: Vec<(usize, MediaRow, Option<MediaEntry>)> = app
+                .media
+                .rows
+                .iter()
+                .enumerate()
+                .map(|(index, row)| {
+                    let entry = match row {
+                        MediaRow::Item { relative, .. } => app.media.entry(relative).cloned(),
+                        MediaRow::Folder { .. } => None,
+                    };
+                    (index, row.clone(), entry)
+                })
+                .collect();
+            (
+                app.media.breadcrumb(),
+                rows,
+                app.media.selection,
+                app.media.view,
+                app.media.notice.clone(),
+                app.media.error.clone(),
+                app.media.new_folder.clone(),
+                app.media.moving.clone(),
+                app.media.campaign.is_some(),
+            )
+        };
+        if !has_campaign {
+            return div().into_any_element();
+        }
+
+        let mut list = div()
+            .id("pw-home-media-scroll")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .track_scroll(&self.home_scroll)
+            .flex()
+            .flex_col()
+            .gap(px(10.0))
+            .child(self.home_media_header(&model, view, cx))
+            .child(self.home_media_breadcrumb(&crumbs, cx));
+        if let Some(notice) = &notice {
+            list = list.child(home_status_line("pw-home-media-notice", notice, true, cx));
+        }
+        if let Some(error) = &error {
+            list = list.child(home_status_line("pw-home-media-error", error, false, cx));
+        }
+        if let Some(draft) = &new_folder {
+            list = list.child(self.home_media_folder_field(draft, cx));
+        }
+        if let Some(moving) = &moving {
+            list = list.child(self.home_media_move_field(moving, cx));
+        }
+        if rows.is_empty() {
+            list = list.child(self.home_media_empty(&model, cx));
+        } else {
+            list = list.child(match view {
+                MediaView::List => self.home_media_list(&rows, selected, cx),
+                MediaView::Grid => self.home_media_grid(&rows, selected, cx),
+            });
+        }
+        list.into_any_element()
+    }
+
+    /// Import, new folder and the layout pair.
+    fn home_media_header(
+        &self,
+        model: &Entity<Model>,
+        view: MediaView,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let import_model = model.clone();
+        let import = Button::new("pw-home-media-import")
+            .outline()
+            .h(px(30.0))
+            .icon(
+                Icon::default()
+                    .path("icons/image-plus.svg")
+                    .w(px(14.0))
+                    .h(px(14.0)),
+            )
+            .label(pw_i18n::t("media.import"))
+            .tooltip(pw_i18n::t("media.import.tooltip"))
+            .accessibility_label(pw_i18n::t("media.import"))
+            .on_click(move |_, _, cx| {
+                import_model.update(cx, |model, cx| {
+                    model.home_choose_path(PathTarget::ImportMedia, cx);
+                });
+            });
+        let folder_model = model.clone();
+        let new_folder = Button::new("pw-home-media-folder-new")
+            .ghost()
+            .h(px(30.0))
+            .icon(
+                Icon::default()
+                    .path("icons/folder-plus.svg")
+                    .w(px(14.0))
+                    .h(px(14.0)),
+            )
+            .label(pw_i18n::t("home.media.folder.new"))
+            .tooltip(pw_i18n::t("home.media.folder.new.tooltip"))
+            .accessibility_label(pw_i18n::t("home.media.folder.new"))
+            .on_click(move |_, _, cx| {
+                folder_model.update(cx, |model, cx| {
+                    model.app.media_open_new_folder();
+                    cx.notify();
+                });
+            });
+        div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(8.0))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(import)
+                    .child(new_folder),
+            )
+            .child(self.home_media_view_toggle(model, view, cx))
+            .into_any_element()
+    }
+
+    /// The rows/cards pair.
+    fn home_media_view_toggle(
+        &self,
+        model: &Entity<Model>,
+        view: MediaView,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let mut group = div()
+            .id("pw-home-media-view")
+            .flex()
+            .items_center()
+            .gap(px(2.0))
+            .p(px(2.0))
+            .rounded(px(8.0))
+            .bg(cx.theme().popover)
+            .border_1()
+            .border_color(cx.theme().border)
+            .role(gpui_kit::Role::TabList)
+            .aria_label(pw_i18n::t("home.media.view.label"));
+        for (candidate, icon, key) in [
+            (MediaView::List, "icons/list.svg", "home.media.view.list"),
+            (
+                MediaView::Grid,
+                "icons/layout-grid.svg",
+                "home.media.view.grid",
+            ),
+        ] {
+            let selected = view == candidate;
+            let model = model.clone();
+            let focus = self.focus.clone();
+            let label = pw_i18n::t(key);
+            group = group.child(
+                Button::new(format!("pw-home-media-view-{key}"))
+                    .ghost()
+                    .w(px(30.0))
+                    .h(px(26.0))
+                    .tab_stop(false)
+                    .selected(selected)
+                    .icon(
+                        Icon::default()
+                            .path(icon)
+                            .w(px(14.0))
+                            .h(px(14.0))
+                            .text_color(if selected {
+                                cx.theme().primary
+                            } else {
+                                cx.theme().muted_foreground
+                            }),
+                    )
+                    .tooltip(label)
+                    .accessibility_label(label)
+                    .on_click(move |_, window, cx| {
+                        cx.stop_propagation();
+                        window.focus(&focus, cx);
+                        model.update(cx, |model, cx| {
+                            model.app.media_toggle_view();
+                            cx.notify();
+                        });
+                    }),
+            );
+        }
+        group.into_any_element()
+    }
+
+    /// The folder path, every segment a way back and the root a drop target.
+    fn home_media_breadcrumb(
+        &self,
+        crumbs: &[(String, Option<String>)],
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let drop_model = self.model.clone();
+        let drop_border = cx.theme().primary;
+        let mut row = div()
+            .id("pw-home-media-crumbs")
+            .flex()
+            .items_center()
+            .flex_wrap()
+            .gap(px(2.0))
+            .debug_selector(|| "pw-home-media-breadcrumb".into())
+            .drag_over::<crate::gpui_shell::MediaDrag>(move |style, _, _, _| {
+                style.border_color(drop_border)
+            })
+            .on_drop::<crate::gpui_shell::MediaDrag>(move |drag, _, cx| {
+                drop_model.update(cx, |model, cx| {
+                    let _ = model.app.media_move_to(&drag.relative, None);
+                    cx.notify();
+                });
+            });
+        for (index, (label, target)) in crumbs.iter().enumerate() {
+            if index > 0 {
+                row = row.child(
+                    Icon::default()
+                        .path("icons/chevron-right.svg")
+                        .w(px(12.0))
+                        .h(px(12.0))
+                        .text_color(cx.theme().muted_foreground),
+                );
+            }
+            let current = index + 1 == crumbs.len();
+            if current {
+                row = row.child(
+                    div()
+                        .px(px(4.0))
+                        .text_size(px(12.0))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(cx.theme().foreground)
+                        .child(label.clone()),
+                );
+            } else {
+                let model = self.model.clone();
+                let target = target.clone();
+                row = row.child(
+                    Button::new(format!("pw-home-media-crumb-{index}"))
+                        .ghost()
+                        .h(px(24.0))
+                        .px(px(4.0))
+                        .label(label.clone())
+                        .accessibility_label(pw_i18n::t_args(
+                            "media.breadcrumb.go",
+                            &[("folder", label)],
+                        ))
+                        .on_click(move |_, _, cx| {
+                            let target = target.clone();
+                            model.update(cx, |model, cx| {
+                                model.app.media_go_to(target.as_deref());
+                                cx.notify();
+                            });
+                        }),
+                );
+            }
+        }
+        row.into_any_element()
+    }
+
+    fn home_media_folder_field(&self, _draft: &str, _cx: &mut Context<Self>) -> AnyElement {
+        let create_model = self.model.clone();
+        let cancel_model = self.model.clone();
+        div()
+            .flex()
+            .items_center()
+            .gap(px(6.0))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(180.0))
+                    .child(Input::new(&self.media_folder_input).into_any_element()),
+            )
+            .child(
+                Button::new("pw-home-media-folder-create")
+                    .primary()
+                    .h(px(30.0))
+                    .label(pw_i18n::t("home.media.folder.create"))
+                    .accessibility_label(pw_i18n::t("home.media.folder.create"))
+                    .on_click(move |_, _, cx| {
+                        create_model.update(cx, |model, cx| {
+                            let _ = model.app.media_commit_new_folder();
+                            cx.notify();
+                        });
+                    }),
+            )
+            .child(
+                Button::new("pw-home-media-folder-cancel")
+                    .ghost()
+                    .h(px(30.0))
+                    .label(pw_i18n::t("modal.cancel"))
+                    .accessibility_label(pw_i18n::t("modal.cancel"))
+                    .on_click(move |_, _, cx| {
+                        cancel_model.update(cx, |model, cx| {
+                            model.app.media_cancel_new_folder();
+                            cx.notify();
+                        });
+                    }),
+            )
+            .into_any_element()
+    }
+
+    fn home_media_move_field(
+        &self,
+        moving: &crate::MediaMove,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let move_model = self.model.clone();
+        let cancel_model = self.model.clone();
+        div()
+            .flex()
+            .items_center()
+            .gap(px(6.0))
+            .child(
+                div()
+                    .text_size(px(11.0))
+                    .text_color(cx.theme().muted_foreground)
+                    .child(pw_i18n::t_args(
+                        "home.media.folder.move_label",
+                        &[("name", &moving.name)],
+                    )),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(180.0))
+                    .child(Input::new(&self.media_move_input).into_any_element()),
+            )
+            .child(
+                Button::new("pw-home-media-move-submit")
+                    .primary()
+                    .h(px(30.0))
+                    .label(pw_i18n::t("home.media.folder.move"))
+                    .accessibility_label(pw_i18n::t("home.media.folder.move"))
+                    .on_click(move |_, _, cx| {
+                        move_model.update(cx, |model, cx| {
+                            let _ = model.app.media_commit_move();
+                            cx.notify();
+                        });
+                    }),
+            )
+            .child(
+                Button::new("pw-home-media-move-cancel")
+                    .ghost()
+                    .h(px(30.0))
+                    .label(pw_i18n::t("modal.cancel"))
+                    .accessibility_label(pw_i18n::t("modal.cancel"))
+                    .on_click(move |_, _, cx| {
+                        cancel_model.update(cx, |model, cx| {
+                            model.app.media_cancel_move();
+                            cx.notify();
+                        });
+                    }),
+            )
+            .into_any_element()
+    }
+
+    fn home_media_empty(&self, model: &Entity<Model>, cx: &mut Context<Self>) -> AnyElement {
+        let import_model = model.clone();
+        div()
+            .id("pw-home-media-empty")
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(px(8.0))
+            .py(px(28.0))
+            .child(
+                Icon::default()
+                    .path("icons/images.svg")
+                    .w(px(28.0))
+                    .h(px(28.0))
+                    .text_color(cx.theme().muted_foreground),
+            )
+            .child(
+                div()
+                    .text_size(px(13.0))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(cx.theme().foreground)
+                    .child(pw_i18n::t("media.empty.title")),
+            )
+            .child(
+                div()
+                    .text_size(px(11.0))
+                    .text_color(cx.theme().muted_foreground)
+                    .child(pw_i18n::t("media.empty.body")),
+            )
+            .child(
+                Button::new("pw-home-media-empty-import")
+                    .outline()
+                    .h(px(30.0))
+                    .label(pw_i18n::t("media.import"))
+                    .accessibility_label(pw_i18n::t("media.import"))
+                    .on_click(move |_, _, cx| {
+                        import_model.update(cx, |model, cx| {
+                            model.home_choose_path(PathTarget::ImportMedia, cx);
+                        });
+                    }),
+            )
+            .into_any_element()
+    }
+
+    fn home_media_list(
+        &mut self,
+        rows: &[(usize, MediaRow, Option<MediaEntry>)],
+        selected: usize,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let mut list = div()
+            .id("pw-home-media-list")
+            .flex()
+            .flex_col()
+            .rounded(px(10.0))
+            .border_1()
+            .border_color(cx.theme().border)
+            .overflow_hidden()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .px(px(10.0))
+                    .py(px(6.0))
+                    .bg(cx.theme().muted)
+                    .text_size(px(10.0))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(cx.theme().muted_foreground)
+                    .child(div().w(px(44.0)).child(pw_i18n::t("media.column.preview")))
+                    .child(div().flex_1().child(pw_i18n::t("media.column.name")))
+                    .child(div().w(px(96.0)).child(pw_i18n::t("media.column.kind")))
+                    .child(div().w(px(90.0)).child(pw_i18n::t("media.column.date"))),
+            );
+        for (index, row, entry) in rows {
+            list = list.child(self.home_media_row(
+                *index,
+                row,
+                entry.as_ref(),
+                *index == selected,
+                cx,
+            ));
+        }
+        list.into_any_element()
+    }
+
+    fn home_media_row(
+        &mut self,
+        index: usize,
+        row: &MediaRow,
+        entry: Option<&MediaEntry>,
+        selected: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let is_folder = matches!(row, MediaRow::Folder { .. });
+        let (label, meta, date) = match row {
+            MediaRow::Folder { path, .. } => (
+                path.rsplit('/').next().unwrap_or(path).to_string(),
+                pw_i18n::t("media.kind.folder").to_string(),
+                String::new(),
+            ),
+            MediaRow::Item { relative, kind } => (
+                relative.rsplit('/').next().unwrap_or(relative).to_string(),
+                media_kind_word(*kind),
+                entry
+                    .and_then(|entry| entry.modified)
+                    .map(|when| relative_time(when, std::time::SystemTime::now()))
+                    .unwrap_or_default(),
+            ),
+        };
+        let thumbnail = entry.and_then(|entry| {
+            (entry.kind != MediaKind::Video).then(|| self.media_thumb(entry, cx))
+        });
+        let mut lead = div()
+            .w(px(44.0))
+            .h(px(32.0))
+            .flex_shrink_0()
+            .rounded(px(4.0))
+            .overflow_hidden()
+            .bg(cx.theme().muted)
+            .flex()
+            .items_center()
+            .justify_center();
+        if is_folder {
+            lead = lead.child(
+                Icon::default()
+                    .path("icons/folder.svg")
+                    .w(px(16.0))
+                    .h(px(16.0))
+                    .text_color(cx.theme().muted_foreground),
+            );
+        } else if let Some(Some(image)) = thumbnail {
+            lead = lead.child(
+                img(ImageSource::Render(image))
+                    .w(px(44.0))
+                    .h(px(32.0))
+                    .object_fit(ObjectFit::Cover),
+            );
+        } else {
+            lead = lead.child(
+                Icon::default()
+                    .path(match row {
+                        MediaRow::Item { kind, .. } => media_kind_icon(*kind),
+                        MediaRow::Folder { .. } => "icons/folder.svg",
+                    })
+                    .w(px(16.0))
+                    .h(px(16.0))
+                    .text_color(cx.theme().muted_foreground),
+            );
+        }
+
+        let click_model = self.model.clone();
+        let menu_model = self.model.clone();
+        let enter_folder = match row {
+            MediaRow::Folder { name, .. } => Some(name.clone()),
+            MediaRow::Item { .. } => None,
+        };
+        let drop_folder = match row {
+            MediaRow::Folder { path, .. } => Some(path.clone()),
+            MediaRow::Item { .. } => None,
+        };
+        let drop_model = self.model.clone();
+        let drop_border = cx.theme().primary;
+        let drag = match row {
+            MediaRow::Item { relative, .. } => Some(crate::gpui_shell::MediaDrag {
+                relative: relative.clone(),
+                name: label.clone(),
+            }),
+            MediaRow::Folder { .. } => None,
+        };
+        let mut row_element = div()
+            .id(("pw-home-media-row", index))
+            .min_h(px(44.0))
+            .flex()
+            .items_center()
+            .gap(px(8.0))
+            .px(px(10.0))
+            .py(px(4.0))
+            .when(index > 0, |row| {
+                row.border_t_1().border_color(cx.theme().border)
+            })
+            .when(selected, |row| row.bg(cx.theme().muted))
+            .when(selected, |row| row.aria_active_descendant())
+            .cursor_pointer()
+            .role(gpui_kit::Role::ListItem)
+            .aria_label(match row {
+                MediaRow::Folder { path, .. } => {
+                    pw_i18n::t_args("media.row.folder", &[("name", path)])
+                }
+                MediaRow::Item { relative, kind } => {
+                    let kind_word = media_kind_word(*kind);
+                    pw_i18n::t_args(
+                        "media.row.item",
+                        &[
+                            ("name", relative.rsplit('/').next().unwrap_or(relative)),
+                            ("kind", &kind_word),
+                        ],
+                    )
+                }
+            })
+            .on_click(move |_, _, cx| {
+                cx.stop_propagation();
+                let enter_folder = enter_folder.clone();
+                click_model.update(cx, |model, cx| {
+                    model.app.media_select(index);
+                    model.app.home_set_focus(HomeFocus::Cards);
+                    if let Some(name) = enter_folder.as_deref() {
+                        model.app.media_enter_folder(name);
+                    }
+                    cx.notify();
+                });
+            })
+            .on_mouse_down(MouseButton::Right, move |event, _, cx| {
+                cx.stop_propagation();
+                let at = (event.position.x.as_f32(), event.position.y.as_f32());
+                menu_model.update(cx, |model, cx| {
+                    model.app.media_open_menu_at(index, at);
+                    model.app.home_set_focus(HomeFocus::Cards);
+                    cx.notify();
+                });
+            })
+            .child(lead)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(px(1.0))
+                    .child(
+                        div()
+                            .text_size(px(13.0))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(cx.theme().foreground)
+                            .truncate()
+                            .child(label),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(11.0))
+                            .text_color(cx.theme().muted_foreground)
+                            .truncate()
+                            .child(meta.clone()),
+                    ),
+            )
+            .child(
+                div()
+                    .w(px(96.0))
+                    .text_size(px(11.0))
+                    .text_color(cx.theme().muted_foreground)
+                    .child(meta),
+            )
+            .child(
+                div()
+                    .w(px(90.0))
+                    .text_size(px(11.0))
+                    .text_color(cx.theme().muted_foreground)
+                    .child(date),
+            );
+        if let Some(folder) = drop_folder {
+            row_element = row_element
+                .drag_over::<crate::gpui_shell::MediaDrag>(move |style, _, _, _| {
+                    style.border_color(drop_border)
+                })
+                .on_drop::<crate::gpui_shell::MediaDrag>(move |drag, _, cx| {
+                    let folder = folder.clone();
+                    drop_model.update(cx, |model, cx| {
+                        let _ = model.app.media_move_to(&drag.relative, Some(&folder));
+                        cx.notify();
+                    });
+                });
+        }
+        if let Some(drag) = drag {
+            row_element = row_element.on_drag(drag, |drag, _, _, cx| {
+                cx.new(|_| crate::gpui_shell::MediaDragPreview {
+                    name: drag.name.clone(),
+                })
+            });
+        }
+        row_element.into_any_element()
+    }
+
+    fn home_media_grid(
+        &mut self,
+        rows: &[(usize, MediaRow, Option<MediaEntry>)],
+        selected: usize,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let mut grid = div()
+            .id("pw-home-media-grid")
+            .flex()
+            .flex_wrap()
+            .gap(px(12.0));
+        for (index, row, entry) in rows {
+            grid = grid.child(self.home_media_card(
+                *index,
+                row,
+                entry.as_ref(),
+                *index == selected,
+                cx,
+            ));
+        }
+        grid.into_any_element()
+    }
+
+    fn home_media_card(
+        &mut self,
+        index: usize,
+        row: &MediaRow,
+        entry: Option<&MediaEntry>,
+        selected: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let is_folder = matches!(row, MediaRow::Folder { .. });
+        let (label, meta) = match row {
+            MediaRow::Folder { path, .. } => (
+                path.rsplit('/').next().unwrap_or(path).to_string(),
+                pw_i18n::t("media.kind.folder").to_string(),
+            ),
+            MediaRow::Item { relative, kind } => (
+                relative.rsplit('/').next().unwrap_or(relative).to_string(),
+                format!(
+                    "{} · {}",
+                    media_kind_word(*kind),
+                    entry
+                        .and_then(|entry| entry.modified)
+                        .map(|when| relative_time(when, std::time::SystemTime::now()))
+                        .unwrap_or_default()
+                ),
+            ),
+        };
+        let thumbnail = entry.and_then(|entry| {
+            (entry.kind != MediaKind::Video).then(|| self.media_thumb(entry, cx))
+        });
+        let mut preview = div()
+            .w(px(180.0))
+            .h(px(104.0))
+            .rounded(px(6.0))
+            .overflow_hidden()
+            .bg(cx.theme().muted)
+            .flex()
+            .items_center()
+            .justify_center();
+        if is_folder {
+            preview = preview.child(
+                Icon::default()
+                    .path("icons/folder.svg")
+                    .w(px(30.0))
+                    .h(px(30.0))
+                    .text_color(cx.theme().muted_foreground),
+            );
+        } else if let Some(Some(image)) = thumbnail {
+            preview = preview.child(
+                img(ImageSource::Render(image))
+                    .w(px(180.0))
+                    .h(px(104.0))
+                    .object_fit(ObjectFit::Cover),
+            );
+        } else if let Some(entry) = entry {
+            preview = preview.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap(px(4.0))
+                    .child(
+                        Icon::default()
+                            .path(media_kind_icon(entry.kind))
+                            .w(px(26.0))
+                            .h(px(26.0))
+                            .text_color(cx.theme().muted_foreground),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(10.0))
+                            .text_color(cx.theme().muted_foreground)
+                            .child(media_initials(&label)),
+                    ),
+            );
+        }
+        let click_model = self.model.clone();
+        let menu_model = self.model.clone();
+        let enter_folder = match row {
+            MediaRow::Folder { name, .. } => Some(name.clone()),
+            MediaRow::Item { .. } => None,
+        };
+        let drop_folder = match row {
+            MediaRow::Folder { path, .. } => Some(path.clone()),
+            MediaRow::Item { .. } => None,
+        };
+        let drop_model = self.model.clone();
+        let drop_border = cx.theme().primary;
+        let drag = match row {
+            MediaRow::Item { relative, .. } => Some(crate::gpui_shell::MediaDrag {
+                relative: relative.clone(),
+                name: label.clone(),
+            }),
+            MediaRow::Folder { .. } => None,
+        };
+        let mut card = div()
+            .id(("pw-home-media-card", index))
+            .w(px(180.0))
+            .flex()
+            .flex_col()
+            .gap(px(5.0))
+            .p(px(6.0))
+            .rounded(px(10.0))
+            .border_1()
+            .border_color(if selected {
+                cx.theme().primary
+            } else {
+                cx.theme().background
+            })
+            .when(selected, |card| card.bg(cx.theme().muted))
+            .when(selected, |card| card.aria_active_descendant())
+            .cursor_pointer()
+            .role(gpui_kit::Role::ListItem)
+            .aria_label(match row {
+                MediaRow::Folder { path, .. } => {
+                    pw_i18n::t_args("media.row.folder", &[("name", path)])
+                }
+                MediaRow::Item { relative, kind } => {
+                    let kind_word = media_kind_word(*kind);
+                    pw_i18n::t_args(
+                        "media.row.item",
+                        &[
+                            ("name", relative.rsplit('/').next().unwrap_or(relative)),
+                            ("kind", &kind_word),
+                        ],
+                    )
+                }
+            })
+            .on_click(move |_, _, cx| {
+                cx.stop_propagation();
+                let enter_folder = enter_folder.clone();
+                click_model.update(cx, |model, cx| {
+                    model.app.media_select(index);
+                    model.app.home_set_focus(HomeFocus::Cards);
+                    if let Some(name) = enter_folder.as_deref() {
+                        model.app.media_enter_folder(name);
+                    }
+                    cx.notify();
+                });
+            })
+            .on_mouse_down(MouseButton::Right, move |event, _, cx| {
+                cx.stop_propagation();
+                let at = (event.position.x.as_f32(), event.position.y.as_f32());
+                menu_model.update(cx, |model, cx| {
+                    model.app.media_open_menu_at(index, at);
+                    model.app.home_set_focus(HomeFocus::Cards);
+                    cx.notify();
+                });
+            })
+            .child(preview)
+            .child(
+                div()
+                    .text_size(px(12.0))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(cx.theme().foreground)
+                    .truncate()
+                    .child(label),
+            )
+            .child(
+                div()
+                    .text_size(px(10.0))
+                    .text_color(cx.theme().muted_foreground)
+                    .truncate()
+                    .child(meta),
+            );
+        if let Some(folder) = drop_folder {
+            card = card
+                .drag_over::<crate::gpui_shell::MediaDrag>(move |style, _, _, _| {
+                    style.border_color(drop_border)
+                })
+                .on_drop::<crate::gpui_shell::MediaDrag>(move |drag, _, cx| {
+                    let folder = folder.clone();
+                    drop_model.update(cx, |model, cx| {
+                        let _ = model.app.media_move_to(&drag.relative, Some(&folder));
+                        cx.notify();
+                    });
+                });
+        }
+        if let Some(drag) = drag {
+            card = card.on_drag(drag, |drag, _, _, cx| {
+                cx.new(|_| crate::gpui_shell::MediaDragPreview {
+                    name: drag.name.clone(),
+                })
+            });
+        }
+        card.into_any_element()
+    }
+
+    /// The right-click menu over a media row.
+    pub(crate) fn home_media_menu_layer(&self, cx: &mut Context<Self>) -> AnyElement {
+        let Some(menu) = self.model.read(cx).app.media.menu else {
+            return div().into_any_element();
+        };
+        let close_model = self.model.clone();
+        let dismiss = div()
+            .id("pw-home-media-menu-dismiss")
+            .absolute()
+            .left(px(0.0))
+            .top(px(0.0))
+            .w_full()
+            .h_full()
+            .occlude()
+            .on_click(move |_, _, cx| {
+                close_model.update(cx, |model, cx| {
+                    model.app.media_close_menu();
+                    cx.notify();
+                });
+            });
+        let window = self.model.read(cx).last_logical;
+        let fallback = (HOME_SIDEBAR + 140.0, 260.0);
+        let (left, top) = menu_origin(menu.at, fallback, window, (240.0, 240.0));
+        let mut items = Vec::new();
+        if let Some(path) = self
+            .model
+            .read(cx)
+            .app
+            .media_menu_folder()
+            .map(str::to_string)
+        {
+            let open_model = self.model.clone();
+            let open_path = path.clone();
+            let name = path.rsplit('/').next().unwrap_or(&path).to_string();
+            items.push(menu_item(
+                ("pw-home-media-menu-open", menu.row),
+                "icons/folder-open.svg",
+                pw_i18n::t_args("media.menu.open_folder", &[("name", &name)]),
+                None,
+                false,
+                cx,
+                move |_, _, cx| {
+                    let path = open_path.clone();
+                    open_model.update(cx, |model, cx| {
+                        model.app.media_go_to(Some(&path));
+                        cx.notify();
+                    });
+                },
+            ));
+            let delete_model = self.model.clone();
+            let delete_label = pw_i18n::t_args("media.menu.delete_folder", &[("name", &name)]);
+            items.push(menu_item(
+                ("pw-home-media-menu-delete-folder", menu.row),
+                "icons/trash.svg",
+                pw_i18n::t("home.media.folder.delete"),
+                Some(delete_label),
+                true,
+                cx,
+                move |_, _, cx| {
+                    delete_model.update(cx, |model, cx| {
+                        let _ = model.app.media_delete_folder(&path);
+                        cx.notify();
+                    });
+                },
+            ));
+        } else if let Some(entry) = self.model.read(cx).app.media_menu_entry() {
+            let relative = entry.relative_path();
+            let name = entry.name.clone();
+            let move_model = self.model.clone();
+            items.push(menu_item(
+                ("pw-home-media-menu-move", menu.row),
+                "icons/folder-input.svg",
+                pw_i18n::t("home.media.folder.move"),
+                Some(pw_i18n::t_args(
+                    "home.media.folder.move.tooltip",
+                    &[("name", &name)],
+                )),
+                false,
+                cx,
+                move |_, _, cx| {
+                    let relative = relative.clone();
+                    move_model.update(cx, |model, cx| {
+                        model.app.media_begin_move(&relative);
+                        cx.notify();
+                    });
+                },
+            ));
+        }
+        if items.is_empty() {
+            return div().into_any_element();
+        }
+        div()
+            .absolute()
+            .left(px(0.0))
+            .top(px(0.0))
+            .w_full()
+            .h_full()
+            .child(dismiss)
+            .child(
+                div()
+                    .absolute()
+                    .left(px(left))
+                    .top(px(top))
+                    .child(menu_panel(cx).children(items)),
+            )
+            .into_any_element()
+    }
+}

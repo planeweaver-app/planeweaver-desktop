@@ -554,7 +554,17 @@ fn tab_moves_between_the_list_the_tabs_and_the_cards() {
         pw_desktop::HomeSection::Notes
     );
     app.handle_home_key(Key::ArrowRight);
+    assert_eq!(
+        app.home().unwrap().section(),
+        pw_desktop::HomeSection::Media
+    );
+    app.handle_home_key(Key::ArrowRight);
     assert_eq!(app.home().unwrap().section(), pw_desktop::HomeSection::Maps);
+    app.handle_home_key(Key::ArrowLeft);
+    assert_eq!(
+        app.home().unwrap().section(),
+        pw_desktop::HomeSection::Media
+    );
     app.handle_home_key(Key::ArrowLeft);
     assert_eq!(
         app.home().unwrap().section(),

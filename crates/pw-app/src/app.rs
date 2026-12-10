@@ -19,12 +19,15 @@ pub const HEIGHT: u32 = 720;
 ///
 /// `published` changes when the document's player-facing state changes;
 /// `transient` changes for a ping, a shared measurement or the measure-share
-/// option. Keeping them separate is what lets the players' window stay idle
-/// while the DM pans their own camera, yet animate a transient mark.
+/// option; `presentation` changes when a picture is shown or stopped, which
+/// is a different picture from the map and not a document edit. Keeping them
+/// separate is what lets the players' window stay idle while the DM pans
+/// their own camera, yet animate a transient mark.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PlayersFrameKey {
     pub published: u64,
     pub transient: u64,
+    pub presentation: u64,
 }
 
 /// The application: the document, the camera, and the window that shows it.
@@ -188,6 +191,17 @@ pub struct App {
     pub tokens_open: bool,
     /// The settings panel.
     pub settings_open: bool,
+    /// The media panel: the campaign's pictures, animations and video.
+    pub media_open: bool,
+    /// The campaign's media, shared by the Media tab and the Media panel.
+    pub media: MediaState,
+    /// The picture the players' window draws instead of the map, when one
+    /// is being shown. View state: closing the panel or leaving the campaign
+    /// clears it, and it is never written into a session.
+    pub presentation: Option<Presentation>,
+    /// A counter that moves exactly when [`App::presentation`] changes, so
+    /// the players' window redraws for a picture and stays idle otherwise.
+    pub(crate) presentation_revision: u64,
     /// Which sections the settings panel shows.
     pub settings_scope: SettingsScope,
     /// The library roots the global Settings sheet is editing.
@@ -481,6 +495,10 @@ impl App {
             token_image_index: 0,
             tokens_open: false,
             settings_open: false,
+            media_open: false,
+            media: MediaState::default(),
+            presentation: None,
+            presentation_revision: 0,
             settings_scope: SettingsScope::Document,
             settings_roots: Vec::new(),
             settings_notice: None,

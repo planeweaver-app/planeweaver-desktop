@@ -241,6 +241,7 @@ impl Render for DmView {
             cx.quit();
         }
 
+        self.sync_media_field_focus(window, cx);
         let mut root = div()
             .size_full()
             .relative()
@@ -282,6 +283,9 @@ impl Render for DmView {
             }
             Some(Panel::Tokens) => {
                 root = root.child(self.tokens_panel(&model, cx));
+            }
+            Some(Panel::Media) => {
+                root = root.child(self.media_panel(&model, cx));
             }
             Some(Panel::Settings) => {
                 root = root.child(self.settings_panel(&model, window, cx));

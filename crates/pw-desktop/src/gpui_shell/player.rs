@@ -223,6 +223,10 @@ struct PlayerView {
     /// Whether the cached image has a ping ring in it. The frame after the
     /// last ping expires must be drawn once more to erase it.
     rendered_pings: bool,
+    /// The presented picture and the revision it was decoded for. A new
+    /// presentation decodes once; the same one is drawn from this table,
+    /// animation frames included.
+    presented: Option<(u64, Option<Arc<RenderImage>>)>,
     /// The players' window's own frame trace, when a run asked for one.
     trace: Option<PlayerTrace>,
     _observed: Subscription,
@@ -322,6 +326,7 @@ impl PlayerView {
             rendered: None,
             map_epoch,
             rendered_pings: false,
+            presented: None,
             trace: PlayerTrace::from_env(),
             _observed: observed,
         }
@@ -355,6 +360,49 @@ impl Render for PlayerView {
         let started = Instant::now();
         let frame_key = self.model.read(cx).app.player_frame_key();
         self.frame_key = frame_key;
+
+        // A presented picture is the whole window: the players see it, not
+        // the map. The decode happens once per presentation; the window then
+        // draws the cached frames, and GPUI advances a GIF's frames itself.
+        let presentation = self.model.read(cx).app.presented_frame().cloned();
+        if let Some(presentation) = presentation {
+            let revision = self.model.read(cx).app.presentation_revision();
+            if self.presented.as_ref().map(|(shown, _)| *shown) != Some(revision) {
+                let image = decode_presentation(&presentation.path, presentation.kind);
+                if image.is_none() {
+                    eprintln!(
+                        "planeweaver: the presented picture {} could not be decoded",
+                        presentation.path.display()
+                    );
+                }
+                self.presented = Some((revision, image));
+            }
+            let mut root = div().size_full().relative().bg(rgb(0x000000));
+            if let Some((_, Some(image))) = self.presented.as_ref() {
+                let frames = image.frame_count();
+                root = root.child(
+                    img(ImageSource::Render(image.clone()))
+                        .id("pw-player-presentation")
+                        .object_fit(ObjectFit::Contain)
+                        .size_full(),
+                );
+                if frames > 1 {
+                    window.request_animation_frame();
+                }
+            }
+            if let Some(trace) = self.trace.as_mut() {
+                trace.row(
+                    revision,
+                    width,
+                    height,
+                    started.elapsed(),
+                    Instant::now(),
+                    true,
+                );
+            }
+            return root.into_any_element();
+        }
+        self.presented = None;
 
         let now = Instant::now();
         let pings = self.model.read(cx).app.pings(now);
@@ -465,6 +513,45 @@ impl Render for PlayerView {
         }
         // No focus, no listeners, no chrome: the players' window takes no
         // keyboard and no pointer.
-        root
+        root.into_any_element()
     }
+}
+
+/// Decode a presented still or animated GIF into the BGRA frames GPUI draws.
+///
+/// A GIF keeps its frame delays, so gpui's image element animates it at the
+/// pace the file asks for; a still is one frame. The bytes are swapped to
+/// BGRA because that is the order the atlas expects, exactly as the map
+/// library's previews are.
+fn decode_presentation(
+    path: &std::path::Path,
+    kind: pw_store::media::MediaKind,
+) -> Option<Arc<RenderImage>> {
+    use pw_store::media::MediaKind;
+    if kind == MediaKind::Animation {
+        let file = std::fs::File::open(path).ok()?;
+        let decoder = image::codecs::gif::GifDecoder::new(std::io::BufReader::new(file)).ok()?;
+        let frames = image::AnimationDecoder::into_frames(decoder)
+            .flatten()
+            .map(|mut frame| {
+                for pixel in frame.buffer_mut().pixels_mut() {
+                    let [red, green, blue, alpha] = pixel.0;
+                    pixel.0 = [blue, green, red, alpha];
+                }
+                frame
+            })
+            .collect::<Vec<_>>();
+        if frames.is_empty() {
+            return None;
+        }
+        return Some(Arc::new(RenderImage::new(frames)));
+    }
+    let image = image::open(path).ok()?.to_rgba8();
+    let (width, height) = image.dimensions();
+    let mut bgra = image.into_raw();
+    for pixel in bgra.as_chunks_mut::<4>().0 {
+        pixel.swap(0, 2);
+    }
+    let buffer = ImageBuffer::<ImageRgba<u8>, Vec<u8>>::from_raw(width, height, bgra)?;
+    Some(Arc::new(RenderImage::new(vec![Frame::new(buffer)])))
 }

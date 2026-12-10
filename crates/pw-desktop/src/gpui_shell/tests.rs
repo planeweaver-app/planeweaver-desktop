@@ -586,6 +586,10 @@ fn the_shell_names_the_panel_the_app_has_open() {
     app.open_tokens();
     assert_eq!(panel_of(&app), Some(Panel::Tokens));
     assert!(!app.settings_open, "Tokens closes the Settings sheet");
+    app.open_media();
+    assert_eq!(panel_of(&app), Some(Panel::Media));
+    assert!(!app.tokens_open, "Media closes the Tokens sheet");
+    assert!(!app.presenting().is_some(), "nothing is presented yet");
     app.open_settings();
     assert!(!app.tokens_open, "Settings closes the Tokens sheet");
     app.close_panels();

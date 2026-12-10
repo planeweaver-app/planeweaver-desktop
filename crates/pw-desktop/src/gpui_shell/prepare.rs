@@ -153,6 +153,7 @@ pub(crate) fn prepare_app(args: Args) -> crate::App {
                     Some("characters") => Some(crate::HomeSection::Characters),
                     Some("notes") => Some(crate::HomeSection::Notes),
                     Some("maps") => Some(crate::HomeSection::Maps),
+                    Some("media") => Some(crate::HomeSection::Media),
                     _ => None,
                 };
                 if app.home_open_campaign(index) {
@@ -602,6 +603,7 @@ pub(crate) fn prepare_app(args: Args) -> crate::App {
             match part.trim() {
                 "library" => app.open_library(),
                 "tokens" => app.open_tokens(),
+                "media" => app.open_media(),
                 "settings" => {
                     if app.is_home() {
                         app.open_home_settings();
@@ -612,6 +614,17 @@ pub(crate) fn prepare_app(args: Args) -> crate::App {
                 "share" => app.open_share(),
                 _ => {}
             }
+        }
+    }
+
+    // The media proof: walk into a folder and put the highlight on a row,
+    // through the same methods the pointer and the arrows call.
+    if let Ok(folder) = std::env::var("PLANEWEAVER_GPUI_MEDIA_FOLDER") {
+        app.media_go_to(Some(&folder));
+    }
+    if let Ok(row) = std::env::var("PLANEWEAVER_GPUI_MEDIA_ROW") {
+        if let Ok(row) = row.parse::<usize>() {
+            app.media_select(row);
         }
     }
 

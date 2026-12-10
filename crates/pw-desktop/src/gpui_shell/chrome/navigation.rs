@@ -202,6 +202,7 @@ impl DmView {
 
     pub(crate) fn navigation(&self, model: &Entity<Model>, cx: &App) -> AnyElement {
         let layout = self.hud_layout(cx);
+        let compact = layout.nav.width < 300.0;
         let open_panel = panel_of(&model.read(cx).app);
         let mut row = div()
             .absolute()
@@ -231,6 +232,12 @@ impl DmView {
                 Panel::Tokens,
             ),
             (
+                pw_i18n::t("chrome.nav.media"),
+                "I",
+                "icons/images.svg",
+                Panel::Media,
+            ),
+            (
                 pw_i18n::t("chrome.nav.settings"),
                 ",",
                 "icons/settings.svg",
@@ -254,7 +261,25 @@ impl DmView {
                         "chrome.nav.tooltip",
                         &[("panel", label), ("key", key)],
                     ))
-                    .child(
+                    .child(if compact {
+                        div()
+                            .w_full()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(
+                                Icon::default()
+                                    .path(icon)
+                                    .w(px(17.0))
+                                    .h(px(17.0))
+                                    .text_color(if open {
+                                        cx.theme().primary
+                                    } else {
+                                        cx.theme().muted_foreground
+                                    }),
+                            )
+                            .into_any_element()
+                    } else {
                         div()
                             .w_full()
                             .flex()
@@ -268,8 +293,9 @@ impl DmView {
                                     .text_color(cx.theme().muted_foreground),
                             )
                             .child(div().flex_1().text_size(px(12.0)).child(chrome_text(label)))
-                            .child(Kbd::label(key)),
-                    )
+                            .child(Kbd::label(key))
+                            .into_any_element()
+                    })
                     .on_click(move |_, _, cx| {
                         model.update(cx, |model, cx| model.open_panel(panel, cx));
                     }),

@@ -205,6 +205,50 @@ fn window_icon() -> Option<Arc<image::RgbaImage>> {
         .map(|image| Arc::new(image.to_rgba8()))
 }
 
+/// Decode an image file into the BGRA picture GPUI's atlas expects.
+///
+/// The map library's previews and the media thumbnails are both cached PNGs;
+/// this is the one decoder, so a row, a card and the panel cannot disagree
+/// about a file. `None` remembers a file that will not decode.
+pub(crate) fn decode_preview(path: &std::path::Path) -> Option<Arc<RenderImage>> {
+    let image = image::open(path).ok()?.to_rgba8();
+    let (width, height) = image.dimensions();
+    let mut bgra = image.into_raw();
+    for pixel in bgra.as_chunks_mut::<4>().0 {
+        pixel.swap(0, 2);
+    }
+    let buffer = ImageBuffer::<ImageRgba<u8>, Vec<u8>>::from_raw(width, height, bgra)?;
+    Some(Arc::new(RenderImage::new(vec![Frame::new(buffer)])))
+}
+
+/// One media item being dragged onto a folder.
+#[derive(Clone)]
+pub(crate) struct MediaDrag {
+    pub relative: String,
+    pub name: String,
+}
+
+/// The small card that follows the pointer while a media item is dragged.
+pub(crate) struct MediaDragPreview {
+    pub name: String,
+}
+
+impl Render for MediaDragPreview {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .px(px(10.0))
+            .py(px(6.0))
+            .rounded(px(8.0))
+            .bg(cx.theme().popover)
+            .border_1()
+            .border_color(cx.theme().primary)
+            .shadow_lg()
+            .text_size(px(12.0))
+            .text_color(cx.theme().foreground)
+            .child(self.name.clone())
+    }
+}
+
 fn parse_size(value: &str) -> Option<(u32, u32)> {
     let (width, height) = value.split_once(['x', 'X'])?;
     let width = width.trim().parse().ok()?;
@@ -614,7 +658,7 @@ mod chrome;
 mod dialog;
 mod dump;
 mod frame;
-mod home;
+pub(crate) mod home;
 mod input;
 mod measure;
 mod model;

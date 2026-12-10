@@ -26,11 +26,12 @@ use super::*;
 use crate::PathTarget;
 use std::path::PathBuf;
 
+mod media;
 mod modal;
 mod note;
 mod note_highlight;
 pub(crate) mod note_surface;
-mod panes;
+pub(crate) mod panes;
 
 /// A folder path with the home directory written as `~`.
 pub(crate) fn folder_label(path: &std::path::Path) -> String {

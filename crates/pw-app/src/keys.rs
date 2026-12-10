@@ -94,6 +94,7 @@ impl App {
                 Key::Escape | Key::M => self.close_library(),
                 Key::G => self.open_tokens(),
                 Key::Comma => self.open_settings(),
+                Key::I => self.open_media(),
                 Key::ArrowUp => self.library_move(-1),
                 Key::ArrowDown => self.library_move(1),
                 Key::Enter => {
@@ -103,9 +104,22 @@ impl App {
             }
             return false;
         }
-        if self.tokens_open || self.settings_open {
+        if self.tokens_open || self.settings_open || self.media_open {
             match code {
                 Key::Escape => self.close_panels(),
+                Key::I => {
+                    if self.media_open {
+                        self.close_media();
+                    } else {
+                        self.open_media();
+                    }
+                }
+                Key::ArrowUp if self.media_open => self.media_move(-1),
+                Key::ArrowDown if self.media_open => self.media_move(1),
+                Key::Backspace if self.media_open => self.media_go_up(),
+                Key::Enter if self.media_open => {
+                    let _ = self.media_activate();
+                }
                 Key::G => {
                     if self.tokens_open {
                         self.close_tokens();
@@ -138,6 +152,10 @@ impl App {
             }
             Key::Comma => {
                 self.open_settings();
+                return false;
+            }
+            Key::I => {
+                self.open_media();
                 return false;
             }
             Key::Escape | Key::Q => {

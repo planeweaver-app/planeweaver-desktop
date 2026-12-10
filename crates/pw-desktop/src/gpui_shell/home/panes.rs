@@ -10,7 +10,7 @@
 use super::note_surface::note_updated;
 use super::*;
 use crate::{CampaignForm, HomeFocus, HomeSection, PathRequest, PathTarget};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 /// One campaign as the list on the left draws it.
 struct CampaignLine {
@@ -135,7 +135,7 @@ struct RecentMapLine {
 /// The note and character lists are flattened to the few strings a row
 /// shows: a note's body can be long, and cloning every body into the frame
 /// would be work for nothing.
-struct HomeSnapshot {
+pub(crate) struct HomeSnapshot {
     campaigns: Vec<CampaignLine>,
     opened: Option<usize>,
     selection: usize,
@@ -145,6 +145,8 @@ struct HomeSnapshot {
     map_selection: usize,
     characters: Vec<CharacterLine>,
     notes: Vec<NoteLine>,
+    /// How many items the open campaign's media library holds.
+    media: usize,
     opened_line: Option<OpenedLine>,
     preview: Option<CampaignPreview>,
     /// The open campaign's folder is gone: the pane says so instead of
@@ -212,7 +214,7 @@ struct HomeSnapshot {
 }
 
 /// The sidebar's width, the page's padding and the corner gap.
-const HOME_SIDEBAR: f32 = 248.0;
+pub(crate) const HOME_SIDEBAR: f32 = 248.0;
 const HOME_PAD: f32 = 24.0;
 const HOME_GAP: f32 = 16.0;
 /// One map card: the library's preview in a 200-wide card.
@@ -339,7 +341,7 @@ fn character_detail(character: &pw_core::character::Character) -> String {
 /// The menu's danger row keeps its words in `foreground`: Default Light's
 /// danger ink is 3.8:1 on the popover, below the 4.5:1 body-text floor. The
 /// icon carries the red and the trash shape carries the meaning.
-fn menu_item(
+pub(crate) fn menu_item(
     id: impl Into<gpui_kit::ElementId>,
     icon: &'static str,
     label: impl Into<SharedString>,
@@ -380,7 +382,7 @@ fn menu_item(
 }
 
 /// The surface every start-screen menu sits on.
-fn menu_panel(cx: &App) -> gpui_kit::Stateful<Div> {
+pub(crate) fn menu_panel(cx: &App) -> gpui_kit::Stateful<Div> {
     div()
         .id("pw-home-menu-surface")
         .flex()
@@ -431,7 +433,7 @@ fn home_action_column(button: AnyElement, description: &'static str, cx: &App) -
 /// states — Default Light's success is 2.28:1 and its warning 1.92:1 on the
 /// popover, so no status colour can carry a 14 px icon there either. The
 /// shape carries the state; the word carries the meaning.
-fn home_status_line(id: &'static str, message: &str, ok: bool, cx: &App) -> AnyElement {
+pub(crate) fn home_status_line(id: &'static str, message: &str, ok: bool, cx: &App) -> AnyElement {
     let icon = if ok {
         "icons/circle-check.svg"
     } else {
@@ -548,7 +550,7 @@ fn recent_campaigns(
 }
 
 /// How long ago a file changed, in the words a person uses.
-fn relative_time(when: std::time::SystemTime, now: std::time::SystemTime) -> String {
+pub(crate) fn relative_time(when: std::time::SystemTime, now: std::time::SystemTime) -> String {
     let seconds = now.duration_since(when).unwrap_or_default().as_secs();
     if seconds < 60 {
         pw_i18n::t("home.recent.just_now").to_string()
@@ -577,7 +579,7 @@ fn relative_time(when: std::time::SystemTime, now: std::time::SystemTime) -> Str
 /// at most 220 high (the campaign menu is the taller of the two), so the
 /// clamp keeps every row reachable even for a press in the last few pixels of
 /// the window.
-fn menu_origin(
+pub(crate) fn menu_origin(
     at: Option<(f32, f32)>,
     fallback: (f32, f32),
     window: (f32, f32),
@@ -697,6 +699,7 @@ impl DmView {
                         folder: entry.folder.clone(),
                     })
                     .collect(),
+                media: model.app.media.index.entries.len(),
                 notes: home
                     .notes()
                     .iter()
@@ -1038,6 +1041,8 @@ impl DmView {
             }
         }
 
+        self.sync_media_field_focus(window, cx);
+
         if snapshot.form_open || fallback || snapshot.confirm.is_some() || snapshot.rename.is_some()
         {
             root = root.child(self.home_modal_layer(
@@ -1051,6 +1056,9 @@ impl DmView {
         }
         if snapshot.menu.is_some() {
             root = root.child(self.home_menu_layer(&snapshot, cx));
+        }
+        if self.model.read(cx).app.media.menu.is_some() {
+            root = root.child(self.home_media_menu_layer(cx));
         }
 
         let inputs = self.text_inputs(cx);
@@ -1783,6 +1791,7 @@ impl DmView {
                     HomeSection::Maps => main.child(self.home_maps(snapshot, cx)),
                     HomeSection::Characters => main.child(self.home_characters(snapshot, cx)),
                     HomeSection::Notes => main.child(self.home_notes(snapshot, cx)),
+                    HomeSection::Media => main.child(self.home_media(snapshot, cx)),
                 };
             }
         }
@@ -2488,6 +2497,7 @@ impl DmView {
                 "icons/notebook-text.svg",
                 snapshot.notes.len(),
             ),
+            (HomeSection::Media, "icons/images.svg", snapshot.media),
         ];
         let mut segments = Vec::new();
         for (index, (section, icon, count)) in counts.into_iter().enumerate() {
@@ -4447,6 +4457,11 @@ impl DmView {
                 pw_i18n::t("home.empty.notes.title"),
                 pw_i18n::t("home.empty.notes.description"),
             ),
+            HomeSection::Media => (
+                "icons/images.svg",
+                pw_i18n::t("media.empty.title"),
+                pw_i18n::t("media.empty.body"),
+            ),
         };
         let mut panel = div()
             .flex()
@@ -5057,18 +5072,6 @@ impl DmView {
         self.home_thumbs.insert(map_path, image.clone());
         image
     }
-}
-
-/// Decode a cached thumbnail PNG into the BGRA image GPUI's atlas expects.
-fn decode_preview(path: &Path) -> Option<Arc<RenderImage>> {
-    let image = image::open(path).ok()?.to_rgba8();
-    let (width, height) = image.dimensions();
-    let mut bgra = image.into_raw();
-    for pixel in bgra.as_chunks_mut::<4>().0 {
-        pixel.swap(0, 2);
-    }
-    let buffer = ImageBuffer::<ImageRgba<u8>, Vec<u8>>::from_raw(width, height, bgra)?;
-    Some(Arc::new(RenderImage::new(vec![Frame::new(buffer)])))
 }
 
 #[cfg(test)]

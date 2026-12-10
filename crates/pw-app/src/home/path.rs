@@ -40,6 +40,9 @@ pub enum PathTarget {
     ImportImageNewCampaign,
     /// Copy one chosen image into the open campaign's maps folder.
     ImportImageIntoOpened,
+    /// Copy a chosen folder's pictures, animations and video into the open
+    /// campaign's media folder.
+    ImportMedia,
     /// Remember the chosen folder in the new-campaign form.
     CampaignFormMaps,
     /// Add the chosen folder to the settings sheet's library roots.
@@ -69,6 +72,7 @@ impl PathTarget {
             Self::ImportIntoCampaign(_) => pw_i18n::t("path.title.maps_folder"),
             Self::ImportImageNewCampaign => pw_i18n::t("path.title.start_campaign"),
             Self::ImportImageIntoOpened => pw_i18n::t("path.title.copy_in"),
+            Self::ImportMedia => pw_i18n::t("path.title.media_folder"),
             Self::CampaignFormMaps => pw_i18n::t("path.title.campaign_maps"),
             Self::LibraryRoot => pw_i18n::t("path.title.library_root"),
             Self::OpenMap => pw_i18n::t("path.title.map_image"),

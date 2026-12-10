@@ -34,7 +34,10 @@ const RAIL_HEIGHT: f32 = RAIL_PAD * 2.0
     + RAIL_GAP
     + RAIL_TOGGLE;
 
-const NAV_WIDTH: f32 = 360.0;
+const NAV_WIDTH: f32 = 452.0;
+/// The four-button row at its icon-only width, when the window is too
+/// narrow to hold four labelled buttons beside the view switch and a sheet.
+const NAV_COMPACT_WIDTH: f32 = 196.0;
 const NAV_HEIGHT: f32 = 48.0;
 const NAV_GAP: f32 = 4.0;
 
@@ -298,6 +301,15 @@ pub(crate) fn chrome_layout(view_width: f32, view_height: f32, state: ChromeInpu
     };
     let rail_height = RAIL_HEIGHT;
     let rail_top = HUD_EDGE + IDENTITY_HEIGHT + HUD_GAP;
+    // Four labelled buttons take 452 points. At the minimum window that
+    // would push the view switch under an open sheet, so the row keeps its
+    // four targets and drops the words; every button keeps its icon, its
+    // tooltip and its accessible name.
+    let nav_width = if width < 1120.0 {
+        NAV_COMPACT_WIDTH
+    } else {
+        NAV_WIDTH
+    };
     let nav_top = height - HUD_EDGE - NAV_HEIGHT;
     // The brush and Measure controls belong to the tool in hand and keep
     // their place when the dock collapses: a compact deck still shows how
@@ -336,7 +348,7 @@ pub(crate) fn chrome_layout(view_width: f32, view_height: f32, state: ChromeInpu
     // own content, measured at the last frame, so it does not claim a fixed
     // 360 points for four short items.
     let view_top = height - HUD_EDGE - NAV_HEIGHT + (NAV_HEIGHT - VIEW_HEIGHT) * 0.5;
-    let stage_left = HUD_EDGE + NAV_WIDTH + HUD_GAP;
+    let stage_left = HUD_EDGE + nav_width + HUD_GAP;
     let hint_width = state.hint_width.max(1.0);
     let hint_x = width - right_margin - hint_width;
     // The hint keeps its place only when the row can hold navigation, the
@@ -385,7 +397,7 @@ pub(crate) fn chrome_layout(view_width: f32, view_height: f32, state: ChromeInpu
         nav: HudRect {
             x: HUD_EDGE,
             y: nav_top,
-            width: NAV_WIDTH,
+            width: nav_width,
             height: NAV_HEIGHT,
         },
         view: HudRect {
@@ -482,6 +494,7 @@ pub(crate) fn press_reaches_map(
 pub(crate) enum Panel {
     Library,
     Tokens,
+    Media,
     Settings,
 }
 
@@ -494,6 +507,8 @@ pub(crate) fn panel_of(app: &crate::App) -> Option<Panel> {
         Some(Panel::Library)
     } else if app.tokens_open {
         Some(Panel::Tokens)
+    } else if app.media_open {
+        Some(Panel::Media)
     } else if app.settings_open {
         Some(Panel::Settings)
     } else {
@@ -505,6 +520,7 @@ mod accent;
 mod character;
 mod chip;
 mod library;
+mod media;
 mod menu;
 mod navigation;
 mod overlay;
@@ -514,6 +530,7 @@ pub(crate) use accent::{apply_accent, fit_accent, hex_from_hsla, hsla_from_hex, 
 
 pub(crate) use panel::{
     panel_empty, panel_footer, panel_hint, panel_row, panel_section, panel_status, StatusTone,
+    PANEL_SECTION_GAP,
 };
 pub(crate) mod pills;
 mod rail;

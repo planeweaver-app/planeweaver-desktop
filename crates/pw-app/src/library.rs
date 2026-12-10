@@ -636,6 +636,10 @@ impl App {
                 home.error = None;
             }
         }
+        // The media panel and the Media tab read the campaign that owns this
+        // map; a map opened outside a campaign leaves them empty instead of
+        // showing the previous campaign's pictures.
+        self.sync_media();
     }
 
     /// Make a freshly loaded map the current one, everywhere.

@@ -1,0 +1,609 @@
+//! The Media panel: the campaign's pictures handed to the players.
+//!
+//! It is a sheet beside Maps, Tokens and Settings, built from the same
+//! anatomy as the others. The DM walks the campaign's `media/` folder, picks
+//! a picture and shows it; the players' window draws that picture instead of
+//! the map until the DM comes back. Closing the sheet stops the presentation,
+//! which is why the way back is also in the sheet's own foot.
+
+use super::*;
+
+use pw_store::media::{MediaEntry, MediaKind};
+
+use crate::MediaRow;
+
+impl DmView {
+    /// The decoded thumbnail of one media item, from the library's cache.
+    ///
+    /// The key is the item's own path; `None` remembers a file that will not
+    /// decode, so the frame does not try it again.
+    pub(crate) fn media_thumb(&mut self, entry: &MediaEntry, cx: &App) -> Option<Arc<RenderImage>> {
+        if let Some(cached) = self.media_thumbs.get(&entry.path) {
+            return cached.clone();
+        }
+        let thumbnail = {
+            let model = self.model.read(cx);
+            let app = &model.app;
+            let store = app.media.store()?;
+            let library = app.campaign_library.as_ref()?;
+            store.thumbnail(entry, library.thumbnails()).ok()
+        };
+        let image = thumbnail.and_then(|thumbnail| decode_preview(&thumbnail.path));
+        self.media_thumbs.insert(entry.path.clone(), image.clone());
+        image
+    }
+
+    pub(crate) fn media_panel(
+        &mut self,
+        model: &Entity<Model>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let (
+            crumbs,
+            rows,
+            selected,
+            presenting,
+            notice,
+            error,
+            new_folder,
+            moving,
+            has_campaign,
+            video_pending,
+        ) = {
+            let model = model.read(cx);
+            let app = &model.app;
+            let rows: Vec<(usize, MediaRow, Option<MediaEntry>)> = app
+                .media
+                .rows
+                .iter()
+                .enumerate()
+                .map(|(index, row)| {
+                    let entry = match row {
+                        MediaRow::Item { relative, .. } => app.media.entry(relative).cloned(),
+                        MediaRow::Folder { .. } => None,
+                    };
+                    (index, row.clone(), entry)
+                })
+                .collect();
+            (
+                app.media.breadcrumb(),
+                rows,
+                app.media.selection,
+                app.presenting().cloned(),
+                app.media.notice.clone(),
+                app.media.error.clone(),
+                app.media.new_folder.clone(),
+                app.media.moving.clone(),
+                app.media.campaign.is_some(),
+                app.media_video_pending(),
+            )
+        };
+
+        let mut body = div().flex().flex_col().gap(px(PANEL_SECTION_GAP));
+
+        if !has_campaign {
+            body = body.child(panel_empty(
+                "icons/images.svg",
+                pw_i18n::t("media.empty.no_campaign.title"),
+                pw_i18n::t("media.empty.no_campaign.body"),
+                cx,
+            ));
+        } else {
+            body = body.child(self.media_breadcrumb(&crumbs, cx));
+            body = body.child(self.media_actions(model, cx));
+            if let Some(draft) = &new_folder {
+                body = body.child(self.media_folder_field(draft, cx));
+            }
+            if let Some(moving) = &moving {
+                body = body.child(self.media_move_field(moving, cx));
+            }
+            if let Some(notice) = &notice {
+                body = body.child(panel_status(StatusTone::Success, notice.clone(), cx));
+            }
+            if let Some(error) = &error {
+                body = body.child(panel_status(StatusTone::Error, error.clone(), cx));
+            }
+            if video_pending {
+                body = body.child(panel_hint(pw_i18n::t("media.video.pending"), cx));
+            }
+            if let Some(shown) = &presenting {
+                body = body.child(panel_status(
+                    StatusTone::Success,
+                    pw_i18n::t_args("media.present.status", &[("name", &shown.name)]),
+                    cx,
+                ));
+            }
+
+            let mut list = div().flex().flex_col().gap(px(2.0));
+            if rows.is_empty() {
+                list = list.child(panel_empty(
+                    "icons/images.svg",
+                    pw_i18n::t("media.empty.title"),
+                    pw_i18n::t("media.empty.body"),
+                    cx,
+                ));
+            }
+            for (index, row, entry) in &rows {
+                list = list.child(self.media_panel_row(
+                    *index,
+                    row,
+                    entry.as_ref(),
+                    *index == selected,
+                    model,
+                    cx,
+                ));
+            }
+            body = body.child(panel_section(
+                pw_i18n::t("media.section.items"),
+                list.into_any_element(),
+                cx,
+            ));
+        }
+
+        let mut footer = Vec::new();
+        if has_campaign {
+            let can_show = rows.iter().any(|(index, _, entry)| {
+                *index == selected
+                    && entry
+                        .as_ref()
+                        .is_some_and(|entry| entry.kind != MediaKind::Video)
+            });
+            let show_model = model.clone();
+            footer.push(
+                Button::new("pw-media-show")
+                    .primary()
+                    .h(px(34.0))
+                    .flex_1()
+                    .icon(
+                        Icon::default()
+                            .path("icons/monitor-play.svg")
+                            .w(px(15.0))
+                            .h(px(15.0)),
+                    )
+                    .label(pw_i18n::t("media.present.show"))
+                    .tooltip(pw_i18n::t("media.present.show.tooltip"))
+                    .accessibility_label(pw_i18n::t("media.present.show"))
+                    .disabled(!can_show)
+                    .on_click(move |_, _, cx| {
+                        show_model.update(cx, |model, cx| {
+                            let _ = model.app.media_present_selected();
+                            cx.notify();
+                        });
+                    })
+                    .into_any_element(),
+            );
+            if presenting.is_some() {
+                let back_model = model.clone();
+                footer.push(
+                    Button::new("pw-media-back")
+                        .outline()
+                        .h(px(34.0))
+                        .icon(
+                            Icon::default()
+                                .path("icons/map.svg")
+                                .w(px(15.0))
+                                .h(px(15.0)),
+                        )
+                        .label(pw_i18n::t("media.present.back"))
+                        .tooltip(pw_i18n::t("media.present.back.tooltip"))
+                        .accessibility_label(pw_i18n::t("media.present.back"))
+                        .on_click(move |_, _, cx| {
+                            back_model.update(cx, |model, cx| {
+                                model.app.stop_presentation();
+                                model.app.media.notice = None;
+                                cx.notify();
+                            });
+                        })
+                        .into_any_element(),
+                );
+            }
+        }
+
+        let body = div()
+            .flex()
+            .flex_col()
+            .flex_shrink_0()
+            .gap(px(PANEL_SECTION_GAP))
+            .child(body)
+            .into_any_element();
+        let footer = (!footer.is_empty()).then(|| panel_footer(footer, cx));
+        self.panel_card(
+            Panel::Media,
+            pw_i18n::t("panel.media.title"),
+            body,
+            footer,
+            cx,
+        )
+    }
+
+    /// The folder path, with every segment a way back.
+    fn media_breadcrumb(
+        &self,
+        crumbs: &[(String, Option<String>)],
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let mut row = div()
+            .flex()
+            .items_center()
+            .flex_wrap()
+            .gap(px(2.0))
+            .debug_selector(|| "pw-media-breadcrumb".into());
+        for (index, (label, target)) in crumbs.iter().enumerate() {
+            if index > 0 {
+                row = row.child(
+                    Icon::default()
+                        .path("icons/chevron-right.svg")
+                        .w(px(12.0))
+                        .h(px(12.0))
+                        .text_color(cx.theme().muted_foreground),
+                );
+            }
+            let current = index + 1 == crumbs.len();
+            if current {
+                row = row.child(
+                    div()
+                        .px(px(4.0))
+                        .text_size(px(12.0))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(cx.theme().foreground)
+                        .child(label.clone()),
+                );
+            } else {
+                let model = self.model.clone();
+                let target = target.clone();
+                row = row.child(
+                    Button::new(format!("pw-media-crumb-{index}"))
+                        .ghost()
+                        .h(px(24.0))
+                        .px(px(4.0))
+                        .label(label.clone())
+                        .accessibility_label(pw_i18n::t_args(
+                            "media.breadcrumb.go",
+                            &[("folder", label)],
+                        ))
+                        .on_click(move |_, _, cx| {
+                            let target = target.clone();
+                            model.update(cx, |model, cx| {
+                                model.app.media_go_to(target.as_deref());
+                                cx.notify();
+                            });
+                        }),
+                );
+            }
+        }
+        row.into_any_element()
+    }
+
+    /// Import and new folder, beside the folder being shown.
+    fn media_actions(&self, model: &Entity<Model>, _cx: &mut Context<Self>) -> AnyElement {
+        let import_model = model.clone();
+        let import = Button::new("pw-media-import")
+            .outline()
+            .h(px(30.0))
+            .icon(
+                Icon::default()
+                    .path("icons/image-plus.svg")
+                    .w(px(14.0))
+                    .h(px(14.0)),
+            )
+            .label(pw_i18n::t("media.import"))
+            .tooltip(pw_i18n::t("media.import.tooltip"))
+            .accessibility_label(pw_i18n::t("media.import"))
+            .on_click(move |_, _, cx| {
+                import_model.update(cx, |model, cx| model.open_media_add_dialog(cx));
+            });
+        let folder_model = model.clone();
+        let new_folder = Button::new("pw-media-new-folder")
+            .ghost()
+            .h(px(30.0))
+            .icon(
+                Icon::default()
+                    .path("icons/folder-plus.svg")
+                    .w(px(14.0))
+                    .h(px(14.0)),
+            )
+            .label(pw_i18n::t("home.media.folder.new"))
+            .tooltip(pw_i18n::t("home.media.folder.new.tooltip"))
+            .accessibility_label(pw_i18n::t("home.media.folder.new"))
+            .on_click(move |_, _, cx| {
+                folder_model.update(cx, |model, cx| {
+                    model.app.media_open_new_folder();
+                    cx.notify();
+                });
+            });
+        div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(8.0))
+            .child(import)
+            .child(new_folder)
+            .into_any_element()
+    }
+
+    fn media_folder_field(&self, _draft: &str, _cx: &mut Context<Self>) -> AnyElement {
+        let create_model = self.model.clone();
+        let cancel_model = self.model.clone();
+        div()
+            .flex()
+            .items_center()
+            .gap(px(6.0))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(Input::new(&self.media_folder_input).into_any_element()),
+            )
+            .child(
+                Button::new("pw-media-folder-create")
+                    .primary()
+                    .h(px(30.0))
+                    .label(pw_i18n::t("home.media.folder.create"))
+                    .accessibility_label(pw_i18n::t("home.media.folder.create"))
+                    .on_click(move |_, _, cx| {
+                        create_model.update(cx, |model, cx| {
+                            let _ = model.app.media_commit_new_folder();
+                            cx.notify();
+                        });
+                    }),
+            )
+            .child(
+                Button::new("pw-media-folder-cancel")
+                    .ghost()
+                    .h(px(30.0))
+                    .icon(Icon::default().path("icons/x.svg").w(px(14.0)).h(px(14.0)))
+                    .tooltip(pw_i18n::t("modal.cancel"))
+                    .accessibility_label(pw_i18n::t("modal.cancel"))
+                    .on_click(move |_, _, cx| {
+                        cancel_model.update(cx, |model, cx| {
+                            model.app.media_cancel_new_folder();
+                            cx.notify();
+                        });
+                    }),
+            )
+            .into_any_element()
+    }
+
+    fn media_move_field(&self, moving: &crate::MediaMove, cx: &mut Context<Self>) -> AnyElement {
+        let move_model = self.model.clone();
+        let cancel_model = self.model.clone();
+        div()
+            .flex()
+            .items_center()
+            .gap(px(6.0))
+            .child(
+                div()
+                    .text_size(px(11.0))
+                    .text_color(cx.theme().muted_foreground)
+                    .child(pw_i18n::t_args(
+                        "home.media.folder.move_label",
+                        &[("name", &moving.name)],
+                    )),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(90.0))
+                    .child(Input::new(&self.media_move_input).into_any_element()),
+            )
+            .child(
+                Button::new("pw-media-move-submit")
+                    .primary()
+                    .h(px(30.0))
+                    .label(pw_i18n::t("home.media.folder.move"))
+                    .accessibility_label(pw_i18n::t("home.media.folder.move"))
+                    .on_click(move |_, _, cx| {
+                        move_model.update(cx, |model, cx| {
+                            let _ = model.app.media_commit_move();
+                            cx.notify();
+                        });
+                    }),
+            )
+            .child(
+                Button::new("pw-media-move-cancel")
+                    .ghost()
+                    .h(px(30.0))
+                    .icon(Icon::default().path("icons/x.svg").w(px(14.0)).h(px(14.0)))
+                    .tooltip(pw_i18n::t("modal.cancel"))
+                    .accessibility_label(pw_i18n::t("modal.cancel"))
+                    .on_click(move |_, _, cx| {
+                        cancel_model.update(cx, |model, cx| {
+                            model.app.media_cancel_move();
+                            cx.notify();
+                        });
+                    }),
+            )
+            .into_any_element()
+    }
+
+    /// One row: a folder, or an item with its thumbnail.
+    fn media_panel_row(
+        &mut self,
+        index: usize,
+        row: &MediaRow,
+        entry: Option<&MediaEntry>,
+        selected: bool,
+        model: &Entity<Model>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let select_model = model.clone();
+        let is_folder = matches!(row, MediaRow::Folder { .. });
+        let (label, meta, accessible) = match row {
+            MediaRow::Folder { path, .. } => (
+                path.rsplit('/').next().unwrap_or(path).to_string(),
+                pw_i18n::t("media.kind.folder").to_string(),
+                pw_i18n::t_args("media.row.folder", &[("name", path)]),
+            ),
+            MediaRow::Item { relative, kind } => {
+                let name = relative.rsplit('/').next().unwrap_or(relative);
+                let date = entry
+                    .and_then(|entry| entry.modified)
+                    .map(|when| {
+                        crate::gpui_shell::home::panes::relative_time(
+                            when,
+                            std::time::SystemTime::now(),
+                        )
+                    })
+                    .unwrap_or_default();
+                (
+                    name.to_string(),
+                    format!("{} · {date}", media_kind_label(*kind)),
+                    {
+                        let kind_word = media_kind_label(*kind);
+                        pw_i18n::t_args("media.row.item", &[("name", name), ("kind", &kind_word)])
+                    },
+                )
+            }
+        };
+        let thumbnail = entry.and_then(|entry| {
+            (entry.kind != MediaKind::Video).then(|| self.media_thumb(entry, cx))
+        });
+        let mut lead = div()
+            .w(px(44.0))
+            .h(px(32.0))
+            .flex_shrink_0()
+            .rounded(px(4.0))
+            .overflow_hidden()
+            .bg(cx.theme().muted)
+            .flex()
+            .items_center()
+            .justify_center();
+        if is_folder {
+            lead = lead.child(
+                Icon::default()
+                    .path("icons/folder.svg")
+                    .w(px(16.0))
+                    .h(px(16.0))
+                    .text_color(cx.theme().muted_foreground),
+            );
+        } else if let Some(Some(image)) = thumbnail {
+            lead = lead.child(
+                img(ImageSource::Render(image))
+                    .w(px(44.0))
+                    .h(px(32.0))
+                    .object_fit(ObjectFit::Cover),
+            );
+        } else {
+            let icon = match row {
+                MediaRow::Item { kind, .. } => match kind {
+                    MediaKind::Video => "icons/film.svg",
+                    MediaKind::Animation => "icons/image-play.svg",
+                    MediaKind::Image => "icons/image.svg",
+                },
+                MediaRow::Folder { .. } => "icons/folder.svg",
+            };
+            lead = lead.child(
+                Icon::default()
+                    .path(icon)
+                    .w(px(16.0))
+                    .h(px(16.0))
+                    .text_color(cx.theme().muted_foreground),
+            );
+        }
+        div()
+            .id(("pw-media-row", index))
+            .min_h(px(44.0))
+            .flex()
+            .items_center()
+            .gap(px(9.0))
+            .px(px(6.0))
+            .py(px(4.0))
+            .rounded(px(6.0))
+            .when(selected, |row| row.bg(cx.theme().muted))
+            .when(selected, |row| row.aria_active_descendant())
+            .cursor_pointer()
+            .role(gpui_kit::Role::ListItem)
+            .aria_label(accessible)
+            .on_click(move |event, _, cx| {
+                cx.stop_propagation();
+                let double = event.click_count() >= 2;
+                select_model.update(cx, |model, cx| {
+                    model.app.media_select(index);
+                    if is_folder {
+                        if let Some(MediaRow::Folder { name, .. }) =
+                            model.app.media.rows.get(index).cloned()
+                        {
+                            model.app.media_enter_folder(&name);
+                        }
+                    } else if double {
+                        let _ = model.app.media_present_selected();
+                    }
+                    cx.notify();
+                });
+            })
+            .child(lead)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(px(1.0))
+                    .child(
+                        div()
+                            .text_size(px(13.0))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(cx.theme().foreground)
+                            .truncate()
+                            .child(label),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(11.0))
+                            .text_color(cx.theme().muted_foreground)
+                            .truncate()
+                            .child(meta),
+                    ),
+            )
+            .into_any_element()
+    }
+}
+
+/// The one-word kind a media row carries.
+pub(crate) fn media_kind_label(kind: MediaKind) -> String {
+    match kind {
+        MediaKind::Image => pw_i18n::t("media.kind.image").to_string(),
+        MediaKind::Animation => pw_i18n::t("media.kind.animation").to_string(),
+        MediaKind::Video => pw_i18n::t("media.kind.video").to_string(),
+    }
+}
+
+impl Model {
+    /// Open the system folder dialog and copy its media into the campaign.
+    ///
+    /// The dialog runs off the frame thread; the store does the copy and the
+    /// conversion on this thread afterwards, and the panel's status row says
+    /// what happened. A folder that is not the DM's choice to make is never
+    /// walked recursively.
+    pub(crate) fn open_media_add_dialog(&mut self, cx: &mut Context<Self>) {
+        let start = self
+            .app
+            .media
+            .media_dir()
+            .or_else(|| self.app.map_directory.clone())
+            .unwrap_or_default();
+        let request = crate::PathRequest::new(0, crate::PathTarget::ImportMedia, start);
+        let model = cx.entity();
+        cx.spawn(async move |_this, cx| {
+            let outcome = cx
+                .background_executor()
+                .spawn(async move { super::super::dialog::choose(&request) })
+                .await;
+            model.update(cx, |model, cx| {
+                match outcome {
+                    super::super::dialog::DialogOutcome::Chosen(path) => {
+                        if let Err(error) = model.app.media_import_from(&path) {
+                            model.app.media.error = Some(error);
+                        }
+                    }
+                    super::super::dialog::DialogOutcome::Cancelled => {}
+                    super::super::dialog::DialogOutcome::Unavailable(reason) => {
+                        model.app.media.error = Some(reason);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+}

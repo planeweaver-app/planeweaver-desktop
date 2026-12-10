@@ -40,6 +40,10 @@ pub(crate) struct DmView {
     /// few kilobytes, and `None` remembers a preview that will not decode so
     /// the frame does not try it again.
     pub(crate) home_thumbs: HashMap<std::path::PathBuf, Option<Arc<RenderImage>>>,
+    /// The Media tab's and panel's decoded thumbnails, keyed by the item's
+    /// path. `None` remembers a preview that will not decode, so the frame
+    /// does not try it again.
+    pub(crate) media_thumbs: HashMap<std::path::PathBuf, Option<Arc<RenderImage>>>,
     /// Campaign icons decoded once, keyed by their file path and the file's
     /// modification time. A replaced icon is decoded again; a file that will
     /// not decode is `None`, so the fallback is not retried every frame.
@@ -66,6 +70,12 @@ pub(crate) struct DmView {
     /// Whether each note field was showing on the last frame, so it is
     /// focused and cleared once per opening.
     pub(crate) note_folder_shown: bool,
+    /// The Media tab's and panel's two fields.
+    pub(crate) media_folder_input: Entity<InputState>,
+    pub(crate) media_move_input: Entity<InputState>,
+    /// Whether each Media field was showing on the last frame.
+    pub(crate) media_folder_shown: bool,
+    pub(crate) media_move_shown: bool,
     pub(crate) note_move_shown: bool,
     /// Which start-screen modal was up on the last frame, so focus follows
     /// the form, the dialog fallback and the screen itself instead of being taken on
@@ -189,6 +199,59 @@ pub(crate) fn decode_image_file(path: &std::path::Path) -> Option<Arc<RenderImag
 }
 
 impl DmView {
+    /// Focus the Media panel's open field once per opening, and give the
+    /// keyboard back when it closes. A field opened by a press is not stolen
+    /// again on the next frame.
+    pub(crate) fn sync_media_field_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (folder_open, move_open, folder_draft, move_draft) = {
+            let app = &self.model.read(cx).app;
+            (
+                app.media.new_folder.is_some(),
+                app.media.moving.is_some(),
+                app.media.new_folder.clone().unwrap_or_default(),
+                app.media
+                    .moving
+                    .as_ref()
+                    .map(|moving| moving.folder.clone())
+                    .unwrap_or_default(),
+            )
+        };
+        if folder_open && !self.media_folder_shown {
+            self.media_folder_shown = true;
+            self.media_folder_input
+                .update(cx, |state, cx| state.set_value(folder_draft, window, cx));
+            let handle = self
+                .media_folder_input
+                .read(cx)
+                .presentation()
+                .focus_handle()
+                .clone();
+            window.focus(&handle, cx);
+        } else if !folder_open && self.media_folder_shown {
+            self.media_folder_shown = false;
+            if !move_open {
+                window.focus(&self.focus, cx);
+            }
+        }
+        if move_open && !self.media_move_shown {
+            self.media_move_shown = true;
+            self.media_move_input
+                .update(cx, |state, cx| state.set_value(move_draft, window, cx));
+            let handle = self
+                .media_move_input
+                .read(cx)
+                .presentation()
+                .focus_handle()
+                .clone();
+            window.focus(&handle, cx);
+        } else if !move_open && self.media_move_shown {
+            self.media_move_shown = false;
+            if !folder_open {
+                window.focus(&self.focus, cx);
+            }
+        }
+    }
+
     /// The mark at a given logical size, or an empty box if the PNG ever
     /// fails to decode (the tab still lays out).
     pub(crate) fn brand_mark(&self, size: f32) -> AnyElement {
@@ -267,6 +330,14 @@ impl DmView {
         });
         let note_move_input = cx.new(|cx| {
             InputState::new(window, cx).placeholder(pw_i18n::t("home.note.folder.path_placeholder"))
+        });
+        let media_folder_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(pw_i18n::t("home.media.folder.name_placeholder"))
+        });
+        let media_move_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(pw_i18n::t("home.media.folder.path_placeholder"))
         });
         let character_field_input = cx.new(|cx| InputState::new(window, cx));
         let character_amount_input = cx.new(|cx| InputState::new(window, cx).placeholder("0"));
@@ -641,6 +712,46 @@ impl DmView {
                 _ => {}
             },
         ));
+        let folder_model = model.clone();
+        subs.push(cx.subscribe(
+            &media_folder_input,
+            move |_this, state, event: &InputEvent, cx| match event {
+                InputEvent::Change => {
+                    let text = state.read(cx).value().to_string();
+                    folder_model.update(cx, |model, cx| {
+                        model.app.media_set_new_folder(&text);
+                        cx.notify();
+                    });
+                }
+                InputEvent::PressEnter { .. } => {
+                    folder_model.update(cx, |model, cx| {
+                        let _ = model.app.media_commit_new_folder();
+                        cx.notify();
+                    });
+                }
+                _ => {}
+            },
+        ));
+        let move_model = model.clone();
+        subs.push(cx.subscribe(
+            &media_move_input,
+            move |_this, state, event: &InputEvent, cx| match event {
+                InputEvent::Change => {
+                    let text = state.read(cx).value().to_string();
+                    move_model.update(cx, |model, cx| {
+                        model.app.media_set_move_folder(&text);
+                        cx.notify();
+                    });
+                }
+                InputEvent::PressEnter { .. } => {
+                    move_model.update(cx, |model, cx| {
+                        let _ = model.app.media_commit_move();
+                        cx.notify();
+                    });
+                }
+                _ => {}
+            },
+        ));
         let observed = cx.observe(&model, |_, _, cx| cx.notify());
         let map_epoch = model.read(cx).map_epoch;
         let renderer = Renderer::new(device, queue, wgpu::TextureFormat::Rgba8Unorm)
@@ -671,6 +782,7 @@ impl DmView {
             thumbs: HashMap::new(),
             thumbs_panel: None,
             home_thumbs: HashMap::new(),
+            media_thumbs: HashMap::new(),
             campaign_icons: HashMap::new(),
             home_campaign_name_input,
             home_confirm_input,
@@ -679,7 +791,11 @@ impl DmView {
             home_category_input,
             note_folder_input,
             note_move_input,
+            media_folder_input,
+            media_move_input,
             note_folder_shown: false,
+            media_folder_shown: false,
+            media_move_shown: false,
             note_move_shown: false,
             home_category_shown: false,
             library_folder_input,

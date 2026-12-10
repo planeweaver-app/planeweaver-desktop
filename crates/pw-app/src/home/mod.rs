@@ -97,11 +97,13 @@ pub enum HomeSection {
     Characters,
     /// The campaign's written notes.
     Notes,
+    /// The pictures, animations and video the campaign shows to the players.
+    Media,
 }
 
 impl HomeSection {
     /// The sections in the order the tab row draws them.
-    pub const ALL: [Self; 3] = [Self::Maps, Self::Characters, Self::Notes];
+    pub const ALL: [Self; 4] = [Self::Maps, Self::Characters, Self::Notes, Self::Media];
 
     /// The one-word name the tab and the heading use.
     pub fn label(self) -> &'static str {
@@ -109,6 +111,7 @@ impl HomeSection {
             Self::Maps => pw_i18n::t("home.section.maps"),
             Self::Characters => pw_i18n::t("home.section.characters"),
             Self::Notes => pw_i18n::t("home.section.notes"),
+            Self::Media => pw_i18n::t("home.section.media"),
         }
     }
 
@@ -718,7 +721,12 @@ impl HomeState {
     /// takes the arrows off them; the tabs have the group instead.
     pub fn set_section(&mut self, section: HomeSection) {
         self.section = section;
-        if section != HomeSection::Maps && self.focus == HomeFocus::Cards {
+        // Maps and Media both draw a keyboard list, so each keeps the card
+        // group's arrows; the other tabs own only their header.
+        if section != HomeSection::Maps
+            && section != HomeSection::Media
+            && self.focus == HomeFocus::Cards
+        {
             self.focus = HomeFocus::Sections;
         }
     }
@@ -1091,6 +1099,9 @@ impl HomeState {
             PathTarget::ImportImageIntoOpened => self
                 .opened_campaign()
                 .map(|campaign| campaign.maps_dir.clone()),
+            PathTarget::ImportMedia => self
+                .opened_campaign()
+                .map(|campaign| campaign.path.join(pw_store::media::MEDIA_DIR)),
             PathTarget::ImportNewCampaign
             | PathTarget::ImportImageNewCampaign
             | PathTarget::LibraryRoot

@@ -24,6 +24,7 @@ impl App {
         PlayersFrameKey {
             published: self.players_revision,
             transient: self.transient_revision,
+            presentation: self.presentation_revision,
         }
     }
 

@@ -30,8 +30,8 @@
 //!   screen's campaigns, its new-campaign form and its system-dialog request; [`panels`]
 //!   and [`glance`] what a shell reads; [`share`] the Share picker's destinations, policy,
 //!   preferences and rule text; [`keys`] and [`tools`] the input model;
-//!   [`document`] and [`assets`] the map's pixels; [`args`] the command
-//!   line.
+//!   [`document`] and [`assets`] the map's pixels; [`media`] the campaign's
+//!   media and what is shown to the players; [`args`] the command line.
 //!
 //! [`App::handle_key`] is the whole keyboard model and [`Key`] is the
 //! application's own vocabulary; a shell translates its keystrokes into those
@@ -49,6 +49,7 @@ pub mod home;
 pub mod keys;
 pub mod library;
 pub mod measure;
+pub mod media;
 pub mod paint;
 pub mod panels;
 pub mod ping;
@@ -83,6 +84,10 @@ pub use library::{
     load_map_for_open, load_map_for_open_with_progress, same_path, LibraryEntry, LoadedMap,
 };
 pub use measure::{MeasureMode, Measurement, DEFAULT_CELL_FEET, FEET_TO_METRES};
+pub use media::{
+    load_media_view, media_view_path, save_media_view, MediaMenu, MediaMove, MediaRow, MediaState,
+    MediaView, Presentation, MEDIA_VIEW_ENV,
+};
 pub use paint::Stroke;
 pub use panels::{FogPreset, SettingsScope};
 pub use ping::Ping;

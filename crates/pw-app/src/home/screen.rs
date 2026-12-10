@@ -54,6 +54,7 @@ impl App {
         if let Some(home) = self.home.as_mut() {
             home.refresh();
         }
+        self.sync_media();
     }
 
     /// Scan again because the refresh control was pressed, and count the
@@ -62,6 +63,7 @@ impl App {
         if let Some(home) = self.home.as_mut() {
             home.refresh_pressed();
         }
+        self.sync_media();
     }
 
     /// Put the highlight on one card.
@@ -89,9 +91,14 @@ impl App {
 
     /// Open one campaign: its maps, characters and notes become the screen.
     pub fn home_open_campaign(&mut self, index: usize) -> bool {
-        self.home
+        let opened = self
+            .home
             .as_mut()
-            .is_some_and(|home| home.open_campaign(index))
+            .is_some_and(|home| home.open_campaign(index));
+        if opened {
+            self.sync_media();
+        }
+        opened
     }
 
     /// Open the campaign a path names, when the scan has it.
@@ -105,7 +112,11 @@ impl App {
         let Some(index) = home.campaign_position(path) else {
             return false;
         };
-        home.open_campaign(index)
+        let opened = home.open_campaign(index);
+        if opened {
+            self.sync_media();
+        }
+        opened
     }
 
     /// Put the map cards' highlight on the map a path names, when the open
@@ -784,6 +795,15 @@ impl App {
                     .import_image_into_opened(path);
                 self.finish_home_action(result)
             }
+            PathTarget::ImportMedia => {
+                let result = self
+                    .media
+                    .campaign
+                    .clone()
+                    .ok_or_else(|| pw_i18n::t("media.error.no_campaign").to_string())
+                    .and_then(|_| self.media_import_from(path));
+                self.finish_home_action(result)
+            }
             PathTarget::OpenMap => self.home_open_path(path),
             PathTarget::CampaignIcon(index) => {
                 let result = self.home_set_campaign_icon(index, path);
@@ -1049,6 +1069,13 @@ impl App {
             // the screen, exactly as a press outside would.
             self.home_close_menu();
         }
+        if self.media.menu.is_some() {
+            if code == Key::Escape {
+                self.media_close_menu();
+                return false;
+            }
+            self.media_close_menu();
+        }
         if self.home_modal_open() {
             let typed_fallback = self
                 .home
@@ -1115,6 +1142,7 @@ impl App {
                     HomeFocus::Actions => self.home_move_action(delta),
                     HomeFocus::Campaigns => self.home_move_campaign(delta),
                     HomeFocus::Sections => self.home_move_section(delta),
+                    HomeFocus::Cards if section == HomeSection::Media => self.media_move(delta),
                     HomeFocus::Cards => self.home_move(delta),
                 }
             }
@@ -1130,9 +1158,15 @@ impl App {
                     self.home_open_selected_campaign();
                 }
                 HomeFocus::Sections => {
-                    if section == HomeSection::Maps && has_maps {
+                    let maps_have_cards = section == HomeSection::Maps && has_maps;
+                    let media_has_rows =
+                        section == HomeSection::Media && self.home_media_selected_row().is_some();
+                    if maps_have_cards || media_has_rows {
                         self.home_set_focus(HomeFocus::Cards);
                     }
+                }
+                HomeFocus::Cards if section == HomeSection::Media => {
+                    self.home_media_activate();
                 }
                 HomeFocus::Cards => {
                     let _ = self.open_home_map();
@@ -1163,20 +1197,31 @@ impl App {
             // The context menu key, and Shift+F10, open the overflow menu of
             // the group the keyboard is on.
             Key::F10 if self.modifiers.shift => {
-                self.home_open_selected_menu();
+                if focus == HomeFocus::Cards && section == HomeSection::Media {
+                    self.media_open_selected_menu();
+                } else {
+                    self.home_open_selected_menu();
+                }
             }
             Key::ContextMenu => {
-                self.home_open_selected_menu();
+                if focus == HomeFocus::Cards && section == HomeSection::Media {
+                    self.media_open_selected_menu();
+                } else {
+                    self.home_open_selected_menu();
+                }
             }
             // The screen's actions, each with a key so none is mouse-only.
             Key::N => self.home_open_campaign_form(),
             // The Notes tab's layout: rows or preview cards.
             Key::V if section == HomeSection::Notes && !note_open => self.home_toggle_note_view(),
+            Key::V if section == HomeSection::Media => self.media_toggle_view(),
             Key::O => {
                 self.home_request_path(PathTarget::OpenMap);
             }
             Key::I => {
-                let target = if campaign_open {
+                let target = if campaign_open && section == HomeSection::Media {
+                    PathTarget::ImportMedia
+                } else if campaign_open {
                     PathTarget::ImportImageIntoOpened
                 } else {
                     PathTarget::ImportImageNewCampaign
