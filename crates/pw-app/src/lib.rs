@@ -75,8 +75,7 @@ pub use home::{
     validate_campaign_name, CampaignForm, CampaignRename, CharacterNotesBlockView, CharacterRow,
     CharacterSave, CharacterSection, CharacterTarget, Coin, HomeConfirm, HomeFocus, HomeMenu,
     HomeRow, HomeSection, HomeState, NoteMode, NoteSave, NoteView, OpenCharacter, OpenNote,
-    PathKind,
-    PathRequest, PathState, PathTarget, ProfileField, Screen, SpeedKind,
+    PathKind, PathRequest, PathState, PathTarget, ProfileField, Screen, SpeedKind,
 };
 pub use keys::{Key, Modifiers};
 pub use library::{
