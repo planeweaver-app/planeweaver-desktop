@@ -379,24 +379,14 @@ impl HomeState {
             if note_folder_parent(folder) != parent {
                 continue;
             }
-            let count = folders
+            let count = self
+                .notes
                 .iter()
-                .filter(|candidate| {
-                    candidate.as_str() == folder
-                        || candidate
-                            .strip_prefix(folder)
-                            .is_some_and(|rest| rest.starts_with('/'))
+                .filter(|entry| {
+                    let note_folder = note_folder_of(entry);
+                    note_folder == folder.as_str() || note_folder.starts_with(&format!("{folder}/"))
                 })
-                .count()
-                + self
-                    .notes
-                    .iter()
-                    .filter(|entry| {
-                        let note_folder = note_folder_of(entry);
-                        note_folder == folder.as_str()
-                            || note_folder.starts_with(&format!("{folder}/"))
-                    })
-                    .count();
+                .count();
             rows.push(NoteRow::Folder {
                 path: folder.clone(),
                 depth,
@@ -1433,6 +1423,14 @@ mod tests {
         assert!(rows
             .iter()
             .any(|row| matches!(row, NoteRow::Folder { path, .. } if path == "lore")));
+        assert_eq!(
+            rows.iter().find_map(|row| match row {
+                NoteRow::Folder { path, count, .. } if path == "lore" => Some(*count),
+                _ => None,
+            }),
+            Some(1),
+            "a folder's count is its notes, not the folder itself"
+        );
         assert_eq!(
             rows.iter()
                 .filter(|row| matches!(row, NoteRow::Note { .. }))

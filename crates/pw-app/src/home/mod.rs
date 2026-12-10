@@ -1239,8 +1239,13 @@ impl HomeState {
             return Err(pw_i18n::t("home.error.map_name").to_string());
         };
         let extension = path.extension().map(|extension| extension.to_os_string());
+        let has_extension = extension.as_ref().is_some_and(|extension| {
+            Path::new(name)
+                .extension()
+                .is_some_and(|typed| typed.eq_ignore_ascii_case(extension))
+        });
         let mut file_name = std::ffi::OsString::from(name);
-        if let Some(extension) = extension {
+        if let (false, Some(extension)) = (has_extension, extension) {
             file_name.push(".");
             file_name.push(extension);
         }

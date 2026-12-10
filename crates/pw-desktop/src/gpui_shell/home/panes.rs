@@ -218,6 +218,8 @@ pub(crate) struct HomeSnapshot {
     note_folder_of_selection: String,
     /// Notes the index could not read.
     note_errors: usize,
+    /// Every note folder on disk, for a note's Move to menu.
+    note_folders: Vec<String>,
 }
 
 /// The sidebar's width, the page's padding and the corner gap.
@@ -1065,6 +1067,11 @@ impl DmView {
                     .as_ref()
                     .map(|index| index.errors.len())
                     .unwrap_or(0),
+                note_folders: home
+                    .note_index
+                    .as_ref()
+                    .map(|index| index.folders.clone())
+                    .unwrap_or_default(),
                 recent_campaigns: {
                     let now = std::time::SystemTime::now();
                     recent_campaigns(home.campaigns(), 4)
@@ -5409,14 +5416,7 @@ impl DmView {
             },
         );
         let mut moves = Vec::new();
-        let mut folders: Vec<String> = snapshot
-            .note_rows
-            .iter()
-            .filter_map(|row| match row {
-                crate::NoteRow::Folder { path, .. } => Some(path.clone()),
-                crate::NoteRow::Note { .. } => None,
-            })
-            .collect();
+        let mut folders = snapshot.note_folders.clone();
         folders.sort();
         folders.dedup();
         let current_folder = relative_path

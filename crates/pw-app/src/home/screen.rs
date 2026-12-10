@@ -581,6 +581,22 @@ impl App {
 
     /// Apply the item rename in front.
     pub fn home_submit_item_rename(&mut self) -> Result<(), String> {
+        // A map that is open in the editor keeps its document and session
+        // path in `App`; renaming the file behind it would leave both
+        // pointing at a file that no longer exists.
+        if let Some(rename) = self
+            .home
+            .as_ref()
+            .and_then(|home| home.item_rename.as_ref())
+        {
+            if rename.target == super::RenameTarget::Map {
+                if let (Some(path), Some(open)) = (rename.path.as_ref(), self.map_path.as_ref()) {
+                    if same_path(path, open) {
+                        return Err(pw_i18n::t("library.error.open_other").to_string());
+                    }
+                }
+            }
+        }
         let result = self
             .home
             .as_mut()
