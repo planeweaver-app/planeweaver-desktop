@@ -130,7 +130,6 @@ pub(crate) struct DmView {
     /// use.
     pub(crate) character_amount_input: Entity<InputState>,
     /// The character's free-form notes, which are multi-line.
-    pub(crate) character_notes_input: Entity<TextareaState>,
     /// The note reader and editor, shared with a real OS window.
     pub(crate) note_surface: Option<Entity<super::home::note_surface::NoteSurface>>,
     /// The note the surface was created for.
@@ -355,7 +354,6 @@ impl DmView {
         });
         let character_field_input = cx.new(|cx| InputState::new(window, cx));
         let character_amount_input = cx.new(|cx| InputState::new(window, cx).placeholder("0"));
-        let character_notes_input = cx.new(|cx| TextareaState::new(window, cx).default_value(""));
         let mut subs = Vec::new();
         let form_name_model = model.clone();
         subs.push(cx.subscribe(
@@ -672,30 +670,6 @@ impl DmView {
                 }
             },
         ));
-        let notes_model = model.clone();
-        subs.push(cx.subscribe(
-            &character_notes_input,
-            move |_this, state, event: &InputEvent, cx| match event {
-                InputEvent::Change => {
-                    let text = state.read(cx).value().to_string();
-                    notes_model.update(cx, |model, cx| {
-                        if let Some(home) = model.app.home_mut() {
-                            let _ = home.apply_character_target(CharacterTarget::Notes, &text);
-                        }
-                        cx.notify();
-                    });
-                }
-                InputEvent::PressEnter { .. } | InputEvent::Blur => {
-                    notes_model.update(cx, |model, cx| {
-                        if let Some(home) = model.app.home_mut() {
-                            home.save_character();
-                        }
-                        cx.notify();
-                    });
-                }
-                _ => {}
-            },
-        ));
         subs.push(cx.subscribe(
             &character_amount_input,
             move |this, state, event: &InputEvent, cx| {
@@ -866,7 +840,6 @@ impl DmView {
             character_field_input,
             character_field_target: None,
             character_amount_input,
-            character_notes_input,
             note_surface: None,
             note_surface_note: None,
             note_generation: 0,

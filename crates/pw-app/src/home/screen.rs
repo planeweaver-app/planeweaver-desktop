@@ -955,6 +955,14 @@ impl App {
                 let result = self.home_set_campaign_icon(index, path);
                 self.finish_home_action(result)
             }
+            PathTarget::CharacterAvatar => {
+                let result = self
+                    .home
+                    .as_mut()
+                    .ok_or_else(|| pw_i18n::t("home.error.open_campaign").to_string())
+                    .and_then(|home| home.character_set_avatar(path).map(|_| String::new()));
+                self.finish_home_action(result)
+            }
         }
     }
 
@@ -1424,17 +1432,10 @@ impl App {
         self.home.as_ref().is_some_and(HomeState::is_character_open)
     }
 
-    /// Open or close one row's inline form.
-    pub fn home_set_character_expanded(&mut self, key: Option<String>) {
+    /// Point the open character's rail at one block.
+    pub fn home_set_character_block(&mut self, index: usize) {
         if let Some(home) = self.home.as_mut() {
-            home.set_character_expanded(key);
-        }
-    }
-
-    /// Switch the character's section.
-    pub fn home_character_section(&mut self, section: super::CharacterSection) {
-        if let Some(home) = self.home.as_mut() {
-            home.set_character_section(section);
+            home.set_character_block(index);
         }
     }
 

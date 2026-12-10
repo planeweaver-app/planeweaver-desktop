@@ -483,11 +483,10 @@ fn the_media_tab_header_holds_import_new_folder_and_the_layout_pair() {
 }
 
 #[test]
-fn the_characters_header_stacks_its_two_groups_instead_of_narrowing() {
-    // The tab body is 656 points at 1000 x 620. Spanish's four actions do not
-    // fit one line there, so `section_header` wraps: the primary and Import
-    // stay on the first line, Edit and New move to the second. Each group is
-    // checked on its own; the row is never allowed to shrink its type.
+fn the_characters_header_keeps_its_two_groups_on_one_line() {
+    // The tab body is 656 points at 1000 x 620. Without the import action the
+    // primary and the two category controls fit one line in every language;
+    // each group is checked on its own and never shrinks its type.
     row(
         "characters header, left group",
         656.0,
@@ -495,12 +494,7 @@ fn the_characters_header_stacks_its_two_groups_instead_of_narrowing() {
         REGULAR,
         61.0,
         8.0,
-        |language| {
-            vec![
-                t_for(language, "home.character.new").to_string(),
-                t_for(language, "home.dicecloud.import").to_string(),
-            ]
-        },
+        |language| vec![t_for(language, "home.character.new").to_string()],
     );
     row(
         "characters header, category group",
@@ -598,7 +592,6 @@ fn every_fit_case_names_a_real_key() {
         "media.import",
         "home.media.folder.new",
         "home.character.new",
-        "home.dicecloud.import",
         "home.categories.edit",
         "home.categories.new",
         "home.reveal",

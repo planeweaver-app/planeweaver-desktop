@@ -126,3 +126,42 @@ fn the_character_screen_draws_theme_tokens_not_hex_colours() {
         "the screen reads its colours from the theme"
     );
 }
+
+#[test]
+fn the_dicecloud_entry_point_is_not_advertised_anywhere() {
+    let root = workspace_root();
+    for language in ["en", "es", "zh-CN"] {
+        let path = root.join(format!("crates/pw-i18n/locales/{language}.json"));
+        let source = std::fs::read_to_string(&path).expect("a catalogue");
+        assert!(
+            !source.to_lowercase().contains("dicecloud"),
+            "{} still carries a DiceCloud string",
+            path.display()
+        );
+    }
+    let mut files = Vec::new();
+    rust_files(&root.join("crates/pw-desktop/src"), &mut files);
+    rust_files(&root.join("crates/pw-app/src"), &mut files);
+    for file in files {
+        let Ok(source) = std::fs::read_to_string(&file) else {
+            continue;
+        };
+        assert!(
+            !source.to_lowercase().contains("dicecloud"),
+            "{} still names DiceCloud",
+            file.display()
+        );
+    }
+    let mut catalogues = Vec::new();
+    rust_files(&root.join("crates/pw-i18n/src"), &mut catalogues);
+    for file in catalogues {
+        let Ok(source) = std::fs::read_to_string(&file) else {
+            continue;
+        };
+        assert!(
+            !source.to_lowercase().contains("dicecloud"),
+            "{} still names DiceCloud",
+            file.display()
+        );
+    }
+}

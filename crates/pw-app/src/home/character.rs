@@ -15,180 +15,13 @@ use super::note::render_source;
 use super::*;
 use uuid::Uuid;
 
-use pw_core::character::{
-    Ability, Attack, Block, CasterKind, Character, CharacterAttribute, Condition, Die, Feature,
-    HitDicePool, Item, NotesBlock, Resource, Sheet, Skill, SlotKind, Spell, SpellSlotLevel,
-    Spellcasting, ValidationIssue,
-};
-
-/// The 5e sheet of an open character.
-///
-/// The character screen is the D&D block's screen; a character without that
-/// block is opened on its common block instead, not here.
-fn sheet(character: &Character) -> &Sheet {
-    character
-        .sheet()
-        .expect("the character screen has a D&D block")
-}
-
-fn sheet_mut(character: &mut Character) -> &mut Sheet {
-    character
-        .sheet_mut()
-        .expect("the character screen has a D&D block")
-}
-
-/// Which coin a currency field edits.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Coin {
-    Cp,
-    Sp,
-    Ep,
-    Gp,
-    Pp,
-}
-
-/// Which speed field edits.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SpeedKind {
-    Walk,
-    Fly,
-    Swim,
-    Climb,
-    Burrow,
-}
-
-/// One prose field of the profile.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ProfileField {
-    Species,
-    Background,
-    Alignment,
-    Gender,
-    Player,
-    Age,
-    Height,
-    Weight,
-    Eyes,
-    Hair,
-    Appearance,
-    Personality,
-    Ideals,
-    Bonds,
-    Flaws,
-}
-
-impl ProfileField {
-    pub const ALL: [Self; 15] = [
-        Self::Species,
-        Self::Background,
-        Self::Alignment,
-        Self::Gender,
-        Self::Player,
-        Self::Age,
-        Self::Height,
-        Self::Weight,
-        Self::Eyes,
-        Self::Hair,
-        Self::Appearance,
-        Self::Personality,
-        Self::Ideals,
-        Self::Bonds,
-        Self::Flaws,
-    ];
-
-    pub fn key(self) -> &'static str {
-        match self {
-            Self::Species => "character.profile.species",
-            Self::Background => "character.profile.background",
-            Self::Alignment => "character.profile.alignment",
-            Self::Gender => "character.profile.gender",
-            Self::Player => "character.profile.player",
-            Self::Age => "character.profile.age",
-            Self::Height => "character.profile.height",
-            Self::Weight => "character.profile.weight",
-            Self::Eyes => "character.profile.eyes",
-            Self::Hair => "character.profile.hair",
-            Self::Appearance => "character.profile.appearance",
-            Self::Personality => "character.profile.personality",
-            Self::Ideals => "character.profile.ideals",
-            Self::Bonds => "character.profile.bonds",
-            Self::Flaws => "character.profile.flaws",
-        }
-    }
-}
-
-/// A list row that can be deleted.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CharacterRow {
-    Class(usize),
-    Attack(usize),
-    Source(usize),
-    Slot(usize),
-    Spell(usize),
-    Item(usize),
-    Feature(usize),
-    Resource(usize),
-    Condition(usize),
-    HitDie(usize),
-}
+use pw_core::character::{Block, Character, CharacterAttribute, NotesBlock};
 
 /// One editable field of the open character.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CharacterTarget {
     Name,
     Description,
-    Notes,
-    Xp,
-    Profile(ProfileField),
-    ClassName(usize),
-    ClassSubclass(usize),
-    ClassLevel(usize),
-    Ability(Ability),
-    HpMax,
-    HpCurrent,
-    HpTemporary,
-    AcBase,
-    AcBonus,
-    AcDexCap,
-    AcOverride,
-    Speed(SpeedKind),
-    InitiativeBonus,
-    ItemName(usize),
-    ItemKind(usize),
-    ItemQuantity(usize),
-    ItemWeight(usize),
-    ItemValue(usize),
-    ItemLocation(usize),
-    ItemNotes(usize),
-    AttackName(usize),
-    AttackMagic(usize),
-    AttackDamage(usize),
-    AttackDamageType(usize),
-    AttackRange(usize),
-    AttackNotes(usize),
-    SourceClass(usize),
-    SourcePreparedMax(usize),
-    SlotMax(usize),
-    SpellName(usize),
-    SpellLevel(usize),
-    SpellSchool(usize),
-    SpellCastingTime(usize),
-    SpellRange(usize),
-    SpellDuration(usize),
-    SpellDamage(usize),
-    SpellDescription(usize),
-    FeatureName(usize),
-    FeatureSource(usize),
-    FeatureKind(usize),
-    FeatureDescription(usize),
-    ResourceName(usize),
-    ResourceMax(usize),
-    Currency(Coin),
-    ConditionSource(usize),
-    ConditionDuration(usize),
-    ConditionNote(usize),
-    ConcentrationSpell,
-    ConcentrationNote,
 }
 
 /// The save state the top bar names.
@@ -204,12 +37,9 @@ pub enum CharacterSave {
 pub struct OpenCharacter {
     pub character: Character,
     pub path: PathBuf,
-    pub section: CharacterSection,
     pub save: CharacterSave,
     /// The block the rail points at.
     pub block: usize,
-    /// The row whose inline form is open, by a stable key.
-    pub expanded: Option<String>,
 }
 
 /// A notes block, resolved against the campaign's note index for drawing.
@@ -220,37 +50,6 @@ pub struct CharacterNotesBlockView {
     pub note_title: Option<String>,
     pub source: String,
     pub missing: bool,
-}
-
-impl OpenCharacter {
-    /// The character's class line, for the top bar.
-    pub fn class_line(&self) -> String {
-        let Some(sheet) = self.character.sheet() else {
-            return pw_i18n::t("character.block.common").to_string();
-        };
-        let classes: Vec<String> = sheet
-            .classes
-            .iter()
-            .filter(|class| !class.name.trim().is_empty())
-            .map(|class| {
-                if class.subclass.trim().is_empty() {
-                    format!("{} {}", class.name, class.level)
-                } else {
-                    format!("{} ({}) {}", class.name, class.subclass, class.level)
-                }
-            })
-            .collect();
-        if classes.is_empty() {
-            pw_i18n::t("character.no_class").to_string()
-        } else {
-            classes.join(" / ")
-        }
-    }
-
-    /// The validation warnings, in the order the document lists them.
-    pub fn issues(&self) -> Vec<ValidationIssue> {
-        self.character.validate()
-    }
 }
 
 impl HomeState {
@@ -276,15 +75,13 @@ impl HomeState {
         let block = character
             .blocks()
             .iter()
-            .position(|block| block.dnd5e().is_some())
+            .position(|block| block.common().is_some())
             .unwrap_or(0);
         self.open_character = Some(OpenCharacter {
             character,
             path,
-            section: CharacterSection::Summary,
             save: CharacterSave::Saved,
             block,
-            expanded: None,
         });
         self.error = None;
         Ok(())
@@ -334,22 +131,6 @@ impl HomeState {
         self.open_character.is_some()
     }
 
-    /// Switch the section the rail points at.
-    pub fn set_character_section(&mut self, section: CharacterSection) {
-        if let Some(open) = self.open_character.as_mut() {
-            if let Some(index) = open
-                .character
-                .blocks()
-                .iter()
-                .position(|block| block.dnd5e().is_some())
-            {
-                open.block = index;
-            }
-            open.section = section;
-            open.expanded = None;
-        }
-    }
-
     /// The block the rail points at.
     pub fn character_block(&self) -> usize {
         self.open_character
@@ -363,7 +144,6 @@ impl HomeState {
         if let Some(open) = self.open_character.as_mut() {
             if index < open.character.blocks().len() {
                 open.block = index;
-                open.expanded = None;
             }
         }
     }
@@ -519,17 +299,6 @@ impl HomeState {
         Ok(message)
     }
 
-    /// Add an empty D&D 5e block and select it.
-    pub fn character_add_dnd5e_block(&mut self) {
-        if let Some(open) = self.open_character.as_mut() {
-            open.character.add_block(Block::new_dnd5e(Sheet::default()));
-            open.block = open.character.blocks().len() - 1;
-            open.section = CharacterSection::Summary;
-            open.save = CharacterSave::Unsaved;
-        }
-        self.save_character();
-    }
-
     /// Add an empty notes block and select it.
     pub fn character_add_notes_block(&mut self) {
         if let Some(open) = self.open_character.as_mut() {
@@ -645,13 +414,6 @@ impl HomeState {
         self.open_note(index)
     }
 
-    /// Open or close one row's inline form.
-    pub fn set_character_expanded(&mut self, key: Option<String>) {
-        if let Some(open) = self.open_character.as_mut() {
-            open.expanded = key;
-        }
-    }
-
     /// Save the draft, recording the reason when the write fails.
     ///
     /// A failed write leaves the draft exactly as it was; the next edit calls
@@ -701,1012 +463,42 @@ impl HomeState {
         let Some(open) = self.open_character.as_ref() else {
             return String::new();
         };
-        let character = &open.character;
-        let sheet = sheet(character);
         match target {
-            CharacterTarget::Name => character.name().to_string(),
-            CharacterTarget::Description => character
+            CharacterTarget::Name => open.character.name().to_string(),
+            CharacterTarget::Description => open
+                .character
                 .common()
                 .map(|common| common.description.clone())
-                .unwrap_or_default(),
-            CharacterTarget::Notes => sheet.notes.clone(),
-            CharacterTarget::Xp => sheet.profile.xp.to_string(),
-            CharacterTarget::Profile(field) => {
-                let profile = &sheet.profile;
-                match field {
-                    ProfileField::Species => profile.species.clone(),
-                    ProfileField::Background => profile.background.clone(),
-                    ProfileField::Alignment => profile.alignment.clone(),
-                    ProfileField::Gender => profile.gender.clone(),
-                    ProfileField::Player => profile.player.clone(),
-                    ProfileField::Age => profile.age.clone(),
-                    ProfileField::Height => profile.height.clone(),
-                    ProfileField::Weight => profile.weight.clone(),
-                    ProfileField::Eyes => profile.eyes.clone(),
-                    ProfileField::Hair => profile.hair.clone(),
-                    ProfileField::Appearance => profile.appearance.clone(),
-                    ProfileField::Personality => profile.personality.clone(),
-                    ProfileField::Ideals => profile.ideals.clone(),
-                    ProfileField::Bonds => profile.bonds.clone(),
-                    ProfileField::Flaws => profile.flaws.clone(),
-                }
-            }
-            CharacterTarget::ClassName(index) => sheet
-                .classes
-                .get(index)
-                .map(|class| class.name.clone())
-                .unwrap_or_default(),
-            CharacterTarget::ClassSubclass(index) => sheet
-                .classes
-                .get(index)
-                .map(|class| class.subclass.clone())
-                .unwrap_or_default(),
-            CharacterTarget::ClassLevel(index) => sheet
-                .classes
-                .get(index)
-                .map(|class| class.level.to_string())
-                .unwrap_or_default(),
-            CharacterTarget::Ability(ability) => sheet.abilities.score(ability).to_string(),
-            CharacterTarget::HpMax => sheet.hit_points.max.to_string(),
-            CharacterTarget::HpCurrent => sheet.hit_points.current.to_string(),
-            CharacterTarget::HpTemporary => sheet.hit_points.temp.to_string(),
-            CharacterTarget::AcBase => sheet.armour.base.to_string(),
-            CharacterTarget::AcBonus => sheet.armour.bonus.to_string(),
-            CharacterTarget::AcDexCap => sheet
-                .armour
-                .dexterity_cap
-                .map(|cap| cap.to_string())
-                .unwrap_or_default(),
-            CharacterTarget::AcOverride => sheet
-                .armour
-                .override_total
-                .map(|total| total.to_string())
-                .unwrap_or_default(),
-            CharacterTarget::Speed(kind) => match kind {
-                SpeedKind::Walk => sheet.speed.walk,
-                SpeedKind::Fly => sheet.speed.fly,
-                SpeedKind::Swim => sheet.speed.swim,
-                SpeedKind::Climb => sheet.speed.climb,
-                SpeedKind::Burrow => sheet.speed.burrow,
-            }
-            .to_string(),
-            CharacterTarget::InitiativeBonus => sheet.initiative.bonus.to_string(),
-            CharacterTarget::ItemName(index) => sheet
-                .inventory
-                .get(index)
-                .map(|item| item.name.clone())
-                .unwrap_or_default(),
-            CharacterTarget::ItemKind(index) => sheet
-                .inventory
-                .get(index)
-                .map(|item| item.kind.clone())
-                .unwrap_or_default(),
-            CharacterTarget::ItemQuantity(index) => sheet
-                .inventory
-                .get(index)
-                .map(|item| item.quantity.to_string())
-                .unwrap_or_default(),
-            CharacterTarget::ItemWeight(index) => sheet
-                .inventory
-                .get(index)
-                .map(|item| item.weight_lb.to_string())
-                .unwrap_or_default(),
-            CharacterTarget::ItemValue(index) => sheet
-                .inventory
-                .get(index)
-                .map(|item| item.value_gp.to_string())
-                .unwrap_or_default(),
-            CharacterTarget::ItemLocation(index) => sheet
-                .inventory
-                .get(index)
-                .map(|item| item.location.clone())
-                .unwrap_or_default(),
-            CharacterTarget::ItemNotes(index) => sheet
-                .inventory
-                .get(index)
-                .map(|item| item.notes.clone())
-                .unwrap_or_default(),
-            CharacterTarget::AttackName(index) => sheet
-                .attacks
-                .get(index)
-                .map(|attack| attack.name.clone())
-                .unwrap_or_default(),
-            CharacterTarget::AttackMagic(index) => sheet
-                .attacks
-                .get(index)
-                .map(|attack| attack.magic_bonus.to_string())
-                .unwrap_or_default(),
-            CharacterTarget::AttackDamage(index) => sheet
-                .attacks
-                .get(index)
-                .map(|attack| attack.damage.clone())
-                .unwrap_or_default(),
-            CharacterTarget::AttackDamageType(index) => sheet
-                .attacks
-                .get(index)
-                .map(|attack| attack.damage_type.clone())
-                .unwrap_or_default(),
-            CharacterTarget::AttackRange(index) => sheet
-                .attacks
-                .get(index)
-                .map(|attack| attack.range.clone())
-                .unwrap_or_default(),
-            CharacterTarget::AttackNotes(index) => sheet
-                .attacks
-                .get(index)
-                .map(|attack| attack.notes.clone())
-                .unwrap_or_default(),
-            CharacterTarget::SourceClass(index) => sheet
-                .spellcasting
-                .get(index)
-                .map(|source| source.class.clone())
-                .unwrap_or_default(),
-            CharacterTarget::SourcePreparedMax(index) => sheet
-                .spellcasting
-                .get(index)
-                .and_then(|source| source.prepared_max)
-                .map(|max| max.to_string())
-                .unwrap_or_default(),
-            CharacterTarget::SlotMax(index) => sheet
-                .spell_slots
-                .get(index)
-                .map(|slot| slot.max.to_string())
-                .unwrap_or_default(),
-            CharacterTarget::SpellName(index) => sheet
-                .spells
-                .get(index)
-                .map(|spell| spell.name.clone())
-                .unwrap_or_default(),
-            CharacterTarget::SpellLevel(index) => sheet
-                .spells
-                .get(index)
-                .map(|spell| spell.level.to_string())
-                .unwrap_or_default(),
-            CharacterTarget::SpellSchool(index) => sheet
-                .spells
-                .get(index)
-                .map(|spell| spell.school.clone())
-                .unwrap_or_default(),
-            CharacterTarget::SpellCastingTime(index) => sheet
-                .spells
-                .get(index)
-                .map(|spell| spell.casting_time.clone())
-                .unwrap_or_default(),
-            CharacterTarget::SpellRange(index) => sheet
-                .spells
-                .get(index)
-                .map(|spell| spell.range.clone())
-                .unwrap_or_default(),
-            CharacterTarget::SpellDuration(index) => sheet
-                .spells
-                .get(index)
-                .map(|spell| spell.duration.clone())
-                .unwrap_or_default(),
-            CharacterTarget::SpellDamage(index) => sheet
-                .spells
-                .get(index)
-                .map(|spell| spell.damage.clone())
-                .unwrap_or_default(),
-            CharacterTarget::SpellDescription(index) => sheet
-                .spells
-                .get(index)
-                .map(|spell| spell.description.clone())
-                .unwrap_or_default(),
-            CharacterTarget::FeatureName(index) => sheet
-                .features
-                .get(index)
-                .map(|feature| feature.name.clone())
-                .unwrap_or_default(),
-            CharacterTarget::FeatureSource(index) => sheet
-                .features
-                .get(index)
-                .map(|feature| feature.source.clone())
-                .unwrap_or_default(),
-            CharacterTarget::FeatureKind(index) => sheet
-                .features
-                .get(index)
-                .map(|feature| feature.kind.clone())
-                .unwrap_or_default(),
-            CharacterTarget::FeatureDescription(index) => sheet
-                .features
-                .get(index)
-                .map(|feature| feature.description.clone())
-                .unwrap_or_default(),
-            CharacterTarget::ResourceName(index) => sheet
-                .resources
-                .get(index)
-                .map(|resource| resource.name.clone())
-                .unwrap_or_default(),
-            CharacterTarget::ResourceMax(index) => sheet
-                .resources
-                .get(index)
-                .map(|resource| resource.max.to_string())
-                .unwrap_or_default(),
-            CharacterTarget::Currency(coin) => match coin {
-                Coin::Cp => sheet.currency.cp,
-                Coin::Sp => sheet.currency.sp,
-                Coin::Ep => sheet.currency.ep,
-                Coin::Gp => sheet.currency.gp,
-                Coin::Pp => sheet.currency.pp,
-            }
-            .to_string(),
-            CharacterTarget::ConditionSource(index) => sheet
-                .conditions
-                .get(index)
-                .map(|condition| condition.source.clone())
-                .unwrap_or_default(),
-            CharacterTarget::ConditionDuration(index) => sheet
-                .conditions
-                .get(index)
-                .map(|condition| condition.duration.clone())
-                .unwrap_or_default(),
-            CharacterTarget::ConditionNote(index) => sheet
-                .conditions
-                .get(index)
-                .map(|condition| condition.note.clone())
-                .unwrap_or_default(),
-            CharacterTarget::ConcentrationSpell => sheet
-                .concentration
-                .as_ref()
-                .map(|row| row.spell.clone())
-                .unwrap_or_default(),
-            CharacterTarget::ConcentrationNote => sheet
-                .concentration
-                .as_ref()
-                .map(|row| row.note.clone())
                 .unwrap_or_default(),
         }
     }
 
-    /// Whether a target may be cleared by an empty value.
-    pub fn character_target_optional(target: CharacterTarget) -> bool {
-        matches!(
-            target,
-            CharacterTarget::AcDexCap
-                | CharacterTarget::AcOverride
-                | CharacterTarget::SourcePreparedMax(_)
-        )
-    }
-
-    /// Apply typed text to one target, then save.
+    /// Apply typed text to one target, then leave the draft to be saved.
+    ///
+    /// The screen owns the common block's name and description; a rules
+    /// system's sheet belongs to an extension, so there is no other target.
     pub fn apply_character_target(
         &mut self,
         target: CharacterTarget,
         text: &str,
     ) -> Result<(), String> {
         let text = text.trim().to_string();
-        let parse = |value: &str| -> Result<i64, String> {
-            value
-                .parse::<i64>()
-                .map_err(|_| pw_i18n::t("character.error.number").to_string())
-        };
-        let parse_u = |value: &str| -> Result<u64, String> {
-            value
-                .parse::<u64>()
-                .map_err(|_| pw_i18n::t("character.error.number").to_string())
-        };
-        let parse_f = |value: &str| -> Result<f64, String> {
-            value
-                .parse::<f64>()
-                .map_err(|_| pw_i18n::t("character.error.number").to_string())
-        };
-        let mut result = Ok(());
-        if let Some(open) = self.open_character.as_mut() {
-            if target == CharacterTarget::Description {
-                open.character.ensure_common().description = text;
-                open.save = CharacterSave::Unsaved;
-                return Ok(());
-            }
-            let character = &mut open.character;
-            let sheet = sheet_mut(character);
-            result = match target {
-                CharacterTarget::Name => {
-                    if text.is_empty() {
-                        Err(pw_i18n::t("character.error.name").to_string())
-                    } else {
-                        character.set_name(text);
-                        Ok(())
-                    }
-                }
-                CharacterTarget::Description => Ok(()),
-                CharacterTarget::Notes => {
-                    sheet.notes = text;
-                    Ok(())
-                }
-                CharacterTarget::Xp => parse_u(&text).map(|value| {
-                    sheet.profile.xp = value.min(u32::MAX as u64) as u32;
-                }),
-                CharacterTarget::Profile(field) => {
-                    let profile = &mut sheet.profile;
-                    match field {
-                        ProfileField::Species => profile.species = text,
-                        ProfileField::Background => profile.background = text,
-                        ProfileField::Alignment => profile.alignment = text,
-                        ProfileField::Gender => profile.gender = text,
-                        ProfileField::Player => profile.player = text,
-                        ProfileField::Age => profile.age = text,
-                        ProfileField::Height => profile.height = text,
-                        ProfileField::Weight => profile.weight = text,
-                        ProfileField::Eyes => profile.eyes = text,
-                        ProfileField::Hair => profile.hair = text,
-                        ProfileField::Appearance => profile.appearance = text,
-                        ProfileField::Personality => profile.personality = text,
-                        ProfileField::Ideals => profile.ideals = text,
-                        ProfileField::Bonds => profile.bonds = text,
-                        ProfileField::Flaws => profile.flaws = text,
-                    }
-                    Ok(())
-                }
-                CharacterTarget::ClassName(index) => {
-                    if let Some(class) = sheet.classes.get_mut(index) {
-                        class.name = text;
-                    }
-                    Ok(())
-                }
-                CharacterTarget::ClassSubclass(index) => {
-                    if let Some(class) = sheet.classes.get_mut(index) {
-                        class.subclass = text;
-                    }
-                    Ok(())
-                }
-                CharacterTarget::ClassLevel(index) => parse_u(&text).map(|value| {
-                    if let Some(class) = sheet.classes.get_mut(index) {
-                        class.level = value.min(255) as u8;
-                    }
-                }),
-                CharacterTarget::Ability(ability) => parse(&text).map(|value| {
-                    *sheet.abilities.score_mut(ability) =
-                        value.clamp(i16::MIN as i64, i16::MAX as i64) as i16;
-                }),
-                CharacterTarget::HpMax => parse(&text).map(|value| {
-                    sheet.hit_points.max = value as i16;
-                }),
-                CharacterTarget::HpCurrent => parse(&text).map(|value| {
-                    sheet.hit_points.current = value as i16;
-                }),
-                CharacterTarget::HpTemporary => parse(&text).map(|value| {
-                    sheet.hit_points.temp = value as i16;
-                }),
-                CharacterTarget::AcBase => parse(&text).map(|value| {
-                    sheet.armour.base = value as i16;
-                }),
-                CharacterTarget::AcBonus => parse(&text).map(|value| {
-                    sheet.armour.bonus = value as i16;
-                }),
-                CharacterTarget::AcDexCap => {
-                    if text.is_empty() {
-                        sheet.armour.dexterity_cap = None;
-                        Ok(())
-                    } else {
-                        parse(&text).map(|value| sheet.armour.dexterity_cap = Some(value as i16))
-                    }
-                }
-                CharacterTarget::AcOverride => {
-                    if text.is_empty() {
-                        sheet.armour.override_total = None;
-                        Ok(())
-                    } else {
-                        parse(&text).map(|value| sheet.armour.override_total = Some(value as i16))
-                    }
-                }
-                CharacterTarget::Speed(kind) => parse_u(&text).map(|value| {
-                    let value = value.min(u16::MAX as u64) as u16;
-                    match kind {
-                        SpeedKind::Walk => sheet.speed.walk = value,
-                        SpeedKind::Fly => sheet.speed.fly = value,
-                        SpeedKind::Swim => sheet.speed.swim = value,
-                        SpeedKind::Climb => sheet.speed.climb = value,
-                        SpeedKind::Burrow => sheet.speed.burrow = value,
-                    }
-                }),
-                CharacterTarget::InitiativeBonus => parse(&text).map(|value| {
-                    sheet.initiative.bonus = value as i16;
-                }),
-                CharacterTarget::ItemName(index) => {
-                    if let Some(item) = sheet.inventory.get_mut(index) {
-                        item.name = text;
-                    }
-                    Ok(())
-                }
-                CharacterTarget::ItemKind(index) => {
-                    if let Some(item) = sheet.inventory.get_mut(index) {
-                        item.kind = text;
-                    }
-                    Ok(())
-                }
-                CharacterTarget::ItemQuantity(index) => parse_u(&text).map(|value| {
-                    if let Some(item) = sheet.inventory.get_mut(index) {
-                        item.quantity = value.min(u32::MAX as u64) as u32;
-                    }
-                }),
-                CharacterTarget::ItemWeight(index) => parse_f(&text).map(|value| {
-                    if let Some(item) = sheet.inventory.get_mut(index) {
-                        item.weight_lb = value;
-                    }
-                }),
-                CharacterTarget::ItemValue(index) => parse_f(&text).map(|value| {
-                    if let Some(item) = sheet.inventory.get_mut(index) {
-                        item.value_gp = value;
-                    }
-                }),
-                CharacterTarget::ItemLocation(index) => {
-                    if let Some(item) = sheet.inventory.get_mut(index) {
-                        item.location = text;
-                    }
-                    Ok(())
-                }
-                CharacterTarget::ItemNotes(index) => {
-                    if let Some(item) = sheet.inventory.get_mut(index) {
-                        item.notes = text;
-                    }
-                    Ok(())
-                }
-                CharacterTarget::AttackName(index) => {
-                    if let Some(attack) = sheet.attacks.get_mut(index) {
-                        attack.name = text;
-                    }
-                    Ok(())
-                }
-                CharacterTarget::AttackMagic(index) => parse(&text).map(|value| {
-                    if let Some(attack) = sheet.attacks.get_mut(index) {
-                        attack.magic_bonus = value as i16;
-                    }
-                }),
-                CharacterTarget::AttackDamage(index) => {
-                    if let Some(attack) = sheet.attacks.get_mut(index) {
-                        attack.damage = text;
-                    }
-                    Ok(())
-                }
-                CharacterTarget::AttackDamageType(index) => {
-                    if let Some(attack) = sheet.attacks.get_mut(index) {
-                        attack.damage_type = text;
-                    }
-                    Ok(())
-                }
-                CharacterTarget::AttackRange(index) => {
-                    if let Some(attack) = sheet.attacks.get_mut(index) {
-                        attack.range = text;
-                    }
-                    Ok(())
-                }
-                CharacterTarget::AttackNotes(index) => {
-                    if let Some(attack) = sheet.attacks.get_mut(index) {
-                        attack.notes = text;
-                    }
-                    Ok(())
-                }
-                CharacterTarget::SourceClass(index) => {
-                    if let Some(source) = sheet.spellcasting.get_mut(index) {
-                        source.class = text;
-                    }
-                    Ok(())
-                }
-                CharacterTarget::SourcePreparedMax(index) => {
-                    if text.is_empty() {
-                        if let Some(source) = sheet.spellcasting.get_mut(index) {
-                            source.prepared_max = None;
-                        }
-                        Ok(())
-                    } else {
-                        parse_u(&text).map(|value| {
-                            if let Some(source) = sheet.spellcasting.get_mut(index) {
-                                source.prepared_max = Some(value.min(255) as u8);
-                            }
-                        })
-                    }
-                }
-                CharacterTarget::SlotMax(index) => parse_u(&text).map(|value| {
-                    if let Some(slot) = sheet.spell_slots.get_mut(index) {
-                        slot.max = value.min(255) as u8;
-                    }
-                }),
-                CharacterTarget::SpellName(index) => {
-                    if let Some(spell) = sheet.spells.get_mut(index) {
-                        spell.name = text;
-                    }
-                    Ok(())
-                }
-                CharacterTarget::SpellLevel(index) => parse_u(&text).map(|value| {
-                    if let Some(spell) = sheet.spells.get_mut(index) {
-                        spell.level = value.min(255) as u8;
-                    }
-                }),
-                CharacterTarget::SpellSchool(index) => {
-                    if let Some(spell) = sheet.spells.get_mut(index) {
-                        spell.school = text;
-                    }
-                    Ok(())
-                }
-                CharacterTarget::SpellCastingTime(index) => {
-                    if let Some(spell) = sheet.spells.get_mut(index) {
-                        spell.casting_time = text;
-                    }
-                    Ok(())
-                }
-                CharacterTarget::SpellRange(index) => {
-                    if let Some(spell) = sheet.spells.get_mut(index) {
-                        spell.range = text;
-                    }
-                    Ok(())
-                }
-                CharacterTarget::SpellDuration(index) => {
-                    if let Some(spell) = sheet.spells.get_mut(index) {
-                        spell.duration = text;
-                    }
-                    Ok(())
-                }
-                CharacterTarget::SpellDamage(index) => {
-                    if let Some(spell) = sheet.spells.get_mut(index) {
-                        spell.damage = text;
-                    }
-                    Ok(())
-                }
-                CharacterTarget::SpellDescription(index) => {
-                    if let Some(spell) = sheet.spells.get_mut(index) {
-                        spell.description = text;
-                    }
-                    Ok(())
-                }
-                CharacterTarget::FeatureName(index) => {
-                    if let Some(feature) = sheet.features.get_mut(index) {
-                        feature.name = text;
-                    }
-                    Ok(())
-                }
-                CharacterTarget::FeatureSource(index) => {
-                    if let Some(feature) = sheet.features.get_mut(index) {
-                        feature.source = text;
-                    }
-                    Ok(())
-                }
-                CharacterTarget::FeatureKind(index) => {
-                    if let Some(feature) = sheet.features.get_mut(index) {
-                        feature.kind = text;
-                    }
-                    Ok(())
-                }
-                CharacterTarget::FeatureDescription(index) => {
-                    if let Some(feature) = sheet.features.get_mut(index) {
-                        feature.description = text;
-                    }
-                    Ok(())
-                }
-                CharacterTarget::ResourceName(index) => {
-                    if let Some(resource) = sheet.resources.get_mut(index) {
-                        resource.name = text;
-                    }
-                    Ok(())
-                }
-                CharacterTarget::ResourceMax(index) => parse_u(&text).map(|value| {
-                    if let Some(resource) = sheet.resources.get_mut(index) {
-                        resource.max = value.min(u32::MAX as u64) as u32;
-                    }
-                }),
-                CharacterTarget::Currency(coin) => parse_u(&text).map(|value| match coin {
-                    Coin::Cp => sheet.currency.cp = value,
-                    Coin::Sp => sheet.currency.sp = value,
-                    Coin::Ep => sheet.currency.ep = value,
-                    Coin::Gp => sheet.currency.gp = value,
-                    Coin::Pp => sheet.currency.pp = value,
-                }),
-                CharacterTarget::ConditionSource(index) => {
-                    if let Some(condition) = sheet.conditions.get_mut(index) {
-                        condition.source = text;
-                    }
-                    Ok(())
-                }
-                CharacterTarget::ConditionDuration(index) => {
-                    if let Some(condition) = sheet.conditions.get_mut(index) {
-                        condition.duration = text;
-                    }
-                    Ok(())
-                }
-                CharacterTarget::ConditionNote(index) => {
-                    if let Some(condition) = sheet.conditions.get_mut(index) {
-                        condition.note = text;
-                    }
-                    Ok(())
-                }
-                CharacterTarget::ConcentrationSpell => {
-                    if text.is_empty() {
-                        sheet.concentration = None;
-                    } else {
-                        let note = sheet
-                            .concentration
-                            .as_ref()
-                            .map(|row| row.note.clone())
-                            .unwrap_or_default();
-                        sheet.concentration =
-                            Some(pw_core::character::Concentration { spell: text, note });
-                    }
-                    Ok(())
-                }
-                CharacterTarget::ConcentrationNote => {
-                    if let Some(row) = sheet.concentration.as_mut() {
-                        row.note = text;
-                    }
-                    Ok(())
-                }
-            };
-            if result.is_ok() {
-                open.save = CharacterSave::Unsaved;
-            }
-        }
-        result
-    }
-
-    /// Damage the open character, taking temporary HP first.
-    pub fn character_damage(&mut self, amount: i16) {
-        self.edit_character(|character| sheet_mut(character).hit_points.damage(amount));
-    }
-
-    /// Heal the open character, capped at the maximum.
-    pub fn character_heal(&mut self, amount: i16) {
-        self.edit_character(|character| sheet_mut(character).hit_points.heal(amount));
-    }
-
-    /// Run a long rest.
-    pub fn character_long_rest(&mut self) {
-        self.edit_character(|character| sheet_mut(character).long_rest());
-    }
-
-    /// Run a short rest, returning the model's refusal when it has one.
-    pub fn character_short_rest(
-        &mut self,
-        spend: &[(Uuid, u8)],
-        healing: i16,
-    ) -> Result<(), String> {
         let Some(open) = self.open_character.as_mut() else {
-            return Err(pw_i18n::t("character.error.missing").to_string());
+            return Ok(());
         };
-        sheet_mut(&mut open.character).short_rest(spend, healing)?;
-        self.save_character();
-        Ok(())
-    }
-
-    /// Spend one hit die from a pool.
-    pub fn character_spend_hit_die(&mut self, pool: Uuid) {
-        self.edit_character(|character| {
-            if let Some(die) = sheet_mut(character)
-                .hit_dice
-                .iter_mut()
-                .find(|die| die.id == pool)
-            {
-                if die.spent < die.total {
-                    die.spent += 1;
+        match target {
+            CharacterTarget::Name => {
+                if text.is_empty() {
+                    return Err(pw_i18n::t("character.error.name").to_string());
                 }
+                open.character.set_name(text);
             }
-        });
-    }
-
-    /// Use one charge of a resource.
-    pub fn character_use_resource(&mut self, index: usize) {
-        self.edit_character(|character| {
-            if let Some(resource) = sheet_mut(character).resources.get_mut(index) {
-                resource.used = resource.used.saturating_add(1).min(resource.max);
+            CharacterTarget::Description => {
+                open.character.ensure_common().description = text;
             }
-        });
-    }
-
-    /// Clear a resource's used count.
-    pub fn character_reset_resource(&mut self, index: usize) {
-        self.edit_character(|character| {
-            if let Some(resource) = sheet_mut(character).resources.get_mut(index) {
-                resource.used = 0;
-            }
-        });
-    }
-
-    /// Use one spell slot.
-    pub fn character_use_slot(&mut self, index: usize) {
-        self.edit_character(|character| {
-            if let Some(slot) = sheet_mut(character).spell_slots.get_mut(index) {
-                slot.used = slot.used.saturating_add(1).min(slot.max);
-            }
-        });
-    }
-
-    /// Clear every spell slot.
-    pub fn character_reset_slots(&mut self) {
-        self.edit_character(|character| {
-            for slot in &mut sheet_mut(character).spell_slots {
-                slot.used = 0;
-            }
-        });
-    }
-
-    /// Toggle a spell's prepared flag.
-    pub fn character_toggle_prepared(&mut self, index: usize) {
-        self.edit_character(|character| {
-            if let Some(spell) = sheet_mut(character).spells.get_mut(index) {
-                spell.prepared = !spell.prepared;
-            }
-        });
-    }
-
-    /// Toggle an item's equipped flag.
-    pub fn character_toggle_equipped(&mut self, index: usize) {
-        self.edit_character(|character| {
-            if let Some(item) = sheet_mut(character).inventory.get_mut(index) {
-                item.equipped = !item.equipped;
-            }
-        });
-    }
-
-    /// Toggle an item's attunement flag.
-    pub fn character_toggle_attuned(&mut self, index: usize) {
-        self.edit_character(|character| {
-            if let Some(item) = sheet_mut(character).inventory.get_mut(index) {
-                item.attuned = !item.attuned;
-            }
-        });
-    }
-
-    /// Add a standard condition, replacing an existing row of the same name.
-    pub fn character_add_condition(&mut self, name: &str) {
-        let name = name.to_string();
-        self.edit_character(|character| {
-            if sheet_mut(character)
-                .conditions
-                .iter()
-                .any(|condition| condition.name == name)
-            {
-                return;
-            }
-            let exhaustion = if name == "exhaustion" { Some(1) } else { None };
-            sheet_mut(character).conditions.push(Condition {
-                id: Uuid::new_v4(),
-                name,
-                exhaustion,
-                source: String::new(),
-                duration: String::new(),
-                note: String::new(),
-                extra: Default::default(),
-            });
-        });
-    }
-
-    /// Set concentration, replacing the row only when it is empty.
-    pub fn character_set_concentration(&mut self, spell: &str) {
-        let spell = spell.trim().to_string();
-        if spell.is_empty() {
-            return;
         }
-        self.edit_character(|character| {
-            sheet_mut(character).concentration = Some(pw_core::character::Concentration {
-                spell,
-                note: String::new(),
-            });
-        });
-    }
-
-    /// Clear concentration.
-    pub fn character_clear_concentration(&mut self) {
-        self.edit_character(|character| sheet_mut(character).concentration = None);
-    }
-
-    /// Add an empty row of a kind and open its inline form.
-    pub fn character_add_row(&mut self, row: CharacterRow) {
-        let key = match row {
-            CharacterRow::Class(_) => "class".to_string(),
-            CharacterRow::Attack(_) => "attack".to_string(),
-            CharacterRow::Source(_) => "source".to_string(),
-            CharacterRow::Slot(_) => "slot".to_string(),
-            CharacterRow::Spell(_) => "spell".to_string(),
-            CharacterRow::Item(_) => "item".to_string(),
-            CharacterRow::Feature(_) => "feature".to_string(),
-            CharacterRow::Resource(_) => "resource".to_string(),
-            CharacterRow::Condition(_) => "condition".to_string(),
-            CharacterRow::HitDie(_) => "hitdie".to_string(),
-        };
-        self.edit_character(|character| {
-            let sheet = sheet_mut(character);
-            match row {
-                CharacterRow::Class(_) => sheet.classes.push(pw_core::character::ClassLevel {
-                    id: Uuid::new_v4(),
-                    name: String::new(),
-                    subclass: String::new(),
-                    level: 1,
-                    hit_die: Die::D8,
-                    caster: CasterKind::None,
-                    extra: Default::default(),
-                }),
-                CharacterRow::Attack(_) => sheet.attacks.push(Attack {
-                    id: Uuid::new_v4(),
-                    name: String::new(),
-                    ability: Ability::Strength,
-                    proficient: true,
-                    magic_bonus: 0,
-                    manual_total: None,
-                    damage: String::new(),
-                    damage_type: String::new(),
-                    range: String::new(),
-                    notes: String::new(),
-                    extra: Default::default(),
-                }),
-                CharacterRow::Source(_) => sheet.spellcasting.push(Spellcasting {
-                    id: Uuid::new_v4(),
-                    class: String::new(),
-                    ability: None,
-                    attack_bonus: 0,
-                    save_dc_bonus: 0,
-                    prepared_max: None,
-                    extra: Default::default(),
-                }),
-                CharacterRow::Slot(_) => sheet.spell_slots.push(SpellSlotLevel {
-                    id: Uuid::new_v4(),
-                    kind: SlotKind::Spell,
-                    level: 1,
-                    max: 0,
-                    used: 0,
-                    extra: Default::default(),
-                }),
-                CharacterRow::Spell(_) => sheet.spells.push(Spell {
-                    id: Uuid::new_v4(),
-                    name: String::new(),
-                    level: 0,
-                    school: String::new(),
-                    casting_time: String::new(),
-                    range: String::new(),
-                    components: Default::default(),
-                    duration: String::new(),
-                    concentration: false,
-                    ritual: false,
-                    prepared: false,
-                    always_prepared: false,
-                    source: None,
-                    attack: false,
-                    save: None,
-                    damage: String::new(),
-                    description: String::new(),
-                    extra: Default::default(),
-                }),
-                CharacterRow::Item(_) => sheet.inventory.push(Item {
-                    id: Uuid::new_v4(),
-                    name: String::new(),
-                    kind: String::new(),
-                    quantity: 1,
-                    weight_lb: 0.0,
-                    value_gp: 0.0,
-                    equipped: false,
-                    attuned: false,
-                    requires_attunement: false,
-                    location: String::new(),
-                    notes: String::new(),
-                    extra: Default::default(),
-                }),
-                CharacterRow::Feature(_) => sheet.features.push(Feature {
-                    id: Uuid::new_v4(),
-                    name: String::new(),
-                    source: String::new(),
-                    kind: String::new(),
-                    description: String::new(),
-                    resource: None,
-                    extra: Default::default(),
-                }),
-                CharacterRow::Resource(_) => sheet.resources.push(Resource {
-                    id: Uuid::new_v4(),
-                    name: String::new(),
-                    max: 1,
-                    used: 0,
-                    reset: "long_rest".to_string(),
-                    die: None,
-                    extra: Default::default(),
-                }),
-                CharacterRow::Condition(_) => sheet.conditions.push(Condition {
-                    id: Uuid::new_v4(),
-                    name: String::new(),
-                    exhaustion: None,
-                    source: String::new(),
-                    duration: String::new(),
-                    note: String::new(),
-                    extra: Default::default(),
-                }),
-                CharacterRow::HitDie(_) => sheet.hit_dice.push(HitDicePool {
-                    id: Uuid::new_v4(),
-                    die: Die::D8,
-                    total: 1,
-                    spent: 0,
-                    extra: Default::default(),
-                }),
-            }
-        });
-        self.set_character_expanded(Some(key));
-    }
-
-    /// Delete one row.
-    pub fn character_delete_row(&mut self, row: CharacterRow) {
-        self.edit_character(|character| {
-            let sheet = sheet_mut(character);
-            match row {
-                CharacterRow::Class(index) => {
-                    sheet.classes.remove(index);
-                }
-                CharacterRow::Attack(index) => {
-                    sheet.attacks.remove(index);
-                }
-                CharacterRow::Source(index) => {
-                    sheet.spellcasting.remove(index);
-                }
-                CharacterRow::Slot(index) => {
-                    sheet.spell_slots.remove(index);
-                }
-                CharacterRow::Spell(index) => {
-                    sheet.spells.remove(index);
-                }
-                CharacterRow::Item(index) => {
-                    sheet.inventory.remove(index);
-                }
-                CharacterRow::Feature(index) => {
-                    sheet.features.remove(index);
-                }
-                CharacterRow::Resource(index) => {
-                    sheet.resources.remove(index);
-                }
-                CharacterRow::Condition(index) => {
-                    sheet.conditions.remove(index);
-                }
-                CharacterRow::HitDie(index) => {
-                    sheet.hit_dice.remove(index);
-                }
-            }
-        });
-    }
-
-    /// Choose an attack's ability.
-    pub fn character_set_attack_ability(&mut self, index: usize, ability: Ability) {
-        self.edit_character(|character| {
-            if let Some(attack) = sheet_mut(character).attacks.get_mut(index) {
-                attack.ability = ability;
-            }
-        });
-    }
-
-    /// Choose a spellcasting source's ability, or none.
-    pub fn character_set_source_ability(&mut self, index: usize, ability: Option<Ability>) {
-        self.edit_character(|character| {
-            if let Some(source) = sheet_mut(character).spellcasting.get_mut(index) {
-                source.ability = ability;
-            }
-        });
-    }
-
-    /// Set a class's hit die.
-    pub fn character_set_class_die(&mut self, index: usize, die: Die) {
-        self.edit_character(|character| {
-            if let Some(class) = sheet_mut(character).classes.get_mut(index) {
-                class.hit_die = die;
-            }
-        });
-    }
-
-    /// Set a class's caster kind.
-    pub fn character_set_class_caster(&mut self, index: usize, caster: CasterKind) {
-        self.edit_character(|character| {
-            if let Some(class) = sheet_mut(character).classes.get_mut(index) {
-                class.caster = caster;
-            }
-        });
-    }
-
-    /// Set a slot row's kind.
-    pub fn character_set_slot_kind(&mut self, index: usize, kind: SlotKind) {
-        self.edit_character(|character| {
-            if let Some(slot) = sheet_mut(character).spell_slots.get_mut(index) {
-                slot.kind = kind;
-            }
-        });
-    }
-
-    /// Set a resource's reset trigger.
-    pub fn character_set_resource_reset(&mut self, index: usize, reset: &str) {
-        let reset = reset.to_string();
-        self.edit_character(|character| {
-            if let Some(resource) = sheet_mut(character).resources.get_mut(index) {
-                resource.reset = reset;
-            }
-        });
+        open.save = CharacterSave::Unsaved;
+        Ok(())
     }
 
     /// Set a custom attribute, keeping the v1 escape hatch editable.
@@ -1722,6 +514,59 @@ impl HomeState {
         });
     }
 
+    /// Copy an image into the campaign and make it the open character's
+    /// avatar.
+    ///
+    /// The store writes `characters/avatars/<id>.<extension>` and the common
+    /// block keeps the campaign-relative reference, never an absolute path.
+    /// A file that cannot be read or copied is reported and changes nothing.
+    pub fn character_set_avatar(&mut self, source: &Path) -> Result<(), String> {
+        let store = self
+            .character_store()
+            .ok_or_else(|| pw_i18n::t("home.error.open_campaign").to_string())?;
+        let Some(open) = self.open_character.as_mut() else {
+            return Err(pw_i18n::t("character.error.missing").to_string());
+        };
+        // A readable file is the first condition: a failed read leaves the
+        // reference and the campaign untouched.
+        std::fs::File::open(source).map_err(|error| {
+            pw_i18n::t_args(
+                "character.avatar.error",
+                &[("reason", error.to_string().as_str())],
+            )
+        })?;
+        store
+            .set_avatar(&mut open.character, source)
+            .map_err(|error| error.to_string())?;
+        open.save = CharacterSave::Unsaved;
+        self.save_character();
+        Ok(())
+    }
+
+    /// Clear the open character's avatar reference.
+    ///
+    /// The image itself stays on disk: a token may still be drawing it, and
+    /// deleting the character is the only action that owns the file.
+    pub fn character_remove_avatar(&mut self) {
+        if let Some(open) = self.open_character.as_mut() {
+            open.character.set_avatar(None);
+            open.save = CharacterSave::Unsaved;
+        }
+        self.save_character();
+    }
+
+    /// The open character's avatar as an absolute path, when it has one.
+    pub fn character_avatar_path(&self) -> Option<PathBuf> {
+        let open = self.open_character.as_ref()?;
+        self.avatar_path_of(&open.character)
+    }
+
+    /// One character's avatar as an absolute path in the open campaign.
+    pub fn avatar_path_of(&self, character: &Character) -> Option<PathBuf> {
+        let avatar = character.avatar()?;
+        Some(self.opened_campaign()?.path.join(avatar))
+    }
+
     /// Add a custom attribute row.
     pub fn character_add_attribute(&mut self) {
         self.edit_character(|character| {
@@ -1732,36 +577,6 @@ impl HomeState {
                     .push(CharacterAttribute::text(key, ""));
             }
         });
-    }
-
-    /// The sheet's short label for a class's hit die and caster kind.
-    pub fn class_summary(class: &pw_core::character::ClassLevel) -> String {
-        let mut parts = vec![format!("d{}", class.hit_die.sides())];
-        if class.caster != CasterKind::None {
-            parts.push(
-                pw_i18n::t(match class.caster {
-                    CasterKind::None => "character.caster.none",
-                    CasterKind::Full => "character.caster.full",
-                    CasterKind::Half => "character.caster.half",
-                    CasterKind::Third => "character.caster.third",
-                    CasterKind::Pact => "character.caster.pact",
-                })
-                .to_string(),
-            );
-        }
-        parts.join(" · ")
-    }
-
-    /// The skills a custom skill can use.
-    pub fn skill_ability(skill: Skill) -> Ability {
-        skill.ability()
-    }
-
-    /// The sheet's total for a target, for the inline form's computed rows.
-    pub fn character_sheet(&self) -> Option<&Sheet> {
-        self.open_character
-            .as_ref()
-            .map(|open| sheet(&open.character))
     }
 }
 
@@ -1788,7 +603,7 @@ mod tests {
             Self(path)
         }
 
-        fn path(&self) -> &Path {
+        pub(super) fn path(&self) -> &Path {
             &self.0
         }
     }
@@ -1805,17 +620,21 @@ mod tests {
 
     /// A start screen over a campaign with one character on disk.
     pub(super) fn home_with_character(name: &str) -> (crate::App, TempDir) {
+        let character = Character::new(Uuid::new_v4(), "Rowan");
+        home_with_character_body(name, &character.id.to_string(), &character.to_json())
+    }
+
+    /// A start screen over a campaign holding one character file, byte for
+    /// byte as given.
+    pub(super) fn home_with_character_body(
+        name: &str,
+        id: &str,
+        body: &str,
+    ) -> (crate::App, TempDir) {
         let temp = TempDir::new(name);
         let campaign = temp.path().join("Tomb");
         std::fs::create_dir_all(campaign.join("characters")).unwrap();
-        let character = Character::new(Uuid::new_v4(), "Rowan");
-        std::fs::write(
-            campaign
-                .join("characters")
-                .join(format!("{}.json", character.id)),
-            character.to_json(),
-        )
-        .unwrap();
+        std::fs::write(campaign.join("characters").join(format!("{id}.json")), body).unwrap();
         let library = CampaignLibrary::new(
             vec![temp.path().to_path_buf()],
             temp.path().join("thumbnails"),
@@ -1831,15 +650,19 @@ mod tests {
     }
 
     #[test]
-    fn a_new_character_opens_on_the_common_block_with_the_dnd5e_block_beside_it() {
+    fn a_new_character_opens_on_its_common_block_and_has_no_sheet() {
         let (mut app, _temp) = home_with_character("blocks-new");
         open(&mut app);
         let home = app.home().unwrap();
         let open = home.character().unwrap();
-        assert_eq!(open.block, 1, "a D&D character opens on its D&D block");
-        assert_eq!(open.character.blocks().len(), 2);
+        assert_eq!(open.block, 0, "a new character opens on its common block");
+        assert_eq!(open.character.blocks().len(), 1);
         assert_eq!(open.character.blocks()[0].type_name(), "common");
-        assert_eq!(open.character.blocks()[1].type_name(), "dnd5e");
+        assert!(open
+            .character
+            .blocks()
+            .iter()
+            .all(|block| block.type_name() != "dnd5e"));
     }
 
     #[test]
@@ -1850,28 +673,27 @@ mod tests {
         {
             let home = app.home_mut().unwrap();
             home.character_add_notes_block();
-            assert_eq!(home.character().unwrap().character.blocks().len(), 3);
-            assert_eq!(home.character().unwrap().block, 2);
+            assert_eq!(home.character().unwrap().character.blocks().len(), 2);
+            assert_eq!(home.character().unwrap().block, 1);
             assert!(home
                 .character()
                 .unwrap()
                 .character
-                .block(2)
+                .block(1)
                 .unwrap()
                 .notes()
                 .is_some());
-            home.character_move_block(2, -1);
-            assert_eq!(home.character().unwrap().block, 1);
+            home.character_move_block(1, -1);
+            assert_eq!(home.character().unwrap().block, 0);
             assert_eq!(
-                home.character().unwrap().character.blocks()[1].type_name(),
+                home.character().unwrap().character.blocks()[0].type_name(),
                 "notes"
             );
-            home.character_remove_block(1);
-            assert_eq!(home.character().unwrap().character.blocks().len(), 2);
+            home.character_remove_block(0);
+            assert_eq!(home.character().unwrap().character.blocks().len(), 1);
         }
         let body = std::fs::read_to_string(&path).unwrap();
         assert!(body.contains("\"type\": \"common\""));
-        assert!(body.contains("\"type\": \"dnd5e\""));
         assert!(!body.contains("\"type\": \"notes\""));
     }
 
@@ -1894,8 +716,8 @@ mod tests {
         {
             let home = app.home_mut().unwrap();
             home.character_add_notes_block();
-            home.character_set_notes_block_note(2, Some(note_id));
-            let view = home.character_notes_block_view(2).unwrap();
+            home.character_set_notes_block_note(1, Some(note_id));
+            let view = home.character_notes_block_view(1).unwrap();
             assert_eq!(view.note, Some(note_id));
             assert!(view.source.contains("The gate is held"));
             assert!(!view.missing);
@@ -1989,58 +811,6 @@ mod tests {
     }
 
     #[test]
-    fn the_vocabulary_has_a_label_in_every_language() {
-        let mut keys = Vec::new();
-        for ability in Ability::ALL {
-            keys.push(format!("character.ability.{}", ability.id()));
-        }
-        for skill in Skill::ALL {
-            keys.push(format!("character.skill.{}", skill.id()));
-        }
-        for condition in [
-            "blinded",
-            "charmed",
-            "deafened",
-            "frightened",
-            "grappled",
-            "incapacitated",
-            "invisible",
-            "paralyzed",
-            "petrified",
-            "poisoned",
-            "prone",
-            "restrained",
-            "stunned",
-            "unconscious",
-            "exhaustion",
-        ] {
-            keys.push(format!("character.condition.{condition}"));
-        }
-        for school in [
-            "abjuration",
-            "conjuration",
-            "divination",
-            "enchantment",
-            "evocation",
-            "illusion",
-            "necromancy",
-            "transmutation",
-        ] {
-            keys.push(format!("character.school.{school}"));
-        }
-        for key in keys {
-            for language in pw_i18n::Language::ALL {
-                assert_ne!(
-                    pw_i18n::t_for(language, &key),
-                    pw_i18n::MISSING,
-                    "{key} is missing from {}",
-                    language.tag()
-                );
-            }
-        }
-    }
-
-    #[test]
     fn a_typed_edit_is_unsaved_until_the_save_and_then_reaches_the_file() {
         let (mut app, _temp) = home_with_character("typed");
         open(&mut app);
@@ -2088,7 +858,7 @@ mod tests {
         std::fs::remove_file(&directory).unwrap();
         std::fs::create_dir_all(&directory).unwrap();
         let home = app.home_mut().unwrap();
-        home.apply_character_target(CharacterTarget::HpMax, "24")
+        home.apply_character_target(CharacterTarget::Name, "Captain Unwritten")
             .unwrap();
         assert!(home.save_character());
         assert_eq!(
@@ -2097,35 +867,116 @@ mod tests {
             "the retry cleared the error"
         );
         let body = std::fs::read_to_string(&path).unwrap();
-        assert!(body.contains("Unwritten"));
-        assert!(body.contains("\"max\": 24"));
+        assert!(body.contains("Captain Unwritten"));
+    }
+
+    pub(super) fn png_at(path: &Path) {
+        image::RgbaImage::from_raw(2, 2, vec![10; 16])
+            .unwrap()
+            .save(path)
+            .unwrap();
     }
 
     #[test]
-    fn a_short_rest_heals_and_resets_short_rest_resources() {
-        let (mut app, _temp) = home_with_character("rest");
+    fn choosing_an_avatar_copies_it_into_the_campaign_and_saves_the_relative_reference() {
+        let (mut app, temp) = home_with_character("avatar-choose");
         open(&mut app);
+        let id = app.home().unwrap().characters()[0].character.id;
+        let source = temp.path().join("rowan.png");
+        png_at(&source);
+        let path = app.home().unwrap().character().unwrap().path.clone();
         {
             let home = app.home_mut().unwrap();
-            let open = home.character_mut().unwrap();
-            sheet_mut(&mut open.character).hit_points.max = 20;
-            sheet_mut(&mut open.character).hit_points.current = 8;
-            sheet_mut(&mut open.character).resources.push(Resource {
-                id: Uuid::new_v4(),
-                name: "Ki".to_string(),
-                max: 3,
-                used: 2,
-                reset: "short_rest".to_string(),
-                die: None,
-                extra: Default::default(),
-            });
-            home.save_character();
-            home.character_short_rest(&[], 5).unwrap();
+            home.character_set_avatar(&source).unwrap();
         }
-        let home = app.home().unwrap();
-        let sheet = home.character().unwrap().character.sheet().unwrap();
-        assert_eq!(sheet.hit_points.current, 13);
-        assert_eq!(sheet.resources[0].used, 0);
+        let reference = format!("characters/avatars/{id}.png");
+        let character = &app.home().unwrap().character().unwrap().character;
+        assert_eq!(character.avatar(), Some(reference.as_str()));
+        assert!(temp.path().join("Tomb").join(&reference).is_file());
+        let body = std::fs::read_to_string(&path).unwrap();
+        assert!(body.contains(&reference));
+        assert!(
+            !body.contains(&temp.path().display().to_string()),
+            "the file keeps no absolute path"
+        );
+        assert!(body.contains("\"format\": 3"));
+    }
+
+    #[test]
+    fn an_avatar_survives_a_campaign_folder_move() {
+        let (mut app, temp) = home_with_character("avatar-move");
+        open(&mut app);
+        let id = app.home().unwrap().characters()[0].character.id;
+        let source = temp.path().join("rowan.png");
+        png_at(&source);
+        {
+            let home = app.home_mut().unwrap();
+            home.character_set_avatar(&source).unwrap();
+        }
+        let path = app.home().unwrap().character().unwrap().path.clone();
+        let moved = temp.path().join("Crypt");
+        std::fs::rename(temp.path().join("Tomb"), &moved).unwrap();
+        let moved_path = moved.join("characters").join(format!("{id}.json"));
+        let body = std::fs::read_to_string(&moved_path).unwrap();
+        assert_ne!(path, moved_path);
+        let reloaded = Character::from_json(&body).unwrap();
+        let reference = reloaded.avatar().expect("the avatar survived the move");
+        assert!(reference.starts_with("characters/avatars/"));
+        assert!(moved.join(reference).is_file());
+    }
+
+    #[test]
+    fn removing_the_avatar_clears_the_reference_and_keeps_the_file() {
+        let (mut app, temp) = home_with_character("avatar-remove");
+        open(&mut app);
+        let id = app.home().unwrap().characters()[0].character.id;
+        let source = temp.path().join("rowan.png");
+        png_at(&source);
+        {
+            let home = app.home_mut().unwrap();
+            home.character_set_avatar(&source).unwrap();
+            home.character_remove_avatar();
+        }
+        let reference = format!("characters/avatars/{id}.png");
+        let character = &app.home().unwrap().character().unwrap().character;
+        assert_eq!(character.avatar(), None);
+        assert!(
+            temp.path().join("Tomb").join(&reference).is_file(),
+            "the image itself is not deleted"
+        );
+        let path = app.home().unwrap().character().unwrap().path.clone();
+        let body = std::fs::read_to_string(&path).unwrap();
+        assert!(!body.contains("avatars/"));
+    }
+
+    #[test]
+    fn an_unreadable_avatar_changes_nothing() {
+        let (mut app, temp) = home_with_character("avatar-unreadable");
+        open(&mut app);
+        let missing = temp.path().join("not-there.png");
+        let home = app.home_mut().unwrap();
+        assert!(home.character_set_avatar(&missing).is_err());
+        assert_eq!(home.character().unwrap().character.avatar(), None);
+    }
+
+    #[test]
+    fn choosing_an_avatar_feeds_the_token_place_on_map_creates() {
+        let (mut app, temp) = home_with_character("avatar-token");
+        open(&mut app);
+        let source = temp.path().join("rowan.png");
+        png_at(&source);
+        {
+            let home = app.home_mut().unwrap();
+            home.character_set_avatar(&source).unwrap();
+        }
+        let id = app.home_place_character_token().unwrap();
+        let token = app
+            .document
+            .tokens
+            .iter()
+            .find(|token| token.id == id)
+            .expect("the token was placed");
+        assert!(token.image.is_some(), "the token draws the avatar");
     }
 
     #[test]
@@ -2151,23 +1002,119 @@ mod section_tests {
     use super::*;
 
     #[test]
-    fn a_row_expands_in_place_and_closes_again() {
-        let (mut app, _temp) = super::tests::home_with_character("expand");
+    fn a_dnd5e_block_is_read_only_and_survives_open_edit_and_save_byte_for_byte() {
+        let body = r#"{
+            "format": 3,
+            "id": "00000000-0000-0000-0000-000000000001",
+            "blocks": [
+                { "id": "00000000-0000-0000-0000-000000000002", "type": "common", "data": { "name": "Rowan" } },
+                {
+                    "id": "00000000-0000-0000-0000-000000000003",
+                    "type": "dnd5e",
+                    "title": "D&D 5e",
+                    "data": {
+                        "zeta": { "nested": [1, 2, 3] },
+                        "abilities": { "dexterity": 16, "charisma": 8 },
+                        "ruleset": "dnd5e-2014"
+                    }
+                }
+            ]
+        }"#;
+        // The file as the app would have written it, so bytes are comparable.
+        let canonical = Character::from_json(body).unwrap().to_json();
+        let (mut app, _temp) = super::tests::home_with_character_body(
+            "sheet-kept",
+            "00000000-0000-0000-0000-000000000001",
+            &canonical,
+        );
+        assert!(app.home_open_character(0).is_ok());
+        let path = app.home().unwrap().character().unwrap().path.clone();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), canonical);
+        {
+            let home = app.home().unwrap();
+            let block = home.character().unwrap().character.block(1).unwrap();
+            assert_eq!(block.type_name(), "dnd5e");
+            assert!(block.title == "D&D 5e");
+            assert!(!block.is_known(), "the sheet is not this build's to edit");
+        }
+        {
+            let home = app.home_mut().unwrap();
+            home.apply_character_target(CharacterTarget::Name, "Rowan the Quick")
+                .unwrap();
+            assert!(home.save_character());
+        }
+        let after = std::fs::read_to_string(&path).unwrap();
+        let expected = canonical.replace("\"name\": \"Rowan\"", "\"name\": \"Rowan the Quick\"");
+        assert_eq!(after, expected, "only the common name changed");
+
+        // A portrait edit is another common-block edit; the opaque block's
+        // bytes, key order included, are still what they were.
+        let before: serde_json::Value = serde_json::from_str(&after).unwrap();
+        let source = _temp.path().join("rowan.png");
+        super::tests::png_at(&source);
+        {
+            let home = app.home_mut().unwrap();
+            home.character_set_avatar(&source).unwrap();
+        }
+        let with_avatar = std::fs::read_to_string(&path).unwrap();
+        let written: serde_json::Value = serde_json::from_str(&with_avatar).unwrap();
+        assert_eq!(
+            written["blocks"][0]["data"]["avatar"],
+            format!("characters/avatars/{}.png", written["id"].as_str().unwrap()).as_str()
+        );
+        assert_eq!(
+            serde_json::to_string(&written["blocks"][1]).unwrap(),
+            serde_json::to_string(&before["blocks"][1]).unwrap(),
+            "the D&D block did not change"
+        );
+    }
+
+    #[test]
+    fn a_v1_avatar_survives_the_migration_to_format_three() {
+        let body = r#"{
+            "id": "00000000-0000-0000-0000-000000000001",
+            "name": "Old Rowan",
+            "avatar": "characters/avatars/00000000-0000-0000-0000-000000000001.png"
+        }"#;
+        let (mut app, temp) = super::tests::home_with_character_body(
+            "avatar-v1",
+            "00000000-0000-0000-0000-000000000001",
+            body,
+        );
+        assert!(app.home_open_character(0).is_ok());
+        {
+            let home = app.home_mut().unwrap();
+            home.apply_character_target(CharacterTarget::Description, "Migrated.")
+                .unwrap();
+            assert!(home.save_character());
+        }
+        let path = temp
+            .path()
+            .join("Tomb/characters/00000000-0000-0000-0000-000000000001.json");
+        let written = std::fs::read_to_string(path).unwrap();
+        assert!(written.contains("\"format\": 3"));
+        let reloaded = Character::from_json(&written).unwrap();
+        assert_eq!(
+            reloaded.avatar(),
+            Some("characters/avatars/00000000-0000-0000-0000-000000000001.png")
+        );
+    }
+
+    #[test]
+    fn the_app_offers_no_way_to_add_a_dnd5e_block() {
+        let (mut app, _temp) = super::tests::home_with_character("no-sheet");
         assert!(app.home_open_character(0).is_ok());
         let home = app.home_mut().unwrap();
-        home.set_character_expanded(Some("attack:0".to_string()));
+        home.character_add_notes_block();
         assert_eq!(
-            home.character().unwrap().expanded.as_deref(),
-            Some("attack:0")
+            home.character()
+                .unwrap()
+                .character
+                .blocks()
+                .iter()
+                .filter(|block| block.type_name() == "dnd5e")
+                .count(),
+            0
         );
-        home.set_character_section(CharacterSection::Combat);
-        assert_eq!(
-            home.character().unwrap().expanded,
-            None,
-            "a section change closes the open row"
-        );
-        home.set_character_expanded(Some("item:0".to_string()));
-        home.set_character_expanded(None);
-        assert_eq!(home.character().unwrap().expanded, None);
     }
 }

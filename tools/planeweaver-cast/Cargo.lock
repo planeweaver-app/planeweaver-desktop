@@ -794,7 +794,7 @@ dependencies = [
 [[package]]
 name = "planeweaver-core"
 version = "0.1.0"
-source = "git+https://github.com/planeweaver-app/planeweaver-core?rev=7c2c26ba655dd0ebbffb9ce481515c29addff90c#7c2c26ba655dd0ebbffb9ce481515c29addff90c"
+source = "git+https://github.com/planeweaver-app/planeweaver-core?rev=a65033cb5a5a19706dc3a4b58de1682ca7de2eae#a65033cb5a5a19706dc3a4b58de1682ca7de2eae"
 dependencies = [
  "serde",
  "serde_json",
@@ -805,7 +805,7 @@ dependencies = [
 [[package]]
 name = "planeweaver-render"
 version = "0.1.0"
-source = "git+https://github.com/planeweaver-app/planeweaver-core?rev=7c2c26ba655dd0ebbffb9ce481515c29addff90c#7c2c26ba655dd0ebbffb9ce481515c29addff90c"
+source = "git+https://github.com/planeweaver-app/planeweaver-core?rev=a65033cb5a5a19706dc3a4b58de1682ca7de2eae#a65033cb5a5a19706dc3a4b58de1682ca7de2eae"
 dependencies = [
  "ab_glyph",
  "bytemuck",
@@ -818,7 +818,7 @@ dependencies = [
 [[package]]
 name = "planeweaver-store"
 version = "0.1.0"
-source = "git+https://github.com/planeweaver-app/planeweaver-core?rev=7c2c26ba655dd0ebbffb9ce481515c29addff90c#7c2c26ba655dd0ebbffb9ce481515c29addff90c"
+source = "git+https://github.com/planeweaver-app/planeweaver-core?rev=a65033cb5a5a19706dc3a4b58de1682ca7de2eae#a65033cb5a5a19706dc3a4b58de1682ca7de2eae"
 dependencies = [
  "image",
  "markdown",
@@ -834,7 +834,7 @@ dependencies = [
 [[package]]
 name = "planeweaver-viewer"
 version = "0.1.0"
-source = "git+https://github.com/planeweaver-app/planeweaver-core?rev=7c2c26ba655dd0ebbffb9ce481515c29addff90c#7c2c26ba655dd0ebbffb9ce481515c29addff90c"
+source = "git+https://github.com/planeweaver-app/planeweaver-core?rev=a65033cb5a5a19706dc3a4b58de1682ca7de2eae#a65033cb5a5a19706dc3a4b58de1682ca7de2eae"
 dependencies = [
  "planeweaver-core",
  "serde",
@@ -1081,6 +1081,8 @@ version = "1.0.157"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
 dependencies = [
+ "foldhash",
+ "indexmap",
  "itoa",
  "memchr",
  "serde",

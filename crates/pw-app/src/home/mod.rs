@@ -63,10 +63,7 @@ pub use icon::{
     CampaignIconPreset, CAMPAIGN_ICON_PRESETS,
 };
 
-pub use character::{
-    CharacterNotesBlockView, CharacterRow, CharacterSave, CharacterTarget, Coin, OpenCharacter,
-    ProfileField, SpeedKind,
-};
+pub use character::{CharacterNotesBlockView, CharacterSave, CharacterTarget, OpenCharacter};
 pub use form::{validate_campaign_name, CampaignForm};
 pub use note::{NoteMode, NoteMove, NoteRow, NoteSave, OpenNote};
 pub use notes_view::NoteView;
@@ -318,67 +315,6 @@ pub struct ItemRename {
     /// What the DM has typed.
     pub name: String,
     pub error: Option<String>,
-}
-
-/// The seven sections of the character document screen, in session order.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum CharacterSection {
-    #[default]
-    Summary,
-    Combat,
-    Spells,
-    Inventory,
-    Abilities,
-    Features,
-    Notes,
-}
-
-impl CharacterSection {
-    pub const ALL: [Self; 7] = [
-        Self::Summary,
-        Self::Combat,
-        Self::Spells,
-        Self::Inventory,
-        Self::Abilities,
-        Self::Features,
-        Self::Notes,
-    ];
-
-    pub fn key(self) -> &'static str {
-        match self {
-            Self::Summary => "character.section.summary",
-            Self::Combat => "character.section.combat",
-            Self::Spells => "character.section.spells",
-            Self::Inventory => "character.section.inventory",
-            Self::Abilities => "character.section.abilities",
-            Self::Features => "character.section.features",
-            Self::Notes => "character.section.notes",
-        }
-    }
-
-    pub fn label(self) -> &'static str {
-        pw_i18n::t(self.key())
-    }
-
-    pub fn icon(self) -> &'static str {
-        match self {
-            Self::Summary => "icons/id-card.svg",
-            Self::Combat => "icons/swords.svg",
-            Self::Spells => "icons/sparkles.svg",
-            Self::Inventory => "icons/backpack.svg",
-            Self::Abilities => "icons/dumbbell.svg",
-            Self::Features => "icons/scroll-text.svg",
-            Self::Notes => "icons/notebook-text.svg",
-        }
-    }
-
-    pub fn step(self, delta: isize) -> Self {
-        let index = Self::ALL
-            .iter()
-            .position(|section| *section == self)
-            .unwrap_or(0) as isize;
-        Self::ALL[(index + delta).rem_euclid(Self::ALL.len() as isize) as usize]
-    }
 }
 
 /// The start screen's state.
@@ -1391,6 +1327,9 @@ impl HomeState {
                 .campaigns
                 .get(index)
                 .map(|campaign| campaign.path.clone()),
+            PathTarget::CharacterAvatar => self
+                .opened_campaign()
+                .map(|campaign| campaign.path.join(pw_store::characters::CHARACTERS_DIR)),
             PathTarget::ImportImageIntoOpened => self
                 .opened_campaign()
                 .map(|campaign| campaign.maps_dir.clone()),

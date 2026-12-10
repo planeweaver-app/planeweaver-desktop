@@ -51,6 +51,8 @@ pub enum PathTarget {
     OpenMap,
     /// Store the chosen image as one campaign's icon.
     CampaignIcon(usize),
+    /// Store the chosen image as the open character's avatar.
+    CharacterAvatar,
 }
 
 impl PathTarget {
@@ -60,7 +62,8 @@ impl PathTarget {
             Self::OpenMap
             | Self::ImportImageNewCampaign
             | Self::ImportImageIntoOpened
-            | Self::CampaignIcon(_) => PathKind::MapFile,
+            | Self::CampaignIcon(_)
+            | Self::CharacterAvatar => PathKind::MapFile,
             _ => PathKind::Folder,
         }
     }
@@ -77,6 +80,7 @@ impl PathTarget {
             Self::LibraryRoot => pw_i18n::t("path.title.library_root"),
             Self::OpenMap => pw_i18n::t("path.title.map_image"),
             Self::CampaignIcon(_) => pw_i18n::t("path.title.campaign_icon"),
+            Self::CharacterAvatar => pw_i18n::t("path.title.character_avatar"),
         }
     }
 }

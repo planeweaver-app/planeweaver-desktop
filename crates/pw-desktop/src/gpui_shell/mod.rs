@@ -178,10 +178,9 @@ use pw_render::gpu::{Renderer, SharedTextures};
 use pw_viewer::{ViewOptions, Viewer};
 
 use crate::{
-    brush_disc_diameter, same_path, view_projection, Args, CharacterRow, CharacterSave,
-    CharacterSection, CharacterTarget, Coin, FogPreset, GlanceState, HomeSection, HomeState,
-    LoadStage, MeasureMode, NoteMode, NoteMove, NoteRow, NoteSave, NoteView, OpenCharacter,
-    OpenNote, ProfileField, SelectionAction, SpeedKind, TokenEdit, Tool,
+    brush_disc_diameter, same_path, view_projection, Args, CharacterSave, CharacterTarget,
+    FogPreset, GlanceState, HomeSection, HomeState, LoadStage, MeasureMode, NoteMode, NoteMove,
+    NoteRow, NoteSave, NoteView, OpenCharacter, OpenNote, SelectionAction, TokenEdit, Tool,
 };
 
 use chrome::*;

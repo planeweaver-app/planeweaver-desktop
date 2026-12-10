@@ -42,6 +42,8 @@ struct CharacterLine {
     initials: String,
     detail: String,
     folder: Option<String>,
+    /// The avatar's absolute path, when the character has one.
+    avatar: Option<std::path::PathBuf>,
 }
 
 /// The open campaign's identity and counts, for its header.
@@ -1117,6 +1119,7 @@ impl DmView {
                         initials: initials(entry.character.name()),
                         detail: character_detail(&entry.character),
                         folder: entry.folder.clone(),
+                        avatar: home.avatar_path_of(&entry.character),
                     })
                     .collect(),
                 media: model.app.media.index.entries.len(),
@@ -3532,21 +3535,6 @@ impl DmView {
                 });
             })
             .into_any_element();
-        let dicecloud = Button::new("pw-home-dicecloud-import")
-            .outline()
-            .h(px(30.0))
-            .tab_stop(false)
-            .disabled(true)
-            .icon(
-                Icon::default()
-                    .path("icons/cloud-download.svg")
-                    .w(px(14.0))
-                    .h(px(14.0)),
-            )
-            .label(pw_i18n::t("home.dicecloud.import"))
-            .tooltip(pw_i18n::t("home.dicecloud.disabled"))
-            .accessibility_label(pw_i18n::t("home.dicecloud.disabled"))
-            .into_any_element();
         let mut column = div()
             .id("pw-home-characters-column")
             .flex()
@@ -3556,7 +3544,7 @@ impl DmView {
             .min_h_0()
             .child(section_header(
                 new_button,
-                Some(dicecloud),
+                None,
                 category_tools(
                     CategoryKind::Characters,
                     snapshot.character_categories_editing,
@@ -3732,7 +3720,7 @@ impl DmView {
     }
 
     fn home_character_row(
-        &self,
+        &mut self,
         index: usize,
         character: &CharacterLine,
         divided: bool,
@@ -3740,6 +3728,11 @@ impl DmView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let open_model = self.model.clone();
+        let avatar = character
+            .avatar
+            .as_ref()
+            .and_then(|path| self.campaign_icon(path, cx));
+        let has_avatar = avatar.is_some();
         let mut row = div()
             .id(("pw-home-character", index))
             .flex()
@@ -3773,7 +3766,14 @@ impl DmView {
                     .text_size(px(12.0))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(cx.theme().foreground)
-                    .child(character.initials.clone()),
+                    .when_some(avatar, |tile, image| {
+                        tile.child(
+                            img(ImageSource::Render(image))
+                                .object_fit(ObjectFit::Cover)
+                                .size_full(),
+                        )
+                    })
+                    .when(!has_avatar, |tile| tile.child(character.initials.clone())),
             )
             .child(
                 div()
@@ -4110,24 +4110,7 @@ impl DmView {
                     });
                 })
                 .into_any_element();
-            let dicecloud = Button::new("pw-home-empty-dicecloud")
-                .outline()
-                .h(px(34.0))
-                .tab_stop(false)
-                .disabled(true)
-                .label(pw_i18n::t("home.dicecloud.import"))
-                .tooltip(pw_i18n::t("home.dicecloud.disabled"))
-                .accessibility_label(pw_i18n::t("home.dicecloud.disabled"))
-                .into_any_element();
-            panel = panel.child(
-                div()
-                    .mt(px(4.0))
-                    .flex()
-                    .items_center()
-                    .gap(px(8.0))
-                    .child(new)
-                    .child(dicecloud),
-            );
+            panel = panel.child(div().mt(px(4.0)).child(new));
         }
         if section == HomeSection::Maps {
             let import_model = self.model.clone();
