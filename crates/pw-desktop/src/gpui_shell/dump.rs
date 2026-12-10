@@ -44,6 +44,12 @@ pub(crate) fn dump(args: Args, path: std::path::PathBuf) -> Result<(), String> {
     // audiences, and the players' picture carries the measurement only when
     // the DM turned the option on.
     let pings = app.pings(Instant::now());
+    // The offscreen picture has no theme, so an accent ping falls back to
+    // the model's red; a chosen colour is the document's.
+    let ping_style = (
+        pw_viewer::Rgba::from(app.ping_color(TokenColor::RED)),
+        app.ping_thickness(),
+    );
     let measure = if preview {
         app.shared_measurement()
     } else {
@@ -64,6 +70,7 @@ pub(crate) fn dump(args: Args, path: std::path::PathBuf) -> Result<(), String> {
         app.token_selection.ids().to_vec()
     })
     .with_pings(pings)
+    .with_ping_style(ping_style.0, ping_style.1)
     .with_measure(measure);
     let list = viewer.build(source, &projection);
     let mut renderer = Renderer::new(
@@ -93,6 +100,10 @@ pub(crate) fn dump(args: Args, path: std::path::PathBuf) -> Result<(), String> {
             ..Default::default()
         })
         .with_pings(app.pings(Instant::now()))
+        .with_ping_style(
+            pw_viewer::Rgba::from(app.ping_color(TokenColor::RED)),
+            app.ping_thickness(),
+        )
         .with_measure(app.shared_measurement());
         let list = viewer.build(&app.player_document, &projection);
         let mut renderer = Renderer::new(

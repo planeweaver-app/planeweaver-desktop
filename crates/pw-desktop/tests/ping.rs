@@ -94,3 +94,74 @@ fn the_ping_tool_is_in_the_palette_and_has_its_own_key() {
     assert_eq!(Tool::Ping.number(), 7);
     assert_eq!(Tool::from_number(7), Some(Tool::Ping));
 }
+
+#[test]
+fn both_windows_get_the_documents_ping_size_and_colour() {
+    use pw_core::token::TokenColor;
+    use pw_viewer::{DrawItem, Rgba, ViewOptions, Viewer};
+
+    let mut app = app();
+    app.ping(Point::new(350.0, 350.0));
+    let accent = TokenColor::new(3, 4, 5);
+    // The default is the accent and the tuned stroke.
+    assert_eq!(app.ping_color(accent), accent);
+    assert_eq!(app.ping_thickness(), pw_core::ping::PING_THICKNESS);
+
+    let projection = pw_desktop::view_projection(&app.camera, 700, 700, 1.0);
+    fn ring(
+        app: &App,
+        pings: &[pw_core::ping::Ping],
+        projection: &pw_core::projection::Projection,
+        accent: TokenColor,
+        player_view: bool,
+    ) -> (f32, f32, Rgba) {
+        Viewer::new(ViewOptions {
+            player_view,
+            ..Default::default()
+        })
+        .with_pings(pings.iter().copied())
+        .with_ping_style(Rgba::from(app.ping_color(accent)), app.ping_thickness())
+        .build(&app.document, projection)
+        .items
+        .into_iter()
+        .find_map(|item| match item {
+            DrawItem::Ping {
+                radius,
+                width,
+                color,
+                ..
+            } => Some((radius, width, color)),
+            _ => None,
+        })
+        .expect("the ping ring")
+    }
+    let now = std::time::Instant::now();
+    let pings = app.pings(now);
+    let (dm_radius, dm_width, dm_color) = ring(&app, &pings, &projection, accent, false);
+    let (players_radius, players_width, players_color) =
+        ring(&app, &pings, &projection, accent, true);
+    assert!((dm_radius - players_radius).abs() < 1e-4);
+    assert_eq!(dm_width, players_width);
+    assert_eq!(
+        (dm_color.r, dm_color.g, dm_color.b),
+        (players_color.r, players_color.g, players_color.b)
+    );
+    assert!(
+        (dm_color.a - players_color.a).abs() < 1e-3,
+        "the two frames were built microseconds apart in the ring's life"
+    );
+    assert_eq!(
+        (dm_color.r, dm_color.g, dm_color.b),
+        (3.0 / 255.0, 4.0 / 255.0, 5.0 / 255.0)
+    );
+
+    // A chosen colour and width reach both windows, not just the DM's.
+    app.document.ping.thickness = 6.0;
+    app.document.ping.color = Some(TokenColor::new(200, 100, 50));
+    assert_eq!(app.ping_thickness(), 6.0);
+    assert_eq!(app.ping_color(accent), TokenColor::new(200, 100, 50));
+    let (_, width, color) = ring(&app, &pings, &projection, accent, true);
+    assert_eq!(width, 6.0);
+    assert!((color.r - 200.0 / 255.0).abs() < 1e-4);
+    assert!((color.g - 100.0 / 255.0).abs() < 1e-4);
+}

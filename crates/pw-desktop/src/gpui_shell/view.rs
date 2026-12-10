@@ -139,10 +139,14 @@ pub(crate) struct DmView {
     pub(crate) token_label_color_picker: Entity<ColorPickerState>,
     /// The custom accent colour in Settings.
     pub(crate) accent_picker: Entity<ColorPickerState>,
+    /// The ping ring's stroke colour in document Settings.
+    pub(crate) ping_color_picker: Entity<ColorPickerState>,
     /// The language the inputs' placeholders were last written in.
     pub(crate) last_language: pw_i18n::Language,
     pub(crate) grid_input: Entity<InputState>,
     pub(crate) token_size_input: Entity<InputState>,
+    /// The ping ring's stroke width in document Settings.
+    pub(crate) ping_thickness_input: Entity<InputState>,
     /// Which token the property fields were last filled from, so typing is
     /// not overwritten by a sync on the next frame.
     pub(crate) property_token: Option<uuid::Uuid>,
@@ -228,8 +232,19 @@ impl DmView {
             .unwrap_or_else(|| cx.theme().primary);
         let accent_picker =
             cx.new(|cx| ColorPickerState::new(window, cx).default_value(initial_accent));
+        let initial_ping = model
+            .read(cx)
+            .app
+            .document
+            .ping
+            .color
+            .map(hsla_from_token_color)
+            .unwrap_or_else(|| cx.theme().primary);
+        let ping_color_picker =
+            cx.new(|cx| ColorPickerState::new(window, cx).default_value(initial_ping));
         let grid_input = cx.new(|cx| InputState::new(window, cx));
         let token_size_input = cx.new(|cx| InputState::new(window, cx));
+        let ping_thickness_input = cx.new(|cx| InputState::new(window, cx));
         let home_campaign_name_input = cx.new(|cx| {
             InputState::new(window, cx).placeholder(pw_i18n::t("home.form.name.placeholder"))
         });
@@ -476,9 +491,25 @@ impl DmView {
             },
         ));
 
+        let ping_model = model.clone();
+        subs.push(cx.subscribe(
+            &ping_color_picker,
+            move |_this, _state, event: &ColorPickerEvent, cx| {
+                let ColorPickerEvent::Change(Some(color)) = event else {
+                    return;
+                };
+                let color = token_color_from_hsla(*color);
+                ping_model.update(cx, |model, cx| {
+                    model.app.settings_ping_color = Some(color);
+                    cx.notify();
+                });
+            },
+        ));
+
         let settings_subscriptions = [
             (grid_input.clone(), SettingsField::Grid),
             (token_size_input.clone(), SettingsField::TokenSize),
+            (ping_thickness_input.clone(), SettingsField::PingThickness),
         ];
         for (input, field) in settings_subscriptions {
             let input_model = model.clone();
@@ -685,9 +716,11 @@ impl DmView {
             token_color_picker,
             token_label_color_picker,
             accent_picker,
+            ping_color_picker,
             last_language: pw_i18n::language(),
             grid_input,
             token_size_input,
+            ping_thickness_input,
             property_token: None,
             synced_panel: None,
             _input_subs: subs,
@@ -765,6 +798,7 @@ impl DmView {
             &self.token_color_picker,
             &self.token_label_color_picker,
             &self.accent_picker,
+            &self.ping_color_picker,
         ] {
             inputs.push(picker.read(cx).hex_input().clone());
         }
@@ -798,10 +832,22 @@ impl DmView {
                         app.settings_token_size,
                         &app.document.grid,
                     )),
+                    format!("{:.1}", app.settings_ping_thickness),
                 )
             };
             self.set_input_value(&self.grid_input.clone(), &values.0, window, cx);
             self.set_input_value(&self.token_size_input.clone(), &values.1, window, cx);
+            self.set_input_value(&self.ping_thickness_input.clone(), &values.2, window, cx);
+            let ping = {
+                let model = self.model.read(cx);
+                model
+                    .app
+                    .settings_ping_color
+                    .map(hsla_from_token_color)
+                    .unwrap_or_else(|| cx.theme().primary)
+            };
+            let picker = self.ping_color_picker.clone();
+            picker.update(cx, |state, cx| state.set_value(ping, window, cx));
             let accent = {
                 let model = self.model.read(cx);
                 model
@@ -997,7 +1043,13 @@ impl DmView {
     ///
     /// The map is built and drawn by the product's own crates; this only
     /// performs the bridge the spike measured.
-    pub(crate) fn frame(&mut self, model: &Model, width: u32, height: u32) -> Option<FrameTiming> {
+    pub(crate) fn frame(
+        &mut self,
+        model: &Model,
+        width: u32,
+        height: u32,
+        accent: TokenColor,
+    ) -> Option<FrameTiming> {
         let started = Instant::now();
         let preview = model.app.player_view;
         let (projection, source) = if preview {
@@ -1036,6 +1088,10 @@ impl DmView {
             model.app.token_selection.ids().to_vec()
         })
         .with_pings(pings)
+        .with_ping_style(
+            pw_viewer::Rgba::from(model.app.ping_color(accent)),
+            model.app.ping_thickness(),
+        )
         .with_measure(measure);
         let list = viewer.build(source, &projection);
         let built = started.elapsed();

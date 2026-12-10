@@ -235,6 +235,10 @@ pub struct App {
     pub settings_grid_to_players: bool,
     /// Whether the settings draft measures in metres; off means feet.
     pub settings_measure_metres: bool,
+    /// The settings draft's ping stroke width, in logical pixels.
+    pub settings_ping_thickness: f32,
+    /// The settings draft's ping colour; `None` is the theme's accent.
+    pub settings_ping_color: Option<pw_core::token::TokenColor>,
     /// The stroke in progress, if the mouse is down.
     pub painting: Option<Stroke>,
     /// Where the pointer has reached since the last frame that painted.
@@ -437,6 +441,8 @@ impl App {
         let settings_grid_to_players = document.grid.show_to_players;
         let settings_measure_metres =
             document.grid.measure_unit == pw_core::grid::MeasureUnit::Metres;
+        let settings_ping_thickness = document.ping.thickness();
+        let settings_ping_color = document.ping.color;
         let mut app = Self {
             screen,
             home,
@@ -490,6 +496,8 @@ impl App {
             settings_grid_to_dm,
             settings_grid_to_players,
             settings_measure_metres,
+            settings_ping_thickness,
+            settings_ping_color,
             map_directory: args
                 .image
                 .as_ref()

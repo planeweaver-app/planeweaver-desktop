@@ -187,7 +187,8 @@ impl Render for DmView {
         let hint_width = self.hint_width(&model, window, cx);
         model.update(cx, |model, _| model.hint_width = hint_width);
 
-        let Some(timing) = self.frame(model.read(cx), width, height) else {
+        let accent = super::chrome::token_color_from_hsla(cx.theme().primary);
+        let Some(timing) = self.frame(model.read(cx), width, height, accent) else {
             return div().size_full().bg(rgb(0x101010)).into_any_element();
         };
 

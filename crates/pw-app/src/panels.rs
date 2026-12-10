@@ -218,6 +218,25 @@ impl App {
             self.default_token_size = token_size;
             changed = true;
         }
+        // The ping's appearance is document state; the ping itself is not.
+        // A change repaints a ring that is alive right now, in both
+        // windows, without touching what the players were published.
+        let thickness = self.settings_ping_thickness.clamp(
+            pw_core::ping::PING_MIN_THICKNESS,
+            pw_core::ping::PING_MAX_THICKNESS,
+        );
+        if (self.document.ping.thickness - thickness).abs() > f32::EPSILON
+            || self.document.ping.color != self.settings_ping_color
+        {
+            let at = Hlc::new(self.next_stamp(), 0, [0; 16]);
+            self.document.ping.thickness = thickness;
+            self.document.ping.color = self.settings_ping_color;
+            self.document.touch(at);
+            self.player_document.ping = self.document.ping;
+            self.transient_changed();
+            self.schedule_save();
+            changed = true;
+        }
         self.sync_settings_drafts();
         changed
     }
@@ -473,6 +492,8 @@ impl App {
         self.settings_grid_to_dm = self.document.grid.show_to_dm;
         self.settings_grid_to_players = self.document.grid.show_to_players;
         self.settings_measure_metres = self.document.grid.measure_unit == MeasureUnit::Metres;
+        self.settings_ping_thickness = self.document.ping.thickness();
+        self.settings_ping_color = self.document.ping.color;
     }
 }
 

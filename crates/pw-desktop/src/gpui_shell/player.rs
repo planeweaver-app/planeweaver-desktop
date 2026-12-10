@@ -384,11 +384,16 @@ impl Render for PlayerView {
                     crate::player_projection(&camera, width as f32, height as f32, scale);
                 // Always the players' view: an opaque fog is why this window
                 // exists, and the DM's half-opacity is never shown here.
+                let accent = super::chrome::token_color_from_hsla(cx.theme().primary);
                 let viewer = Viewer::new(ViewOptions {
                     player_view: true,
                     ..Default::default()
                 })
                 .with_pings(pings)
+                .with_ping_style(
+                    pw_viewer::Rgba::from(model.app.ping_color(accent)),
+                    model.app.ping_thickness(),
+                )
                 .with_measure(measure);
                 let list = viewer.build(&model.app.player_document, &projection);
                 let mut assets = model.app.assets();

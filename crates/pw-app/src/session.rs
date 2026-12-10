@@ -204,6 +204,10 @@ pub fn load_session_with_progress(
             // `None` is an older session and keeps the startup fallback.
             document.published_fog = saved.published_fog;
             document.published_tokens = saved.published_tokens;
+            // A ping's mark is transient, but how this map draws one is
+            // saved with it, like its grid: the same map draws the same
+            // ring tomorrow and on another machine.
+            document.ping = saved.ping;
             // The players' view is document state like the fog's
             // resolution: a frame the DM set once should be there
             // tomorrow, not reset to fit.

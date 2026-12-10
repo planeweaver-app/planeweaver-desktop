@@ -967,6 +967,79 @@ impl DmView {
             cx,
         ));
 
+        // Ping: the transient mark's ring. Its appearance is saved with the
+        // map; the ping itself never is.
+        let (ping_thickness, ping_is_accent) = {
+            let model = model.read(cx);
+            (
+                model.app.settings_ping_thickness,
+                model.app.settings_ping_color.is_none(),
+            )
+        };
+        let model_for_accent = model.clone();
+        let picker_for_accent = self.ping_color_picker.clone();
+        let accent_button = Button::new("pw-ping-accent")
+            .ghost()
+            .h(px(30.0))
+            .disabled(ping_is_accent)
+            .icon(
+                Icon::default()
+                    .path("icons/rotate-ccw.svg")
+                    .w(px(13.0))
+                    .h(px(13.0))
+                    .text_color(cx.theme().muted_foreground),
+            )
+            .label(pw_i18n::t("settings.ping.accent"))
+            .tooltip(pw_i18n::t("settings.ping.accent.tooltip"))
+            .accessibility_label(pw_i18n::t("settings.ping.accent.label"))
+            .on_click(move |_, window, cx| {
+                model_for_accent.update(cx, |model, cx| {
+                    model.app.settings_ping_color = None;
+                    cx.notify();
+                });
+                let accent = cx.theme().primary;
+                picker_for_accent.update(cx, |state, cx| state.set_value(accent, window, cx));
+            });
+        body = body.child(panel_section(
+            pw_i18n::t("settings.ping.title"),
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(8.0))
+                .child(panel_field(
+                    pw_i18n::t("settings.ping.thickness"),
+                    Input::new(&self.ping_thickness_input).into_any_element(),
+                    Some(pw_i18n::t_args(
+                        "settings.ping.thickness.hint",
+                        &[
+                            ("value", &format!("{ping_thickness:.1}")),
+                            ("min", &pw_core::ping::PING_MIN_THICKNESS.to_string()),
+                            ("max", &pw_core::ping::PING_MAX_THICKNESS.to_string()),
+                        ],
+                    )),
+                    cx,
+                ))
+                .child(panel_field(
+                    pw_i18n::t("settings.ping.color"),
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.0))
+                        .child(
+                            ColorPicker::new(&self.ping_color_picker)
+                                .w(px(36.0))
+                                .accessibility_label(pw_i18n::t("settings.ping.color.label"))
+                                .into_any_element(),
+                        )
+                        .child(accent_button)
+                        .into_any_element(),
+                    Some(pw_i18n::t("settings.ping.color.hint").to_string()),
+                    cx,
+                ))
+                .into_any_element(),
+            cx,
+        ));
+
         // Fog resolution: three equal segments, the current one in primary.
         let mut presets = div().flex().gap(px(6.0)).w_full();
         for preset in FogPreset::ALL {
@@ -1116,6 +1189,8 @@ impl DmView {
         let model_for_reset = model.clone();
         let grid_input = self.grid_input.clone();
         let token_input = self.token_size_input.clone();
+        let thickness_input = self.ping_thickness_input.clone();
+        let ping_picker = self.ping_color_picker.clone();
         let reset = Button::new("pw-settings-reset")
             .ghost()
             .w(px(110.0))
@@ -1123,7 +1198,7 @@ impl DmView {
             .tooltip(pw_i18n::t("settings.reset.tooltip"))
             .accessibility_label(pw_i18n::t("settings.reset.label"))
             .on_click(move |_, window, cx| {
-                let (grid, token) = model_for_reset.update(cx, |model, cx| {
+                let (grid, token, thickness, ping) = model_for_reset.update(cx, |model, cx| {
                     model.app.reset_settings_drafts();
                     cx.notify();
                     (
@@ -1132,10 +1207,18 @@ impl DmView {
                             model.app.settings_token_size,
                             &model.app.document.grid,
                         )),
+                        format!("{:.1}", model.app.settings_ping_thickness),
+                        model
+                            .app
+                            .settings_ping_color
+                            .map(hsla_from_token_color)
+                            .unwrap_or_else(|| cx.theme().primary),
                     )
                 });
                 grid_input.update(cx, |state, cx| state.set_value(&grid, window, cx));
                 token_input.update(cx, |state, cx| state.set_value(&token, window, cx));
+                thickness_input.update(cx, |state, cx| state.set_value(&thickness, window, cx));
+                ping_picker.update(cx, |state, cx| state.set_value(ping, window, cx));
             })
             .into_any_element();
         div()
@@ -1388,6 +1471,7 @@ impl DmView {
 pub(crate) enum SettingsField {
     Grid,
     TokenSize,
+    PingThickness,
 }
 
 impl Model {
@@ -1406,6 +1490,14 @@ impl Model {
                     // it has always placed new tokens with.
                     self.app.settings_token_size =
                         TokenSize::from_cells(value).diameter(&self.app.document.grid);
+                }
+            }
+            SettingsField::PingThickness => {
+                if let Ok(value) = text.parse::<f32>() {
+                    self.app.settings_ping_thickness = value.clamp(
+                        pw_core::ping::PING_MIN_THICKNESS,
+                        pw_core::ping::PING_MAX_THICKNESS,
+                    );
                 }
             }
         }

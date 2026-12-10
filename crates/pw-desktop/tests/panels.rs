@@ -272,6 +272,65 @@ fn resetting_the_settings_drafts_changes_nothing_saved() {
 }
 
 #[test]
+fn ping_appearance_survives_a_restart_and_a_ping_itself_does_not() {
+    use pw_core::ping::PingStyle;
+    use pw_core::token::TokenColor;
+
+    let directory = TempDir::new("ping-settings-restart");
+    let map = directory.path().join("map.png");
+    write_image(&map, 700, 700, 120);
+
+    let mut app = App::new(args(Some(map.clone())));
+    assert_eq!(
+        app.document.ping,
+        PingStyle::default(),
+        "a map starts on the tuned ring with the theme accent"
+    );
+    assert_eq!(app.ping_style().thickness(), 2.0);
+    assert_eq!(
+        app.ping_color(TokenColor::new(9, 8, 7)),
+        TokenColor::new(9, 8, 7)
+    );
+
+    app.settings_ping_thickness = 5.5;
+    app.settings_ping_color = Some(TokenColor::new(10, 20, 30));
+    assert!(app.apply_settings());
+    assert_eq!(app.document.ping.thickness(), 5.5);
+    assert_eq!(app.document.ping.color, Some(TokenColor::new(10, 20, 30)));
+    assert_eq!(
+        app.ping_color(TokenColor::WHITE),
+        TokenColor::new(10, 20, 30)
+    );
+
+    let ping = app.ping(Point::new(350.0, 350.0));
+    assert!(ping);
+    let ping_id = app.pings(std::time::Instant::now())[0].id.to_string();
+    app.save_session();
+    drop(app);
+
+    let reopened = App::new(args(Some(map)));
+    assert_eq!(
+        reopened.document.ping.thickness(),
+        5.5,
+        "the chosen thickness came back with the session"
+    );
+    assert_eq!(
+        reopened.document.ping.color,
+        Some(TokenColor::new(10, 20, 30)),
+        "the chosen colour came back with the session"
+    );
+    assert!(
+        reopened.pings(std::time::Instant::now()).is_empty(),
+        "the ping itself did not"
+    );
+    let text = serde_json::to_string(&reopened.document).expect("the document serialises");
+    assert!(
+        !text.contains(&ping_id),
+        "the saved document carries no ping id"
+    );
+}
+
+#[test]
 fn a_grid_and_fog_migration_survive_a_restart() {
     let directory = TempDir::new("settings-restart");
     let map = directory.path().join("map.png");

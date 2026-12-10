@@ -13,6 +13,23 @@ pub use pw_core::ping::Ping;
 use pw_core::Point;
 
 impl App {
+    /// How this map draws a ping: stroke width and colour.
+    pub fn ping_style(&self) -> pw_core::ping::PingStyle {
+        self.document.ping
+    }
+
+    /// The ping ring's stroke width in logical screen pixels.
+    pub fn ping_thickness(&self) -> f32 {
+        self.document.ping.thickness()
+    }
+
+    /// The colour a ping is drawn in, given the theme's accent.
+    ///
+    /// A colour chosen in Settings wins; `None` follows the theme, so a
+    /// light deck and a dark deck each get an accent that reads on it.
+    pub fn ping_color(&self, accent: pw_core::token::TokenColor) -> pw_core::token::TokenColor {
+        self.document.ping.color_or(accent)
+    }
     /// Record that transient view state changed, so the players' window
     /// redraws without a document revision.
     pub(crate) fn transient_changed(&mut self) {
