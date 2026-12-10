@@ -362,6 +362,31 @@ fn the_settings_footer_holds_apply_and_reset() {
 }
 
 #[test]
+fn the_measure_card_holds_line_circle_and_its_own_cone_row() {
+    // The measured layout is 216 points: 2*6 card padding and a 6 point gap.
+    // Line and Circle share the first row (99 each) and Cone takes the full
+    // 204 beneath them. A mode tile spends 15 icon + 8 gap + 2*10 padding =
+    // 43 before its word; the cone's label is the button's 14 point text.
+    row(
+        "measure Line/Circle row",
+        216.0,
+        11.0,
+        REGULAR,
+        43.0,
+        18.0,
+        |language| {
+            vec![
+                t_for(language, "chrome.measure.line").to_string(),
+                t_for(language, "chrome.measure.circle").to_string(),
+            ]
+        },
+    );
+    line("measure Cone row", 161.0, 14.0, REGULAR, |language| {
+        vec![t_for(language, "chrome.measure.cone").to_string()]
+    });
+}
+
+#[test]
 fn the_brush_card_holds_its_shape_pair_and_actions() {
     // RAIL_EXPANDED_WIDTH 216: 2*6 padding + 6 gap + two tiles at 44 chrome.
     row(
@@ -558,6 +583,9 @@ fn every_fit_case_names_a_real_key() {
         "home.note.details.characters",
         "settings.apply",
         "settings.reset",
+        "chrome.measure.line",
+        "chrome.measure.circle",
+        "chrome.measure.cone",
         "chrome.measure.share.button",
         "chrome.brush.shape.circle",
         "chrome.brush.shape.square",
