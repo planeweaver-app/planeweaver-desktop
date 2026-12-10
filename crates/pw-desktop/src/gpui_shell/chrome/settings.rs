@@ -968,7 +968,8 @@ impl DmView {
         ));
 
         // Ping: the transient mark's ring. Its appearance is saved with the
-        // map; the ping itself never is.
+        // map; the ping itself never is. The number is the ring's final
+        // radius, so the default is the tuned 38 px reach.
         let (ping_thickness, ping_is_accent) = {
             let model = model.read(cx);
             (
@@ -1013,8 +1014,8 @@ impl DmView {
                         "settings.ping.thickness.hint",
                         &[
                             ("value", &format!("{ping_thickness:.1}")),
-                            ("min", &pw_core::ping::PING_MIN_THICKNESS.to_string()),
-                            ("max", &pw_core::ping::PING_MAX_THICKNESS.to_string()),
+                            ("min", &pw_core::ping::PING_MIN_RADIUS.to_string()),
+                            ("max", &pw_core::ping::PING_MAX_RADIUS.to_string()),
                         ],
                     )),
                     cx,
@@ -1495,8 +1496,8 @@ impl Model {
             SettingsField::PingThickness => {
                 if let Ok(value) = text.parse::<f32>() {
                     self.app.settings_ping_thickness = value.clamp(
-                        pw_core::ping::PING_MIN_THICKNESS,
-                        pw_core::ping::PING_MAX_THICKNESS,
+                        pw_core::ping::PING_MIN_RADIUS,
+                        pw_core::ping::PING_MAX_RADIUS,
                     );
                 }
             }

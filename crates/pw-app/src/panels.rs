@@ -220,10 +220,11 @@ impl App {
         }
         // The ping's appearance is document state; the ping itself is not.
         // A change repaints a ring that is alive right now, in both
-        // windows, without touching what the players were published.
+        // windows, without touching what the players were published. The
+        // number is the ring's final radius, the reach it grows to.
         let thickness = self.settings_ping_thickness.clamp(
-            pw_core::ping::PING_MIN_THICKNESS,
-            pw_core::ping::PING_MAX_THICKNESS,
+            pw_core::ping::PING_MIN_RADIUS,
+            pw_core::ping::PING_MAX_RADIUS,
         );
         if (self.document.ping.thickness - thickness).abs() > f32::EPSILON
             || self.document.ping.color != self.settings_ping_color

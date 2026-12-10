@@ -284,23 +284,31 @@ fn ping_appearance_survives_a_restart_and_a_ping_itself_does_not() {
     assert_eq!(
         app.document.ping,
         PingStyle::default(),
-        "a map starts on the tuned ring with the theme accent"
+        "a map starts on the tuned ring in the original red"
     );
-    assert_eq!(app.ping_style().thickness(), 2.0);
+    assert_eq!(app.ping_style().thickness(), 38.0);
     assert_eq!(
         app.ping_color(TokenColor::new(9, 8, 7)),
-        TokenColor::new(9, 8, 7)
+        TokenColor::RED,
+        "the original red is the default"
     );
 
-    app.settings_ping_thickness = 5.5;
+    app.settings_ping_thickness = 60.0;
     app.settings_ping_color = Some(TokenColor::new(10, 20, 30));
     assert!(app.apply_settings());
-    assert_eq!(app.document.ping.thickness(), 5.5);
+    assert_eq!(app.document.ping.thickness(), 60.0);
     assert_eq!(app.document.ping.color, Some(TokenColor::new(10, 20, 30)));
     assert_eq!(
         app.ping_color(TokenColor::WHITE),
         TokenColor::new(10, 20, 30)
     );
+
+    // The theme accent is a choice, not the default.
+    app.settings_ping_color = None;
+    assert!(app.apply_settings());
+    assert_eq!(app.ping_color(TokenColor::WHITE), TokenColor::WHITE);
+    app.settings_ping_color = Some(TokenColor::new(10, 20, 30));
+    assert!(app.apply_settings());
 
     let ping = app.ping(Point::new(350.0, 350.0));
     assert!(ping);
@@ -311,7 +319,7 @@ fn ping_appearance_survives_a_restart_and_a_ping_itself_does_not() {
     let reopened = App::new(args(Some(map)));
     assert_eq!(
         reopened.document.ping.thickness(),
-        5.5,
+        60.0,
         "the chosen thickness came back with the session"
     );
     assert_eq!(

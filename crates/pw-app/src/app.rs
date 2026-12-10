@@ -235,7 +235,7 @@ pub struct App {
     pub settings_grid_to_players: bool,
     /// Whether the settings draft measures in metres; off means feet.
     pub settings_measure_metres: bool,
-    /// The settings draft's ping stroke width, in logical pixels.
+    /// The settings draft's ping final radius, in logical pixels.
     pub settings_ping_thickness: f32,
     /// The settings draft's ping colour; `None` is the theme's accent.
     pub settings_ping_color: Option<pw_core::token::TokenColor>,
