@@ -1,6 +1,7 @@
 //! The DM's window: the view state, the inputs it owns and its frame.
 
 use super::*;
+use gpui_kit::base::text::TextViewState;
 
 // ---------------------------------------------------------------------------
 // The DM's window
@@ -116,6 +117,12 @@ pub(crate) struct DmView {
     pub(crate) note_details_open: bool,
     /// Whether the floating note window fills the app window.
     pub(crate) note_maximized: bool,
+    /// Whether the note window's outline column is showing.
+    pub(crate) note_outline_open: bool,
+    /// The reader's parsed Markdown, kept so the outline can scroll it.
+    pub(crate) note_reader_state: Option<Entity<TextViewState>>,
+    /// The note id and render source that state was parsed from.
+    pub(crate) note_reader_key: Option<(uuid::Uuid, String)>,
     /// The typed amount the Combat section's damage, heal and rest controls
     /// use. It is editor state, not saved in the character file.
     pub(crate) character_amount: String,
@@ -695,6 +702,9 @@ impl DmView {
             note_autosave_stopped: false,
             note_details_open: false,
             note_maximized: false,
+            note_outline_open: true,
+            note_reader_state: None,
+            note_reader_key: None,
             character_amount: String::new(),
             map_epoch,
             label_input,

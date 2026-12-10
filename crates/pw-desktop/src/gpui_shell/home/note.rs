@@ -9,7 +9,7 @@
 //! highlighting.
 
 use super::*;
-use gpui_kit::base::text::TextView;
+use gpui_kit::base::text::{TextView, TextViewState};
 
 /// One toolbar command. Each is one atomic edit through the textarea.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -72,6 +72,13 @@ impl DmView {
         };
         let close_model = self.model.clone();
         let close_label = pw_i18n::t("home.note.window.close");
+        let headings = self
+            .model
+            .read(cx)
+            .app
+            .home()
+            .map(HomeState::note_headings)
+            .unwrap_or_default();
         let title_bar = div()
             .h(px(40.0))
             .flex_shrink_0()
@@ -98,6 +105,37 @@ impl DmView {
                     .truncate()
                     .child(title),
             )
+            .child({
+                let view = view.clone();
+                let outline_label = pw_i18n::t("home.note.outline.title");
+                let mut toggle = Button::new("pw-note-window-contents")
+                    .ghost()
+                    .w(px(28.0))
+                    .h(px(28.0))
+                    .icon(
+                        Icon::default()
+                            .path("icons/table-of-contents.svg")
+                            .w(px(15.0))
+                            .h(px(15.0))
+                            .text_color(if self.note_outline_open {
+                                cx.theme().primary
+                            } else {
+                                cx.theme().muted_foreground
+                            }),
+                    )
+                    .tooltip(outline_label)
+                    .accessibility_label(outline_label)
+                    .on_click(move |_, _, cx| {
+                        view.update(cx, |view, cx| {
+                            view.note_outline_open = !view.note_outline_open;
+                            cx.notify();
+                        });
+                    });
+                if headings.is_empty() {
+                    toggle = toggle.disabled(true);
+                }
+                toggle
+            })
             .child(
                 Button::new("pw-note-window-maximize")
                     .ghost()
@@ -144,8 +182,154 @@ impl DmView {
             .border_color(theme.border)
             .shadow_lg()
             .child(title_bar)
-            .child(self.home_note_surface(window, cx))
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_h_0()
+                    .child(if self.note_outline_open && !headings.is_empty() {
+                        self.note_outline(&headings, cx)
+                    } else {
+                        div().into_any_element()
+                    })
+                    .child(self.home_note_surface(window, cx)),
+            )
             .into_any_element()
+    }
+
+    /// The note's headings as a column, in read and edit mode.
+    ///
+    /// A row is the heading's text at 12 px, indented by its rank; pressing it
+    /// scrolls the reader to the heading, or puts the editor's caret on the
+    /// heading's line and focuses the body. Headings come from the index, so
+    /// while the editor is typing the list is at most one autosave behind.
+    fn note_outline(
+        &self,
+        headings: &[pw_store::notes::Heading],
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let theme = cx.theme().clone();
+        let hover_bg = theme.muted;
+        let view = cx.entity();
+        let mut column = div()
+            .id("pw-note-outline")
+            .w(px(180.0))
+            .h_full()
+            .flex_shrink_0()
+            .flex()
+            .flex_col()
+            .gap(px(1.0))
+            .py(px(8.0))
+            .px(px(6.0))
+            .border_r_1()
+            .border_color(theme.border)
+            .overflow_y_scroll()
+            .role(gpui_kit::Role::List)
+            .aria_label(pw_i18n::t("home.note.outline.title"))
+            .child(
+                div()
+                    .px(px(6.0))
+                    .pb(px(4.0))
+                    .text_size(px(11.0))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(theme.muted_foreground)
+                    .child(pw_i18n::t("home.note.outline.title")),
+            );
+        for (index, heading) in headings.iter().enumerate() {
+            let Some(line) = heading.line else {
+                continue;
+            };
+            let indent = f32::from(heading.depth.saturating_sub(1)) * 10.0;
+            let label = heading.text.clone();
+            let row_view = view.clone();
+            column = column.child(
+                div()
+                    .id(("pw-note-outline-row", index))
+                    .h(px(26.0))
+                    .flex_shrink_0()
+                    .flex()
+                    .items_center()
+                    .pl(px(6.0 + indent))
+                    .pr(px(4.0))
+                    .rounded(px(5.0))
+                    .cursor_pointer()
+                    .hover(move |row| row.bg(hover_bg))
+                    .role(gpui_kit::Role::ListItem)
+                    .child(
+                        div()
+                            .text_size(px(12.0))
+                            .text_color(if heading.depth == 1 {
+                                theme.foreground
+                            } else {
+                                theme.muted_foreground
+                            })
+                            .truncate()
+                            .child(label),
+                    )
+                    .on_click(move |_, window, cx| {
+                        row_view.update(cx, |view, cx| {
+                            view.note_jump_to_line(line, window, cx);
+                        });
+                    }),
+            );
+        }
+        column.into_any_element()
+    }
+
+    /// Scroll the note to a body line.
+    ///
+    /// The reader is scrolled through its parsed text, so the line's start
+    /// offset is computed on the render source (rewrites never add or remove
+    /// line breaks). The editor gets the caret on the line and its own scroll
+    /// set from the display row the line wraps into.
+    fn note_jump_to_line(&mut self, line: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let mode = self
+            .model
+            .read(cx)
+            .app
+            .home()
+            .and_then(HomeState::note)
+            .map(|note| note.mode);
+        match mode {
+            Some(NoteMode::Reader) => {
+                let Some((_, source)) = self.note_reader_key.as_ref() else {
+                    return;
+                };
+                let Some(offset) = line_start_offset(source, line) else {
+                    return;
+                };
+                if let Some(state) = self.note_reader_state.clone() {
+                    state.update(cx, |state, cx| {
+                        let _ = state.reveal_range(offset..offset, cx);
+                    });
+                }
+            }
+            Some(NoteMode::Editor) => {
+                let body = self
+                    .model
+                    .read(cx)
+                    .app
+                    .home()
+                    .and_then(HomeState::note)
+                    .map(|note| note.note.body.clone())
+                    .unwrap_or_default();
+                let Some(offset) = line_start_offset(&body, line) else {
+                    return;
+                };
+                let input = self.note_body_input.clone();
+                input.update(cx, |state, cx| {
+                    state.set_selected_range(offset..offset, cx);
+                    let row = state
+                        .display_map()
+                        .buffer_line_to_display_row(line.saturating_sub(1));
+                    if let Some(height) = state.line_height() {
+                        state.set_scroll_y_f64(-(row as f64) * f64::from(f32::from(height)), cx);
+                    }
+                    state.focus(window, cx);
+                });
+            }
+            None => {}
+        }
     }
 
     /// The note card: the reader or the editor.
@@ -169,11 +353,29 @@ impl DmView {
             self.note_autosave_stopped = false;
             self.note_details_open =
                 std::env::var("PLANEWEAVER_GPUI_NOTE_DETAILS").as_deref() == Ok("1");
+            self.note_outline_open = true;
             self.set_input_value(&self.note_title_input, &open.note.title, window, cx);
             self.set_input_value(&self.note_tags_input, &open.tags_text(), window, cx);
             let body = open.note.body.clone();
             let input = self.note_body_input.clone();
             input.update(cx, |state, cx| state.set_value(body, window, cx));
+        }
+        if open.mode == NoteMode::Reader {
+            // The outline scrolls the reader, so the parsed view is an entity
+            // this view owns rather than one `TextView::markdown` creates and
+            // drops inside the frame.
+            let source = self
+                .model
+                .read(cx)
+                .app
+                .home()
+                .map(HomeState::note_render_source)
+                .unwrap_or_default();
+            let key = (open.note.id, source.clone());
+            if self.note_reader_key.as_ref() != Some(&key) {
+                self.note_reader_state = Some(cx.new(|cx| TextViewState::markdown(&source, cx)));
+                self.note_reader_key = Some(key);
+            }
         }
         let card = match open.mode {
             NoteMode::Reader => self.note_reader(&open, cx),
@@ -302,19 +504,16 @@ impl DmView {
             );
         }
 
-        let source = self
-            .model
-            .read(cx)
-            .app
-            .home()
-            .map(HomeState::note_render_source)
-            .unwrap_or_default();
         let link_model = self.model.clone();
-        let body = TextView::markdown(format!("pw-note-reader-{}", open.note.id), source)
-            .scrollable(true)
-            .on_link_click(move |url, _, _, cx| {
-                route_note_link(&link_model, url.as_str(), cx);
-            });
+        let Some(reader_state) = self.note_reader_state.clone() else {
+            return div().into_any_element();
+        };
+        let body =
+            TextView::new(&reader_state)
+                .scrollable(true)
+                .on_link_click(move |url, _, _, cx| {
+                    route_note_link(&link_model, url.as_str(), cx);
+                });
         children.push(
             div()
                 .flex_1()
@@ -1038,6 +1237,30 @@ pub(super) fn note_updated(path: &std::path::Path) -> String {
     format!("{year:04}-{month:02}-{day:02}")
 }
 
+/// The byte offset where a 1-based line starts.
+///
+/// A heading's `line` is 1-based and refers to the body; the reader's render
+/// source keeps the body's line breaks (references are rewritten inside a
+/// line), so the same line number addresses both.
+fn line_start_offset(text: &str, line: usize) -> Option<usize> {
+    if line == 0 {
+        return None;
+    }
+    if line == 1 {
+        return Some(0);
+    }
+    let mut seen = 1usize;
+    for (index, character) in text.char_indices() {
+        if character == '\n' {
+            seen += 1;
+            if seen == line {
+                return Some(index + 1);
+            }
+        }
+    }
+    None
+}
+
 /// The floating note window's rectangle inside an app window.
 ///
 /// It is 760 x 520, centred, with at least 48 px of the app window visible
@@ -1071,6 +1294,19 @@ fn civil_from_days(days: i64) -> (i64, u32, u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[::core::prelude::v1::test]
+    fn a_heading_line_is_found_in_the_body_and_the_render_source() {
+        let text = "# One\n\nText\n\n## Two\n\nMore\n";
+        assert_eq!(line_start_offset(text, 1), Some(0));
+        assert_eq!(line_start_offset(text, 2), Some(6));
+        assert_eq!(line_start_offset(text, 5), Some(13));
+        assert_eq!(line_start_offset(text, 7), Some(21));
+        // The trailing newline opens an empty eighth line at the end.
+        assert_eq!(line_start_offset(text, 8), Some(26));
+        assert_eq!(line_start_offset(text, 0), None);
+        assert_eq!(line_start_offset("", 1), Some(0));
+    }
 
     #[::core::prelude::v1::test]
     fn the_floating_window_fits_the_minimum_and_the_design_window() {

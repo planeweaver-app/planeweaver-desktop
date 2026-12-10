@@ -288,6 +288,17 @@ impl HomeState {
         self.note_index.as_ref()?.note(open.note.id)
     }
 
+    /// The open note's headings, for the outline.
+    ///
+    /// They come from the index, which is rebuilt after every save, so while
+    /// the editor is typing the outline is at most one autosave behind; the
+    /// reader is always exact.
+    pub fn note_headings(&self) -> Vec<pw_store::notes::Heading> {
+        self.note_entry()
+            .map(|entry| entry.headings.clone())
+            .unwrap_or_default()
+    }
+
     /// The reader's render source for the open note.
     pub fn note_render_source(&self) -> String {
         let Some(open) = self.open_note.as_ref() else {
@@ -760,6 +771,22 @@ mod tests {
                 .unwrap()
                 .contains("before quitting")
         );
+    }
+
+    #[test]
+    fn the_outline_lists_the_open_notes_headings_with_their_lines() {
+        let (mut app, temp) = home("outline");
+        write_note(&temp, "Keep.md", "# Keep\n\nText\n\n## The gate\n\nMore\n");
+        refresh(&mut app);
+        app.home_open_note(0).unwrap();
+        let headings = app.home().unwrap().note_headings();
+        assert_eq!(headings.len(), 2);
+        assert_eq!(headings[0].text, "Keep");
+        assert_eq!(headings[1].text, "The gate");
+        assert_eq!(headings[1].depth, 2);
+        assert!(headings[1].line.is_some(), "a heading carries its line");
+        app.home_close_note();
+        assert!(app.home().unwrap().note_headings().is_empty());
     }
 
     #[test]

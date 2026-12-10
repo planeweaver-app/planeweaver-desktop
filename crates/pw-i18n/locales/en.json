@@ -932,6 +932,7 @@
     "home.note.toolbar.task": "Checklist",
     "home.note.toolbar.quote": "Quote",
     "home.note.toolbar.block": "Code block",
+    "home.note.outline.title": "Contents",
     "home.note.window.maximize": "Maximize",
     "home.note.window.restore": "Restore",
     "home.note.window.close": "Close the note",
