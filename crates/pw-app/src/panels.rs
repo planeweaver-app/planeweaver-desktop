@@ -256,6 +256,8 @@ impl App {
         self.media_open = false;
         self.notes_open = false;
         self.stop_presentation();
+        self.media_close_viewer();
+        self.media_delete = None;
         self.library_error = None;
         self.refresh_library();
         // Start where the DM already is: the map they are looking at is
@@ -292,6 +294,8 @@ impl App {
         self.media_open = false;
         self.notes_open = false;
         self.stop_presentation();
+        self.media_close_viewer();
+        self.media_delete = None;
         self.scan_token_images();
         self.ensure_selected_token();
         if self.token_selection.is_empty() {
@@ -317,6 +321,8 @@ impl App {
         self.media_open = false;
         self.notes_open = false;
         self.stop_presentation();
+        self.media_close_viewer();
+        self.media_delete = None;
         // Settings is a right-hand sheet on the map, so the Share popover
         // stays open beside it. Tokens is another side sheet and is closed
         // above; the two sheets never share the column.
@@ -340,6 +346,8 @@ impl App {
         self.media_open = false;
         self.notes_open = false;
         self.stop_presentation();
+        self.media_close_viewer();
+        self.media_delete = None;
         self.share.open = false;
         self.settings_notice = None;
         self.settings_error = None;
@@ -485,6 +493,8 @@ impl App {
         self.notes_panel.moving = None;
         self.notes_panel.new_folder = None;
         self.stop_presentation();
+        self.media_close_viewer();
+        self.media_delete = None;
         self.library_error = None;
     }
 

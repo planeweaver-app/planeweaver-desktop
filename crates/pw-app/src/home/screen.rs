@@ -158,6 +158,8 @@ impl App {
         if !self.home_close_note() {
             return;
         }
+        self.media_close_viewer();
+        self.media_delete = None;
         if let Some(home) = self.home.as_mut() {
             home.close_campaign();
             home.notice = None;
@@ -463,6 +465,12 @@ impl App {
 
     /// Show one of the open campaign's collections.
     pub fn home_set_section(&mut self, section: HomeSection) {
+        if section != HomeSection::Media {
+            // Leaving the Media tab leaves its viewer: the player is a part
+            // of that surface, not a window that follows the DM around.
+            self.media_close_viewer();
+            self.media_delete = None;
+        }
         if let Some(home) = self.home.as_mut() {
             home.set_section(section);
         }
@@ -1405,9 +1413,17 @@ impl App {
                     .unwrap_or(0);
                 self.home_open_rename(index);
             }
-            // Delete the selected map card, never a file behind a menu.
+            // Delete the selected map card, never a file behind a menu. On
+            // the Media tab it asks to delete the selected media item.
             Key::Delete if focus == HomeFocus::Cards => {
-                if let Some(row) = self
+                if section == HomeSection::Media {
+                    if let Some(row) = self.home_media_selected_row() {
+                        let relative = row.path().to_string();
+                        if matches!(row, crate::MediaRow::Item { .. }) {
+                            self.media_request_delete(&relative);
+                        }
+                    }
+                } else if let Some(row) = self
                     .home
                     .as_ref()
                     .and_then(|home| home.rows.get(home.selection).copied())

@@ -18,7 +18,11 @@ impl DmView {
     /// The key is the item's own path; `None` remembers a file that will not
     /// decode, so the frame does not try it again.
     pub(crate) fn media_thumb(&mut self, entry: &MediaEntry, cx: &App) -> Option<Arc<RenderImage>> {
-        if let Some(cached) = self.media_thumbs.get(&entry.path) {
+        // The key carries the file's size and stamp, not just its path: a
+        // deleted item that a different file re-uses must not inherit the
+        // old picture, and a replaced file must decode again.
+        let key = (entry.path.clone(), entry.size, entry.modified);
+        if let Some(cached) = self.media_thumbs.get(&key) {
             return cached.clone();
         }
         let thumbnail = {
@@ -29,7 +33,7 @@ impl DmView {
             store.thumbnail(entry, library.thumbnails()).ok()
         };
         let image = thumbnail.and_then(|thumbnail| decode_preview(&thumbnail.path));
-        self.media_thumbs.insert(entry.path.clone(), image.clone());
+        self.media_thumbs.insert(key, image.clone());
         image
     }
 
@@ -113,6 +117,12 @@ impl DmView {
                     cx,
                 ));
             }
+            // The item's own actions stay above the list, so Delete and Open
+            // are reachable at 1000 × 620 without scrolling the sheet.
+            let selected_entry = model.read(cx).app.media.selected_entry().cloned();
+            if let Some(entry) = &selected_entry {
+                body = body.child(self.media_selected_section(entry, model, cx));
+            }
 
             let mut list = div().flex().flex_col().gap(px(2.0));
             if rows.is_empty() {
@@ -138,6 +148,10 @@ impl DmView {
                 list.into_any_element(),
                 cx,
             ));
+            let trash = model.read(cx).app.media_trash();
+            if !trash.is_empty() {
+                body = body.child(self.media_trash_section(&trash, model, cx));
+            }
         }
 
         let mut footer = Vec::new();
@@ -413,6 +427,146 @@ impl DmView {
             .into_any_element()
     }
 
+    /// The selected item's own actions: open it in the app, or move it to
+    /// the campaign's trash. The destructive action is a ghost whose icon
+    /// takes the theme's danger, and the line under it says where the item
+    /// goes; Present keeps its own place in the sheet's foot.
+    fn media_selected_section(
+        &self,
+        entry: &MediaEntry,
+        model: &Entity<Model>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let open_model = model.clone();
+        let relative = entry.relative_path();
+        let name = entry.name.clone();
+        let open_label = pw_i18n::t_args("media.open.label", &[("name", &name)]);
+        let open = Button::new("pw-media-open-viewer")
+            .outline()
+            .h(px(30.0))
+            .icon(
+                Icon::default()
+                    .path("icons/play.svg")
+                    .w(px(14.0))
+                    .h(px(14.0)),
+            )
+            .label(pw_i18n::t("media.open"))
+            .tooltip(pw_i18n::t("media.open.tooltip"))
+            .accessibility_label(open_label)
+            .on_click(move |_, _, cx| {
+                let relative = relative.clone();
+                open_model.update(cx, |model, cx| {
+                    let _ = model.app.media_open_viewer(&relative);
+                    cx.notify();
+                });
+            });
+        let delete_model = model.clone();
+        let delete_relative = entry.relative_path();
+        let delete_name = entry.name.clone();
+        let delete_label = pw_i18n::t_args("media.delete.label", &[("name", &delete_name)]);
+        let delete = Button::new("pw-media-delete")
+            .ghost()
+            .h(px(30.0))
+            .icon(
+                Icon::default()
+                    .path("icons/trash.svg")
+                    .w(px(14.0))
+                    .h(px(14.0))
+                    .text_color(cx.theme().danger),
+            )
+            .label(pw_i18n::t("media.delete"))
+            .tooltip(pw_i18n::t("media.delete.tooltip"))
+            .accessibility_label(delete_label)
+            .on_click(move |_, _, cx| {
+                let relative = delete_relative.clone();
+                delete_model.update(cx, |model, cx| {
+                    model.app.media_request_delete(&relative);
+                    cx.notify();
+                });
+            });
+        panel_section(
+            pw_i18n::t("media.selected"),
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(6.0))
+                .child(
+                    div()
+                        .text_size(px(13.0))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(cx.theme().foreground)
+                        .truncate()
+                        .child(
+                            entry
+                                .relative_path()
+                                .rsplit('/')
+                                .next()
+                                .unwrap_or(&entry.name)
+                                .to_string(),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.0))
+                        .child(open)
+                        .child(delete),
+                )
+                .child(panel_hint(pw_i18n::t("media.delete.reason"), cx))
+                .into_any_element(),
+            cx,
+        )
+    }
+
+    /// The campaign's media trash, with a Restore for every item.
+    fn media_trash_section(
+        &self,
+        trash: &[crate::MediaTrashEntry],
+        model: &Entity<Model>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let mut list = div().flex().flex_col().gap(px(2.0));
+        for (index, entry) in trash.iter().enumerate() {
+            let restore_model = model.clone();
+            let id = entry.id.clone();
+            let label = pw_i18n::t_args("library.trash.row", &[("name", &entry.name)]);
+            let restore_label = pw_i18n::t_args("library.restore.label", &[("name", &entry.name)]);
+            list = list.child(
+                ListItem::new(("pw-media-trash", index))
+                    .min_h(px(32.0))
+                    .accessibility_label(label)
+                    .child(
+                        div()
+                            .text_size(px(13.0))
+                            .text_color(cx.theme().foreground)
+                            .child(entry.name.clone()),
+                    )
+                    .suffix(move |_, _| {
+                        let restore_model = restore_model.clone();
+                        let id = id.clone();
+                        Button::new(("pw-media-restore", index))
+                            .ghost()
+                            .child(chrome_text(pw_i18n::t("library.restore")))
+                            .accessibility_label(restore_label.clone())
+                            .on_click(move |_, _, cx| {
+                                let id = id.clone();
+                                restore_model.update(cx, |model, cx| {
+                                    let _ = model.app.media_restore(&id);
+                                    cx.notify();
+                                });
+                            })
+                            .into_any_element()
+                    }),
+            );
+        }
+        panel_section(
+            pw_i18n::t("library.recently_deleted"),
+            list.into_any_element(),
+            cx,
+        )
+    }
+
     /// One row: a folder, or an item with its thumbnail.
     fn media_panel_row(
         &mut self,
@@ -424,6 +578,10 @@ impl DmView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let select_model = model.clone();
+        let open_relative = match row {
+            MediaRow::Item { relative, .. } => Some(relative.clone()),
+            MediaRow::Folder { .. } => None,
+        };
         let is_folder = matches!(row, MediaRow::Folder { .. });
         let (label, meta, accessible) = match row {
             MediaRow::Folder { path, .. } => (
@@ -523,7 +681,9 @@ impl DmView {
                             model.app.media_enter_folder(&name);
                         }
                     } else if double {
-                        let _ = model.app.media_present_selected();
+                        if let Some(relative) = open_relative.as_deref() {
+                            let _ = model.app.media_open_viewer(relative);
+                        }
                     }
                     cx.notify();
                 });

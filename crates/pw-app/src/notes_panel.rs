@@ -159,6 +159,8 @@ impl App {
         self.settings_open = false;
         self.media_open = false;
         self.stop_presentation();
+        self.media_close_viewer();
+        self.media_delete = None;
         self.notes_panel.notice = None;
         self.notes_panel.error = None;
         self.notes_panel.folder_error = None;

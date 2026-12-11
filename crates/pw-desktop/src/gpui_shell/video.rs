@@ -235,6 +235,11 @@ impl VideoPlayer {
         (self.width, self.height)
     }
 
+    /// The decoder process's id, for the proof that a stop reaps it.
+    pub(crate) fn pid(&self) -> u32 {
+        self.child.id()
+    }
+
     /// Drain what has arrived and report where the decoder is.
     ///
     /// The newest frame wins: a window painting slower than the video skips

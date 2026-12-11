@@ -684,7 +684,10 @@ impl App {
         }
         // The media panel and the Media tab read the campaign that owns this
         // map; a map opened outside a campaign leaves them empty instead of
-        // showing the previous campaign's pictures.
+        // showing the previous campaign's pictures. The viewer belongs to the
+        // surface being left, so it stops with it.
+        self.media_close_viewer();
+        self.media_delete = None;
         self.sync_media();
     }
 

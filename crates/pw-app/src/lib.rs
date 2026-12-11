@@ -85,8 +85,9 @@ pub use library::{
 };
 pub use measure::{MeasureMode, Measurement, DEFAULT_CELL_FEET, FEET_TO_METRES};
 pub use media::{
-    load_media_view, media_view_path, save_media_view, MediaMenu, MediaMove, MediaRow, MediaState,
-    MediaView, Presentation, MEDIA_VIEW_ENV,
+    load_media_view, media_view_path, save_media_view, MediaDelete, MediaMenu, MediaMove, MediaRow,
+    MediaState, MediaTrashEntry, MediaView, MediaViewer, Presentation, MEDIA_TRASH_DIR,
+    MEDIA_VIEW_ENV,
 };
 pub use notes_panel::NotesPanelState;
 pub use paint::Stroke;

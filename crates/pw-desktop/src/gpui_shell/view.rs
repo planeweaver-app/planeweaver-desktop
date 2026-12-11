@@ -43,9 +43,13 @@ pub(crate) struct DmView {
     /// the frame does not try it again.
     pub(crate) home_thumbs: HashMap<std::path::PathBuf, Option<Arc<RenderImage>>>,
     /// The Media tab's and panel's decoded thumbnails, keyed by the item's
-    /// path. `None` remembers a preview that will not decode, so the frame
-    /// does not try it again.
-    pub(crate) media_thumbs: HashMap<std::path::PathBuf, Option<Arc<RenderImage>>>,
+    /// path, size and stamp. `None` remembers a preview that will not decode,
+    /// so the frame does not try it again; the size and stamp keep a deleted
+    /// or replaced file from being served its old picture.
+    pub(crate) media_thumbs:
+        HashMap<(std::path::PathBuf, u64, Option<std::time::SystemTime>), Option<Arc<RenderImage>>>,
+    /// The app's own viewer state, when an item is open in this window.
+    pub(crate) media_play: Option<crate::gpui_shell::media_view::MediaPlay>,
     /// Campaign icons decoded once, keyed by their file path and the file's
     /// modification time. A replaced icon is decoded again; a file that will
     /// not decode is `None`, so the fallback is not retried every frame.
@@ -805,6 +809,7 @@ impl DmView {
             thumbs_panel: None,
             home_thumbs: HashMap::new(),
             media_thumbs: HashMap::new(),
+            media_play: None,
             campaign_icons: HashMap::new(),
             campaign_icon_presets: HashMap::new(),
             home_campaign_name_input,

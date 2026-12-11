@@ -205,6 +205,11 @@ pub struct App {
     pub media_open: bool,
     /// The campaign's media, shared by the Media tab and the Media panel.
     pub media: MediaState,
+    /// The item open in the app's own viewer, when one is. View state: it
+    /// never reaches the document or the players' window.
+    pub media_viewer: Option<MediaViewer>,
+    /// A media delete waiting for its confirmation, naming the item.
+    pub media_delete: Option<MediaDelete>,
     /// The Notes panel: the open map's notes and the campaign's notes tree.
     pub notes_open: bool,
     /// The Notes panel's state.
@@ -511,6 +516,8 @@ impl App {
             settings_open: false,
             media_open: false,
             media: MediaState::default(),
+            media_viewer: None,
+            media_delete: None,
             notes_open: false,
             notes_panel: NotesPanelState::default(),
             presentation: None,

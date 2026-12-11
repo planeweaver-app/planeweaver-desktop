@@ -117,7 +117,93 @@ impl DmView {
                 MediaView::Grid => self.home_media_grid(&rows, selected, cx),
             });
         }
+        if let Some(trash) = self.home_media_trash(cx) {
+            list = list.child(trash);
+        }
         list.into_any_element()
+    }
+
+    /// The campaign's media trash, under the list, with a Restore for each
+    /// item: the map library's Recently deleted, for media.
+    fn home_media_trash(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let trash = self.model.read(cx).app.media_trash();
+        if trash.is_empty() {
+            return None;
+        }
+        let mut rows = div().flex().flex_col().gap(px(2.0));
+        for (index, entry) in trash.into_iter().enumerate() {
+            let restore_model = self.model.clone();
+            let id = entry.id.clone();
+            let name = entry.name.clone();
+            let label = pw_i18n::t_args("library.trash.row", &[("name", &name)]);
+            let restore_label = pw_i18n::t_args("library.restore.label", &[("name", &name)]);
+            rows = rows.child(
+                div()
+                    .id(("pw-home-media-trash", index))
+                    .min_h(px(36.0))
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .px(px(10.0))
+                    .when(index > 0, |row| {
+                        row.border_t_1().border_color(cx.theme().border)
+                    })
+                    .child(
+                        Icon::default()
+                            .path("icons/trash.svg")
+                            .w(px(14.0))
+                            .h(px(14.0))
+                            .text_color(cx.theme().muted_foreground),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(px(12.0))
+                            .text_color(cx.theme().foreground)
+                            .child(label),
+                    )
+                    .child(
+                        Button::new(("pw-home-media-restore", index))
+                            .ghost()
+                            .h(px(28.0))
+                            .label(pw_i18n::t("library.restore"))
+                            .accessibility_label(restore_label)
+                            .on_click(move |_, _, cx| {
+                                let id = id.clone();
+                                restore_model.update(cx, |model, cx| {
+                                    let _ = model.app.media_restore(&id);
+                                    cx.notify();
+                                });
+                            }),
+                    ),
+            );
+        }
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(6.0))
+                .child(
+                    div()
+                        .text_size(px(11.0))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(cx.theme().muted_foreground)
+                        .child(pw_i18n::t("library.recently_deleted")),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .rounded(px(10.0))
+                        .border_1()
+                        .border_color(cx.theme().border)
+                        .overflow_hidden()
+                        .child(rows),
+                )
+                .into_any_element(),
+        )
     }
 
     /// Add media, new folder and the layout pair.
@@ -569,6 +655,10 @@ impl DmView {
             MediaRow::Folder { name, .. } => Some(name.clone()),
             MediaRow::Item { .. } => None,
         };
+        let open_relative = match row {
+            MediaRow::Item { relative, .. } => Some(relative.clone()),
+            MediaRow::Folder { .. } => None,
+        };
         let drop_folder = match row {
             MediaRow::Folder { path, .. } => Some(path.clone()),
             MediaRow::Item { .. } => None,
@@ -612,14 +702,20 @@ impl DmView {
                     )
                 }
             })
-            .on_click(move |_, _, cx| {
+            .on_click(move |event, _, cx| {
                 cx.stop_propagation();
+                let double = event.click_count() >= 2;
                 let enter_folder = enter_folder.clone();
+                let open_relative = open_relative.clone();
                 click_model.update(cx, |model, cx| {
                     model.app.media_select(index);
                     model.app.home_set_focus(HomeFocus::Cards);
                     if let Some(name) = enter_folder.as_deref() {
                         model.app.media_enter_folder(name);
+                    } else if double {
+                        if let Some(relative) = open_relative.as_deref() {
+                            let _ = model.app.media_open_viewer(relative);
+                        }
                     }
                     cx.notify();
                 });
@@ -787,6 +883,10 @@ impl DmView {
             MediaRow::Folder { name, .. } => Some(name.clone()),
             MediaRow::Item { .. } => None,
         };
+        let open_relative = match row {
+            MediaRow::Item { relative, .. } => Some(relative.clone()),
+            MediaRow::Folder { .. } => None,
+        };
         let drop_folder = match row {
             MediaRow::Folder { path, .. } => Some(path.clone()),
             MediaRow::Item { .. } => None,
@@ -833,14 +933,20 @@ impl DmView {
                     )
                 }
             })
-            .on_click(move |_, _, cx| {
+            .on_click(move |event, _, cx| {
                 cx.stop_propagation();
+                let double = event.click_count() >= 2;
                 let enter_folder = enter_folder.clone();
+                let open_relative = open_relative.clone();
                 click_model.update(cx, |model, cx| {
                     model.app.media_select(index);
                     model.app.home_set_focus(HomeFocus::Cards);
                     if let Some(name) = enter_folder.as_deref() {
                         model.app.media_enter_folder(name);
+                    } else if double {
+                        if let Some(relative) = open_relative.as_deref() {
+                            let _ = model.app.media_open_viewer(relative);
+                        }
                     }
                     cx.notify();
                 });
@@ -963,7 +1069,27 @@ impl DmView {
         } else if let Some(entry) = self.model.read(cx).app.media_menu_entry() {
             let relative = entry.relative_path();
             let name = entry.name.clone();
+            let open_model = self.model.clone();
+            let open_relative = relative.clone();
+            let open_label = pw_i18n::t_args("media.open.label", &[("name", &name)]);
+            items.push(menu_item(
+                ("pw-home-media-menu-open-item", menu.row),
+                "icons/play.svg",
+                pw_i18n::t("media.open"),
+                Some(open_label),
+                false,
+                cx,
+                move |_, _, cx| {
+                    let relative = open_relative.clone();
+                    open_model.update(cx, |model, cx| {
+                        let _ = model.app.media_open_viewer(&relative);
+                        model.app.media_close_menu();
+                        cx.notify();
+                    });
+                },
+            ));
             let move_model = self.model.clone();
+            let move_relative = relative.clone();
             items.push(menu_item(
                 ("pw-home-media-menu-move", menu.row),
                 "icons/folder-input.svg",
@@ -975,9 +1101,27 @@ impl DmView {
                 false,
                 cx,
                 move |_, _, cx| {
-                    let relative = relative.clone();
+                    let target = move_relative.clone();
                     move_model.update(cx, |model, cx| {
-                        model.app.media_begin_move(&relative);
+                        model.app.media_begin_move(&target);
+                        cx.notify();
+                    });
+                },
+            ));
+            let delete_model = self.model.clone();
+            let delete_relative = relative.clone();
+            let delete_label = pw_i18n::t_args("media.menu.delete_item", &[("name", &name)]);
+            items.push(menu_item(
+                ("pw-home-media-menu-delete-item", menu.row),
+                "icons/trash.svg",
+                pw_i18n::t("media.delete"),
+                Some(delete_label),
+                true,
+                cx,
+                move |_, _, cx| {
+                    let relative = delete_relative.clone();
+                    delete_model.update(cx, |model, cx| {
+                        model.app.media_request_delete(&relative);
                         cx.notify();
                     });
                 },

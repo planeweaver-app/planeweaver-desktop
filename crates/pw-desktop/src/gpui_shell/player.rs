@@ -657,7 +657,7 @@ impl Render for PlayerView {
 /// pace the file asks for; a still is one frame. The bytes are swapped to
 /// BGRA because that is the order the atlas expects, exactly as the map
 /// library's previews are.
-fn decode_presentation(
+pub(crate) fn decode_presentation(
     path: &std::path::Path,
     kind: pw_store::media::MediaKind,
 ) -> Option<Arc<RenderImage>> {

@@ -188,6 +188,65 @@ pub struct Presentation {
     pub kind: MediaKind,
 }
 
+/// The item open in the app's own viewer.
+///
+/// Playing in the app is not presenting: this state only decides what the DM
+/// window draws. It is view state like [`Presentation`] and is never written
+/// into a session.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MediaViewer {
+    /// The item's path under `media/`.
+    pub relative: String,
+    /// The item's name, for the viewer's header.
+    pub name: String,
+    pub path: PathBuf,
+    pub kind: MediaKind,
+    /// Whether the DM has paused it.
+    pub paused: bool,
+    /// Bumped when the item is opened again or replayed, so the shell starts
+    /// a fresh decoder instead of reusing a finished one.
+    pub generation: u64,
+}
+
+/// A delete waiting for the confirmation that names the item.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MediaDelete {
+    /// The item's path under `media/`.
+    pub relative: String,
+    pub name: String,
+    pub kind: MediaKind,
+}
+
+/// One item in the campaign's media trash.
+///
+/// The trash is the campaign's own: `<campaign>/.planeweaver/media-trash/`,
+/// beside the map library's trash, so a delete never leaves the campaign and
+/// can always be put back.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MediaTrashEntry {
+    pub id: String,
+    pub name: String,
+    /// The item's path under `media/` when it was deleted.
+    pub relative: String,
+    pub deleted_at: Option<i64>,
+    /// The directory holding the record and the file.
+    pub path: PathBuf,
+}
+
+/// The record one media trash entry carries.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct MediaTrashRecord {
+    original: String,
+    deleted_at: Option<i64>,
+}
+
+/// The directory, inside a campaign's metadata folder, that deleted media go
+/// to.
+pub const MEDIA_TRASH_DIR: &str = "media-trash";
+
+/// The file that describes one media trash entry.
+const MEDIA_TRASH_RECORD: &str = "entry.json";
+
 /// The media library a screen is showing.
 #[derive(Debug, Clone)]
 pub struct MediaState {
@@ -437,12 +496,16 @@ impl App {
                 if self.media.campaign.is_some() {
                     self.media.clear();
                     self.stop_presentation();
+                    self.media_close_viewer();
+                    self.media_delete = None;
                 }
             }
             Some(campaign) => {
                 if self.media.campaign.as_deref() != Some(campaign.path.as_path()) {
                     self.media = MediaState::for_campaign(&campaign, self.media.view_path.clone());
                     self.stop_presentation();
+                    self.media_close_viewer();
+                    self.media_delete = None;
                 } else {
                     self.media.rescan();
                 }
@@ -484,6 +547,8 @@ impl App {
         self.media.menu = None;
         self.media.new_folder = None;
         self.media.moving = None;
+        self.media_close_viewer();
+        self.media_delete = None;
         self.stop_presentation();
     }
 
@@ -527,24 +592,274 @@ impl App {
 
     /// Enter the selected folder on the Media tab.
     ///
-    /// The tab has no players' window to show an item in; a picture starts
-    /// presenting from the editor's Media panel, where the projector is.
+    /// An item opens in the app's own viewer. The tab has no players'
+    /// window, and playing in the app is not presenting.
     pub fn home_media_activate(&mut self) {
-        if let Some(MediaRow::Folder { name, .. }) = self.media.selected_row().cloned() {
-            self.media_enter_folder(&name);
+        match self.media.selected_row().cloned() {
+            Some(MediaRow::Folder { name, .. }) => self.media_enter_folder(&name),
+            Some(MediaRow::Item { relative, .. }) => {
+                let _ = self.media_open_viewer(&relative);
+            }
+            None => {}
         }
     }
 
-    /// Enter the selected folder, or show the selected item to the players.
+    /// Enter the selected folder, or open the selected item in the app's
+    /// viewer.
     pub fn media_activate(&mut self) -> Result<(), String> {
         match self.media.selected_row().cloned() {
             Some(MediaRow::Folder { name, .. }) => {
                 self.media.enter_folder(&name);
                 Ok(())
             }
-            Some(MediaRow::Item { relative, .. }) => self.media_present(&relative),
+            Some(MediaRow::Item { relative, .. }) => self.media_open_viewer(&relative),
             None => Err(pw_i18n::t("media.error.select").to_string()),
         }
+    }
+
+    /// Open one item in the app's own viewer.
+    ///
+    /// This is playback in the DM window only: the players' window is not
+    /// touched and Present stays the separate action that drives it.
+    pub fn media_open_viewer(&mut self, relative: &str) -> Result<(), String> {
+        let entry = self
+            .media
+            .entry(relative)
+            .cloned()
+            .ok_or_else(|| pw_i18n::t("media.error.missing").to_string())?;
+        if !entry.path.is_file() {
+            return Err(pw_i18n::t_args(
+                "media.error.missing_file",
+                &[("name", &entry.name)],
+            ));
+        }
+        if entry.kind != MediaKind::Video {
+            image::image_dimensions(&entry.path).map_err(|error| {
+                pw_i18n::t_args(
+                    "media.error.unreadable",
+                    &[("name", &entry.name), ("error", &error.to_string())],
+                )
+            })?;
+        }
+        let generation = self
+            .media_viewer
+            .as_ref()
+            .map(|viewer| viewer.generation)
+            .unwrap_or(0)
+            .wrapping_add(1);
+        self.media_viewer = Some(MediaViewer {
+            relative: entry.relative_path(),
+            name: media_display_name(&entry),
+            path: entry.path.clone(),
+            kind: entry.kind,
+            paused: false,
+            generation,
+        });
+        self.media.error = None;
+        Ok(())
+    }
+
+    /// The item open in the app's viewer, when one is.
+    pub fn media_viewer(&self) -> Option<&MediaViewer> {
+        self.media_viewer.as_ref()
+    }
+
+    /// Whether an item is open in the app's viewer.
+    pub fn media_viewer_open(&self) -> bool {
+        self.media_viewer.is_some()
+    }
+
+    /// Close the app's viewer, stopping any decoder with it.
+    pub fn media_close_viewer(&mut self) {
+        self.media_viewer = None;
+    }
+
+    /// Play or pause the item open in the app's viewer.
+    pub fn media_toggle_pause(&mut self) {
+        if let Some(viewer) = self.media_viewer.as_mut() {
+            viewer.paused = !viewer.paused;
+        }
+    }
+
+    /// Play a finished video again, or restart an animation.
+    pub fn media_restart_viewer(&mut self) {
+        if let Some(viewer) = self.media_viewer.as_mut() {
+            viewer.paused = false;
+            viewer.generation = viewer.generation.wrapping_add(1);
+        }
+    }
+
+    /// Ask to delete one item: the confirmation names it before anything
+    /// moves.
+    pub fn media_request_delete(&mut self, relative: &str) {
+        let Some(entry) = self.media.entry(relative) else {
+            return;
+        };
+        self.media_delete = Some(MediaDelete {
+            relative: entry.relative_path(),
+            name: media_display_name(entry),
+            kind: entry.kind,
+        });
+        self.media.menu = None;
+        self.media.error = None;
+    }
+
+    /// The delete waiting for its confirmation, when one is.
+    pub fn media_delete_confirm(&self) -> Option<&MediaDelete> {
+        self.media_delete.as_ref()
+    }
+
+    /// Dismiss the delete confirmation, leaving the item where it is.
+    pub fn media_cancel_delete(&mut self) {
+        self.media_delete = None;
+    }
+
+    /// Move the confirmed item into the campaign's media trash.
+    ///
+    /// Playing and presenting stop first, so no decoder is left reading a
+    /// file that is no longer in the library. The item leaves the scan and
+    /// the store can put it back from [`App::media_trash`].
+    pub fn media_confirm_delete(&mut self) -> Result<(), String> {
+        let Some(delete) = self.media_delete.clone() else {
+            return Ok(());
+        };
+        let entry = self
+            .media
+            .entry(&delete.relative)
+            .cloned()
+            .ok_or_else(|| pw_i18n::t("media.error.missing").to_string())?;
+        let campaign = self
+            .media
+            .campaign
+            .clone()
+            .ok_or_else(|| pw_i18n::t("media.error.no_campaign").to_string())?;
+        if self
+            .media_viewer
+            .as_ref()
+            .is_some_and(|viewer| viewer.relative == delete.relative)
+        {
+            self.media_close_viewer();
+        }
+        if self
+            .presentation
+            .as_ref()
+            .is_some_and(|shown| shown.relative == delete.relative)
+        {
+            self.stop_presentation();
+        }
+
+        let trash = campaign
+            .join(pw_store::library::CAMPAIGN_META_DIR)
+            .join(MEDIA_TRASH_DIR);
+        std::fs::create_dir_all(&trash).map_err(|error| error.to_string())?;
+        let id = media_trash_id(&trash);
+        let entry_dir = trash.join(&id);
+        std::fs::create_dir(&entry_dir).map_err(|error| error.to_string())?;
+        let deleted_at = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .ok()
+            .map(|duration| duration.as_millis() as i64);
+        let record = MediaTrashRecord {
+            original: delete.relative.clone(),
+            deleted_at,
+        };
+        let record_path = entry_dir.join(MEDIA_TRASH_RECORD);
+        if let Err(error) = std::fs::write(
+            &record_path,
+            serde_json::to_string_pretty(&record).map_err(|error| error.to_string())?,
+        ) {
+            let _ = std::fs::remove_dir_all(&entry_dir);
+            return Err(error.to_string());
+        }
+        let Some(file_name) = entry.path.file_name() else {
+            let _ = std::fs::remove_dir_all(&entry_dir);
+            return Err(pw_i18n::t("media.error.missing").to_string());
+        };
+        let trashed = entry_dir.join(file_name);
+        if let Err(error) = std::fs::rename(&entry.path, &trashed) {
+            let _ = std::fs::remove_dir_all(&entry_dir);
+            self.media.error = Some(error.to_string());
+            return Err(error.to_string());
+        }
+        self.media_delete = None;
+        self.media.menu = None;
+        self.media.rescan();
+        self.media.notice = Some(pw_i18n::t_args(
+            "media.notice.deleted",
+            &[("name", &delete.name)],
+        ));
+        self.media.error = None;
+        Ok(())
+    }
+
+    /// The campaign's media trash, newest first.
+    pub fn media_trash(&self) -> Vec<MediaTrashEntry> {
+        let Some(campaign) = self.media.campaign.as_ref() else {
+            return Vec::new();
+        };
+        media_trash_entries(
+            &campaign
+                .join(pw_store::library::CAMPAIGN_META_DIR)
+                .join(MEDIA_TRASH_DIR),
+        )
+    }
+
+    /// Put one trashed item back into the campaign's media folder.
+    ///
+    /// A name taken in the meantime is not overwritten: the item comes back
+    /// as `name (2).ext`, exactly like a map restored from the map trash.
+    pub fn media_restore(&mut self, id: &str) -> Result<(), String> {
+        let campaign = self
+            .media
+            .campaign
+            .clone()
+            .ok_or_else(|| pw_i18n::t("media.error.no_campaign").to_string())?;
+        let trash = campaign
+            .join(pw_store::library::CAMPAIGN_META_DIR)
+            .join(MEDIA_TRASH_DIR);
+        let entry_dir = trash.join(id);
+        let record_path = entry_dir.join(MEDIA_TRASH_RECORD);
+        let body = std::fs::read_to_string(&record_path).map_err(|error| error.to_string())?;
+        let record: MediaTrashRecord =
+            serde_json::from_str(&body).map_err(|error| error.to_string())?;
+        let relative = PathBuf::from(&record.original);
+        if relative
+            .components()
+            .any(|component| !matches!(component, std::path::Component::Normal(_)))
+        {
+            return Err(pw_i18n::t("media.error.missing").to_string());
+        }
+        let wanted = campaign.join(pw_store::media::MEDIA_DIR).join(&relative);
+        let Some(parent) = wanted.parent() else {
+            return Err(pw_i18n::t("media.error.missing").to_string());
+        };
+        std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+        let destination = if wanted.exists() {
+            free_media_destination(&wanted)
+        } else {
+            wanted.clone()
+        };
+        let Some(file_name) = entry_dir.read_dir().ok().and_then(|entries| {
+            entries.filter_map(|entry| entry.ok()).find_map(|entry| {
+                (entry.path().is_file()
+                    && entry.file_name().to_string_lossy() != MEDIA_TRASH_RECORD)
+                    .then(|| entry.file_name())
+            })
+        }) else {
+            return Err(pw_i18n::t("media.error.missing").to_string());
+        };
+        std::fs::rename(entry_dir.join(&file_name), &destination)
+            .map_err(|error| error.to_string())?;
+        let _ = std::fs::remove_dir_all(&entry_dir);
+        self.media.rescan();
+        let name = destination
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or(record.original);
+        let message = pw_i18n::t_args("media.notice.restored", &[("name", &name)]);
+        self.media.notice = Some(message);
+        self.media.error = None;
+        Ok(())
     }
 
     /// Show the selected item to the players.
@@ -570,6 +885,9 @@ impl App {
         if self.screen == Screen::Home {
             return Err(pw_i18n::t("media.error.editor_only").to_string());
         }
+        // Showing a picture to the players is not playing it in the app:
+        // the in-app player stops so two decoders never run at once.
+        self.media_close_viewer();
         let entry = self
             .media
             .entry(relative)
@@ -705,6 +1023,7 @@ impl App {
 
     /// Delete a folder, moving its files into its parent.
     pub fn media_delete_folder(&mut self, folder: &str) -> Result<(), String> {
+        self.media_close_viewer();
         let store = self
             .media
             .store()
@@ -737,6 +1056,7 @@ impl App {
 
     /// Move one item straight into a folder, for a drag and drop.
     pub fn media_move_to(&mut self, relative: &str, folder: Option<&str>) -> Result<(), String> {
+        self.media_close_viewer();
         let Some(entry) = self.media.entry(relative).cloned() else {
             return Err(pw_i18n::t("media.error.missing").to_string());
         };
@@ -795,6 +1115,7 @@ impl App {
 
     /// Move the item the move field carries.
     pub fn media_commit_move(&mut self) -> Result<(), String> {
+        self.media_close_viewer();
         let Some(moving) = self.media.moving.clone() else {
             return Ok(());
         };
@@ -896,6 +1217,91 @@ impl App {
             MediaRow::Item { .. } => None,
         }
     }
+}
+
+/// The name a person sees: the file's own name, extension included.
+fn media_display_name(entry: &MediaEntry) -> String {
+    entry
+        .relative_path()
+        .rsplit('/')
+        .next()
+        .unwrap_or(&entry.name)
+        .to_string()
+}
+
+/// A fresh id for one media trash entry.
+fn media_trash_id(trash: &Path) -> String {
+    let millis = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_millis())
+        .unwrap_or(0);
+    let mut suffix = 0u32;
+    loop {
+        let id = if suffix == 0 {
+            format!("{millis}")
+        } else {
+            format!("{millis}-{suffix}")
+        };
+        if !trash.join(&id).exists() {
+            return id;
+        }
+        suffix += 1;
+    }
+}
+
+/// The entries in a campaign's media trash, newest first.
+fn media_trash_entries(trash: &Path) -> Vec<MediaTrashEntry> {
+    let Ok(entries) = std::fs::read_dir(trash) else {
+        return Vec::new();
+    };
+    let mut found: Vec<MediaTrashEntry> = entries
+        .filter_map(|entry| entry.ok())
+        .filter(|entry| entry.path().is_dir())
+        .filter_map(|entry| {
+            let path = entry.path();
+            let id = entry.file_name().to_string_lossy().into_owned();
+            let body = std::fs::read_to_string(path.join(MEDIA_TRASH_RECORD)).ok()?;
+            let record: MediaTrashRecord = serde_json::from_str(&body).ok()?;
+            let name = record
+                .original
+                .rsplit('/')
+                .next()
+                .unwrap_or(&record.original)
+                .to_string();
+            Some(MediaTrashEntry {
+                id,
+                name,
+                relative: record.original,
+                deleted_at: record.deleted_at,
+                path,
+            })
+        })
+        .collect();
+    found.sort_by_key(|entry| std::cmp::Reverse(entry.deleted_at));
+    found
+}
+
+/// A free name beside `wanted` for a restored item: `name (2).ext` and up.
+fn free_media_destination(wanted: &Path) -> PathBuf {
+    let parent = wanted.parent().unwrap_or_else(|| Path::new(""));
+    let stem = wanted
+        .file_stem()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "media".to_string());
+    let extension = wanted
+        .extension()
+        .map(|extension| extension.to_string_lossy().into_owned());
+    for index in 2..10_000u32 {
+        let name = match &extension {
+            Some(extension) => format!("{stem} ({index}).{extension}"),
+            None => format!("{stem} ({index})"),
+        };
+        let candidate = parent.join(name);
+        if !candidate.exists() {
+            return candidate;
+        }
+    }
+    parent.join(format!("{stem} (restored)"))
 }
 
 /// The media files directly inside a chosen path.
@@ -1074,6 +1480,103 @@ mod tests {
             "closing the panel puts the map back"
         );
         let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    /// A campaign with one picture and one pretend video in `media/`.
+    fn campaign_with_media(name: &str) -> (PathBuf, App) {
+        let root =
+            std::env::temp_dir().join(format!("planeweaver-media-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let media = root.join(pw_store::media::MEDIA_DIR);
+        std::fs::create_dir_all(&media).unwrap();
+        let picture = media.join("altar.png");
+        image::RgbaImage::from_pixel(4, 4, image::Rgba([1, 2, 3, 255]))
+            .save(&picture)
+            .unwrap();
+        std::fs::write(media.join("intro.mp4"), b"pretend video").unwrap();
+        let mut app = editor();
+        app.media = MediaState::new(None);
+        app.media.campaign = Some(root.clone());
+        app.media.store = Some(MediaStore::new(root.clone()));
+        app.media.rescan();
+        (root, app)
+    }
+
+    #[test]
+    fn an_item_opened_in_the_app_is_not_a_presentation_and_presenting_stops_it() {
+        let (root, mut app) = campaign_with_media("viewer");
+        app.media_open_viewer("intro.mp4").expect("the video opens");
+        assert_eq!(
+            app.media_viewer().map(|viewer| viewer.relative.as_str()),
+            Some("intro.mp4")
+        );
+        assert!(
+            app.presenting().is_none(),
+            "playing in the app is not presenting"
+        );
+        app.media_present("altar.png")
+            .expect("the picture presents");
+        assert!(
+            app.media_viewer().is_none(),
+            "presenting something else stops the in-app playback"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn deleting_a_playing_item_stops_it_then_moves_it_to_the_trash_and_back() {
+        let (root, mut app) = campaign_with_media("delete");
+        let source = root.join(pw_store::media::MEDIA_DIR).join("intro.mp4");
+        app.media_open_viewer("intro.mp4").expect("the video opens");
+        app.media_request_delete("intro.mp4");
+        app.media_confirm_delete().expect("the item is trashed");
+        assert!(app.media_viewer().is_none(), "a playing item stops first");
+        assert!(!source.exists(), "the item left the library");
+        assert!(
+            app.media.entry("intro.mp4").is_none(),
+            "the list no longer holds it"
+        );
+        let trash = app.media_trash();
+        assert_eq!(trash.len(), 1, "the delete is recoverable");
+        assert_eq!(trash[0].name, "intro.mp4");
+        assert!(trash[0].relative.ends_with("intro.mp4"));
+        app.media_restore(&trash[0].id).expect("it comes back");
+        assert!(source.exists(), "the file is back where it was");
+        assert!(app.media_trash().is_empty());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn deleting_the_presented_still_stops_the_projector() {
+        let (root, mut app) = campaign_with_media("delete-presented");
+        app.media_present("altar.png").expect("the still presents");
+        app.media_request_delete("altar.png");
+        app.media_confirm_delete().expect("the still is trashed");
+        assert!(
+            app.presenting().is_none(),
+            "the players' window goes back to the map"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_restore_never_overwrites_a_name_taken_meanwhile() {
+        let (root, mut app) = campaign_with_media("restore");
+        let media = root.join(pw_store::media::MEDIA_DIR);
+        let source = media.join("altar.png");
+        app.media_request_delete("altar.png");
+        app.media_confirm_delete().expect("the item is trashed");
+        image::RgbaImage::from_pixel(4, 4, image::Rgba([9, 9, 9, 255]))
+            .save(&source)
+            .unwrap();
+        let trash = app.media_trash();
+        app.media_restore(&trash[0].id).expect("it comes back");
+        assert!(source.exists(), "the name already there is kept");
+        assert!(
+            media.join("altar (2).png").exists(),
+            "the restored item gets a free name"
+        );
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

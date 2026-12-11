@@ -96,6 +96,19 @@ time:
 A file that is not a video exits non-zero with a one-line reason; the Media
 sheet shows it as `Could not play <name>: <reason>` and the map returns.
 
+## The app's own viewer
+
+The Media tab and the Media sheet can open an item in the DM window as well
+as present it. Playing there is not presenting: the players' window keeps its
+own picture and its decoder is untouched. The viewer uses the same trimmed
+runner, started at the DM window's size; Pause stops draining the frame queue
+so the decoder blocks, Play resumes, Stop drops the process, and the time
+readout counts the spans that were actually playing. A still is contained in
+the window; an animated GIF keeps its own frame delays. Closing the viewer,
+leaving the surface, presenting anything or deleting the item drops the
+process, and a timed proof run checks that no `planeweaver-ffmpeg` child is
+left after a stop. There is still no scrub bar and no seeking.
+
 ## Gaps
 
 - **AV1 is not enabled.** AV1 phone exports are still rare; enabling it would
@@ -103,8 +116,9 @@ sheet shows it as `Could not play <name>: <reason>` and the map returns.
 - **HDR is not tone-mapped.** A 10-bit HDR phone clip decodes and plays, but
   its colour is converted without a tone-mapping filter.
 - **Display-matrix flips are ignored** (90/180/270 rotations are applied).
-- **No hardware decode** and no seeking: this is a handout player, not a
-  media player. There is no scrub bar, no loop and no audio.
+- **No hardware decode** and no seeking: neither the presented picture nor
+  the app's own viewer is a scratchable media player. There is no scrub bar,
+  no loop and no audio.
 - The Windows ZIP now requires `planeweaver-ffmpeg.exe` and fails the release
   if it is missing, so video is never silently absent there. The cross build
   needs mingw-w64 (`tools/dev/build-ffmpeg.sh --target windows`); no mingw

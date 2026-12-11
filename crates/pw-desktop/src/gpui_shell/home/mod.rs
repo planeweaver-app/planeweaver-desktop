@@ -27,7 +27,7 @@ use crate::PathTarget;
 use std::path::PathBuf;
 
 mod media;
-mod modal;
+pub(crate) mod modal;
 mod note;
 mod note_highlight;
 pub(crate) mod note_surface;

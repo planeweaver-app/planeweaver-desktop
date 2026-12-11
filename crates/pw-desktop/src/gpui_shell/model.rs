@@ -1056,6 +1056,24 @@ impl Model {
         if self.ignore_input {
             return;
         }
+        // The app's viewer owns Escape and Space while it is open: Escape
+        // closes it and Space plays or pauses, instead of quitting or
+        // switching the players' preview behind it.
+        if self.app.media_viewer_open() {
+            match event.keystroke.key.as_str() {
+                "escape" => {
+                    self.app.media_close_viewer();
+                    cx.notify();
+                    return;
+                }
+                "space" if !typing => {
+                    self.app.media_toggle_pause();
+                    cx.notify();
+                    return;
+                }
+                _ => {}
+            }
+        }
         self.app.modifiers = crate::Modifiers {
             shift: event.keystroke.modifiers.shift,
             control: event.keystroke.modifiers.control,

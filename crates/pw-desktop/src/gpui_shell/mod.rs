@@ -121,6 +121,9 @@
 //! * `PLANEWEAVER_GPUI_HOME_HOVER=N` marks the Nth campaign row as the one
 //!   under the pointer before the first frame, so a picture can show the
 //!   rail's selected and hovered states side by side.
+//! * `PLANEWEAVER_GPUI_MEDIA_OPEN=name.ext` opens that media item in the
+//!   app's own viewer before the first frame; `PLANEWEAVER_GPUI_MEDIA_CONFIRM`
+//!   opens the delete confirmation that names it. Neither presents anything.
 //! * `PLANEWEAVER_GPUI_THEME=light` starts on the light theme; the product
 //!   default is dark.
 //! * `PLANEWEAVER_DUMP_SIZE=WxH` with `--dump` sets the size of the
@@ -669,6 +672,7 @@ mod frame;
 pub(crate) mod home;
 mod input;
 mod measure;
+mod media_view;
 mod model;
 mod note_window;
 mod placement;

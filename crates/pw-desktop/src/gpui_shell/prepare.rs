@@ -687,6 +687,32 @@ pub(crate) fn prepare_app(args: Args) -> crate::App {
             app.media.error = Some(error);
         }
     }
+    // The in-app viewer's proof: open one item through the same method the
+    // double click, Enter and the row menu call. Playing here never presents.
+    if let Ok(relative) = std::env::var("PLANEWEAVER_GPUI_MEDIA_OPEN") {
+        if let Err(error) = app.media_open_viewer(&relative) {
+            app.media.error = Some(error);
+        }
+    }
+    // The delete confirmation's proof: the item is named first; nothing has
+    // moved until the panel's button calls `media_confirm_delete`.
+    if let Ok(relative) = std::env::var("PLANEWEAVER_GPUI_MEDIA_CONFIRM") {
+        app.media_request_delete(&relative);
+        if std::env::var("PLANEWEAVER_GPUI_MEDIA_LOG").is_ok() {
+            eprintln!(
+                "planeweaver: media confirm for {relative}: {:?}",
+                app.media_delete_confirm().map(|delete| delete.name.clone())
+            );
+        }
+    }
+    // The delete's proof: run the same two calls the panel's button runs, so
+    // a picture can show the list after the item left and the trash beside it.
+    if let Ok(relative) = std::env::var("PLANEWEAVER_GPUI_MEDIA_DELETE") {
+        app.media_request_delete(&relative);
+        if let Err(error) = app.media_confirm_delete() {
+            app.media.error = Some(error);
+        }
+    }
 
     // The picker proof's receivers: the same array `--discover --json`
     // prints, so a picture can show the network destinations without making

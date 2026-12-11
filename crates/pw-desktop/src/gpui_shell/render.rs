@@ -96,6 +96,8 @@ impl Render for DmView {
                     .relative()
                     .child(home)
                     .child(overlay)
+                    .child(self.media_viewer_layer(window, cx))
+                    .child(self.media_delete_layer(cx))
                     .child(self.toast_layer(cx))
                     .into_any_element();
             }
@@ -103,6 +105,8 @@ impl Render for DmView {
                 .size_full()
                 .relative()
                 .child(home)
+                .child(self.media_viewer_layer(window, cx))
+                .child(self.media_delete_layer(cx))
                 .child(self.toast_layer(cx))
                 .into_any_element();
         }
@@ -334,6 +338,12 @@ impl Render for DmView {
         if model.read(cx).context_menu.is_some() {
             root = root.child(self.token_menu(&model, cx));
         }
+        // The app's own viewer and the delete confirmation sit over the
+        // sheets they were opened from; presenting is a different action and
+        // the players' window keeps its own picture.
+        root = root
+            .child(self.media_viewer_layer(window, cx))
+            .child(self.media_delete_layer(cx));
         root = root.child(self.toast_layer(cx));
         // Presses and releases are captured at the root so a stroke that
         // ends over chrome still ends: the panel's own handlers may consume
