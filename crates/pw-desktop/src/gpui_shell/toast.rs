@@ -287,6 +287,13 @@ impl Model {
             None,
             cx,
         );
+        // A picture cannot wait out the 6 s success: the proof hook pauses
+        // every seeded toast so the three severities and Undo are all on it.
+        if std::env::var("PLANEWEAVER_GPUI_TOAST_HOLD").is_ok_and(|value| value != "0") {
+            for toast in &mut self.toasts.items {
+                toast.hovered = true;
+            }
+        }
     }
 
     /// Move every notice a screen or panel has just left into the stack.
@@ -370,6 +377,13 @@ impl DmView {
         if toasts.is_empty() {
             return div().into_any_element();
         }
+        // A sheet (and the global Settings screen) keeps its one primary
+        // action in a foot outside the scroll region. The stack's usual
+        // 48-point inset lands on that foot at the minimum window, so with a
+        // sheet open it rises above the foot and the bottom row instead of
+        // covering the control the DM just used.
+        let panel_open = self.model.read(cx).app.panel_open();
+        let bottom = if panel_open { 48.0 + 56.0 } else { 48.0 };
         let latest = toasts
             .last()
             .map(|toast| toast.message.clone())
@@ -378,7 +392,7 @@ impl DmView {
             .id("pw-toast-stack")
             .absolute()
             .right(px(20.0))
-            .bottom(px(48.0))
+            .bottom(px(bottom))
             .w(px(340.0))
             .flex()
             .flex_col()

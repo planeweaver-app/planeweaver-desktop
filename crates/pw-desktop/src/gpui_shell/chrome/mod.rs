@@ -261,6 +261,26 @@ pub(crate) fn readable_ink(background: Hsla, candidates: [Hsla; 4]) -> Hsla {
     best
 }
 
+/// The ink a filled danger button's label wears.
+///
+/// The theme's `danger_foreground` is the pair it states for `danger_active`,
+/// but the pair is not always legible: Default Dark's is a dark red on the
+/// bright red the button fills with. A destructive label has to be readable,
+/// so the highest-contrast token from the theme's own foreground family is
+/// chosen against the fill the button actually paints — the same measured
+/// approach the Share control uses, never a hand-picked colour.
+pub(crate) fn danger_button_ink(theme: &Theme) -> Hsla {
+    readable_ink(
+        theme.danger_active,
+        [
+            theme.danger_foreground,
+            theme.foreground,
+            theme.primary_foreground,
+            theme.background,
+        ],
+    )
+}
+
 /// The lightest boundary ink the theme's own foreground can give: the first
 /// blend of it into the popover that clears 3:1.
 ///
@@ -615,6 +635,27 @@ mod tests {
     /// input border is 1.48:1 and its thumb 2.27:1. No neutral in either scale
     /// reaches 3:1, which is why the tokens are raised from the theme's own
     /// foreground instead of being re-picked by hand.
+    /// A destructive button's label is measured against the fill it paints,
+    /// never taken from the theme's matching token: Default Dark's
+    /// `danger_foreground` is a dark red on `danger_active`'s bright red.
+    #[::core::prelude::v1::test]
+    fn a_danger_button_s_label_is_legible_on_its_fill() {
+        let app_cx = TestAppContext::single();
+        app_cx.update(gpui_kit::init);
+        app_cx.update(|cx| {
+            for mode in [ThemeMode::Light, ThemeMode::Dark] {
+                Theme::change(mode, None, cx);
+                let theme = cx.theme();
+                let ink = danger_button_ink(theme);
+                let ratio = contrast_ratio(ink, theme.danger_active);
+                assert!(
+                    ratio >= 4.5,
+                    "{mode:?}: the danger label is {ratio:.2}:1 on its fill"
+                );
+            }
+        });
+    }
+
     #[::core::prelude::v1::test]
     fn the_shipped_theme_boundaries_are_below_three_to_one() {
         let app_cx = TestAppContext::single();

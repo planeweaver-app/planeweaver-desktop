@@ -137,6 +137,9 @@
 //!   measurement; see `docs/media.md`.
 //! * `PLANEWEAVER_GPUI_THEME=light` starts on the light theme; the product
 //!   default is dark.
+//! * `PLANEWEAVER_GPUI_TOAST=1` seeds the three severities and an Undo;
+//!   `PLANEWEAVER_GPUI_TOAST_HOLD=1` pauses their clocks so a picture shows
+//!   all of them.
 //! * `PLANEWEAVER_DUMP_SIZE=WxH` with `--dump` sets the size of the
 //!   offscreen picture; `--dump` itself writes no window and no chrome.
 //!

@@ -11,6 +11,11 @@
 //! [`crate::MediaState`] and `pw_store::media`; this module draws them.
 
 use super::*;
+
+/// The preview column's width: the 44-point thumbnail plus the room its
+/// head needs. Spanish's "Vista previa" is 65 points at 11 px; English's
+/// "Preview" and Chinese's "预览" fit in the same column on one line.
+const MEDIA_PREVIEW_COLUMN: f32 = 68.0;
 use crate::gpui_shell::home::panes::{
     home_status_line, menu_item, menu_origin, menu_panel, relative_time, HomeSnapshot, HOME_SIDEBAR,
 };
@@ -250,21 +255,16 @@ impl DmView {
                     cx.notify();
                 });
             });
-        div()
-            .flex()
-            .items_center()
-            .justify_between()
-            .gap(px(8.0))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.0))
-                    .child(import)
-                    .child(new_folder),
-            )
-            .child(self.home_media_view_toggle(model, view, cx))
-            .into_any_element()
+        // The one section header, in the others' order: the primary action,
+        // then the layout pair, then the folder control at the far edge.
+        // Media used to carry New folder beside Add media and the pair on the
+        // far right, so the same three controls sat in two different places
+        // on two tabs.
+        crate::gpui_shell::home::panes::section_header(
+            import.into_any_element(),
+            Some(self.home_media_view_toggle(model, view, cx)),
+            new_folder.into_any_element(),
+        )
     }
 
     /// The rows/cards pair.
@@ -561,13 +561,19 @@ impl DmView {
                     .flex()
                     .items_center()
                     .gap(px(8.0))
+                    .h(px(30.0))
                     .px(px(10.0))
-                    .py(px(6.0))
-                    .bg(cx.theme().muted)
-                    .text_size(px(10.0))
-                    .font_weight(FontWeight::SEMIBOLD)
+                    .pr(px(8.0))
+                    .border_b_1()
+                    .border_color(cx.theme().border)
+                    .text_size(px(11.0))
+                    .font_weight(FontWeight::MEDIUM)
                     .text_color(cx.theme().muted_foreground)
-                    .child(div().w(px(44.0)).child(pw_i18n::t("media.column.preview")))
+                    .child(
+                        div()
+                            .w(px(MEDIA_PREVIEW_COLUMN))
+                            .child(pw_i18n::t("media.column.preview")),
+                    )
                     .child(div().flex_1().child(pw_i18n::t("media.column.name")))
                     .child(div().w(px(96.0)).child(pw_i18n::t("media.column.kind")))
                     .child(div().w(px(90.0)).child(pw_i18n::t("media.column.date"))),
@@ -729,7 +735,12 @@ impl DmView {
                     cx.notify();
                 });
             })
-            .child(lead)
+            .child(
+                div()
+                    .w(px(MEDIA_PREVIEW_COLUMN))
+                    .flex_shrink_0()
+                    .child(lead),
+            )
             .child(
                 div()
                     .id(("pw-home-media-name", index))
@@ -973,7 +984,7 @@ impl DmView {
             )
             .child(
                 div()
-                    .text_size(px(10.0))
+                    .text_size(px(11.0))
                     .text_color(cx.theme().muted_foreground)
                     .truncate()
                     .child(meta),

@@ -529,8 +529,9 @@ fn category_tools(
 
 /// The one section header: the primary action, any layout control, and the
 /// category controls at the far edge. Every collection uses this anatomy, so
-/// moving between Maps, Characters and Notes never moves the New control.
-fn section_header(
+/// moving between Maps, Characters, Notes and Media never moves the New
+/// control.
+pub(crate) fn section_header(
     primary: AnyElement,
     layout: Option<AnyElement>,
     categories: AnyElement,
@@ -581,6 +582,10 @@ fn category_header(
         .border_1()
         .border_color(cx.theme().background)
         .cursor_pointer()
+        // The control is the header, not the grid: it sizes to its own
+        // content so edit mode's grip and delete sit beside the count instead
+        // of being pushed to the collection's far edge.
+        .self_start()
         .debug_selector(move || match kind {
             CategoryKind::Maps => "pw-home-category-header".to_string(),
             CategoryKind::Characters => "pw-home-character-category-header".to_string(),
@@ -3410,7 +3415,7 @@ impl DmView {
                         });
                     })
                     .into_any_element();
-                header = header.child(div().flex_1()).child(delete);
+                header = header.child(delete);
             }
         }
 
@@ -3715,7 +3720,7 @@ impl DmView {
             if snapshot.character_categories_editing {
                 let delete_model = self.model.clone();
                 let folder_owned = folder.to_string();
-                header = header.child(div().flex_1()).child(
+                header = header.child(
                     Button::new(format!("pw-home-character-category-delete-{folder}"))
                         .ghost()
                         .w(px(24.0))
@@ -3820,6 +3825,10 @@ impl DmView {
                     .h(px(32.0))
                     .flex_shrink_0()
                     .rounded(px(999.0))
+                    // The portrait is a square image: without clipping it,
+                    // only the initials wear the circle and a real picture
+                    // shows four corners through the rounded tile.
+                    .overflow_hidden()
                     .bg(cx.theme().muted)
                     .border_1()
                     .border_color(cx.theme().border)

@@ -53,7 +53,10 @@ def line(draw, points, fill, width):
 
 def tower():
     image, d = canvas()
-    stone, dark, light = (92, 99, 112, 255), (58, 63, 74, 255), (180, 186, 196, 255)
+    # A mid-tone silhouette with a light rim: the tower is read at 32 px on a
+    # dark rail tile as often as on a light one, and a near-black fill lost
+    # its shape on the dark tile.
+    stone, dark, light = (138, 146, 162, 255), (96, 103, 118, 255), (226, 230, 238, 255)
     box(d, (72, 96, 184, 210), 6, stone)
     box(d, (40, 120, 92, 210), 5, dark)
     box(d, (164, 120, 216, 210), 5, dark)

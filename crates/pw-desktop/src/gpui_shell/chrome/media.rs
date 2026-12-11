@@ -126,7 +126,13 @@ impl DmView {
                 body = body.child(self.media_selected_section(entry, model, cx));
             }
 
-            let mut list = div().flex().flex_col().gap(px(2.0));
+            let mut list = div()
+                .id("pw-media-panel-list")
+                .role(gpui_kit::Role::List)
+                .aria_label(pw_i18n::t("media.section.items"))
+                .flex()
+                .flex_col()
+                .gap(px(2.0));
             if rows.is_empty() {
                 list = list.child(panel_empty(
                     "icons/images.svg",
@@ -145,11 +151,11 @@ impl DmView {
                     cx,
                 ));
             }
-            body = body.child(panel_section(
-                pw_i18n::t("media.section.items"),
-                list.into_any_element(),
-                cx,
-            ));
+            // The breadcrumb above names the folder; a second "Media" section
+            // label between the actions and the rows only repeated it. The
+            // list itself is the region, so assistive technology still hears
+            // where the rows begin.
+            body = body.child(list);
             let trash = model.read(cx).app.media_trash();
             if !trash.is_empty() {
                 body = body.child(self.media_trash_section(&trash, model, cx));
@@ -275,10 +281,13 @@ impl DmView {
                         cx.notify();
                     });
                 });
+            // Four chips, not one filled label and three loose words: the
+            // same outline treatment the Measure card's tiles use, so every
+            // quarter reads as a control at rest.
             button = if picked {
                 button.primary()
             } else {
-                button.ghost()
+                button.outline()
             };
             turns = turns.child(button);
         }
@@ -389,7 +398,10 @@ impl DmView {
                     sound.primary()
                 };
                 (
-                    sound.into_any_element(),
+                    // A field's control sits at the field's own edge; a raw
+                    // button would stretch across the 338-point column and
+                    // read as a centred label instead of a toggle.
+                    div().flex().items_center().child(sound).into_any_element(),
                     pw_i18n::t("media.present.sound.hint").to_string(),
                 )
             } else {

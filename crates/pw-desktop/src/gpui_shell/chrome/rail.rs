@@ -245,7 +245,7 @@ impl DmView {
                     .flex_col()
                     .child(
                         div()
-                            .text_size(px(10.0))
+                            .text_size(px(11.0))
                             .text_color(cx.theme().muted_foreground)
                             .child(pw_i18n::t("chrome.brush.radius")),
                     )

@@ -244,7 +244,7 @@ impl DmView {
                             .flex_col()
                             .child(
                                 div()
-                                    .text_size(px(12.0))
+                                    .text_size(px(13.0))
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(cx.theme().foreground)
                                     .truncate()
@@ -252,7 +252,7 @@ impl DmView {
                             )
                             .child(
                                 div()
-                                    .text_size(px(10.0))
+                                    .text_size(px(11.0))
                                     .text_color(cx.theme().muted_foreground)
                                     .truncate()
                                     .child(format!("{place} · {}", note.date)),

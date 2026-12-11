@@ -524,7 +524,7 @@ impl DmView {
             .text_size(px(12.0))
             .font_weight(FontWeight::MEDIUM)
             .bg(cx.theme().danger_active)
-            .text_color(rgb(0xffffff))
+            .text_color(danger_button_ink(cx.theme()))
             .cursor_pointer()
             .hover(|style| style.bg(cx.theme().danger_hover))
             .role(gpui_kit::Role::Button)

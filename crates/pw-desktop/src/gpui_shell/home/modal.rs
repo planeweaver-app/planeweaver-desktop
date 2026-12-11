@@ -619,7 +619,7 @@ impl DmView {
             .when(delete_ready, |button| {
                 button
                     .bg(cx.theme().danger_active)
-                    .text_color(cx.theme().danger_foreground)
+                    .text_color(danger_button_ink(cx.theme()))
                     .cursor_pointer()
                     .hover(|style| style.bg(cx.theme().danger_hover))
             })
