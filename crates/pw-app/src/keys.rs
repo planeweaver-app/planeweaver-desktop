@@ -106,6 +106,12 @@ impl App {
             return false;
         }
         if self.tokens_open || self.settings_open || self.media_open || self.notes_open {
+            // The Notes panel's own layers close first: Escape dismisses the
+            // menu, the confirmation or the rename form, and only an Escape
+            // with none of them in front closes the sheet.
+            if self.notes_open && code == Key::Escape && self.notes_panel_dismiss_overlay() {
+                return false;
+            }
             match code {
                 // A media menu is frontmost while it is open: Escape closes
                 // the menu, not the sheet behind it, exactly as it does on

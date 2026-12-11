@@ -451,6 +451,9 @@ impl DmView {
             header,
             body,
             footer,
+            // The Notes sheet divides its whole body between two regions;
+            // every other panel is one natural-height column.
+            panel == Panel::Notes,
             &scroll,
             cx,
         )
@@ -463,12 +466,14 @@ impl DmView {
 /// viewport, so the thumb stays in the viewport while the content moves. The
 /// foot is a sibling of both, which is what keeps a panel's primary action
 /// visible at any scroll position.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn panel_sheet(
     panel: Panel,
     rect: HudRect,
     header: AnyElement,
     body: AnyElement,
     footer: Option<AnyElement>,
+    body_fills: bool,
     scroll: &ScrollHandle,
     cx: &App,
 ) -> AnyElement {
@@ -529,7 +534,19 @@ pub(crate) fn panel_sheet(
                                 // reaches the column, its sections shrink to
                                 // fit, and the last one is squashed to nothing
                                 // — a section the DM cannot scroll to.
-                                .child(
+                                //
+                                // The Notes body is the exception: it owns the
+                                // viewport's full height and divides it, and
+                                // only grows past it when a window too short
+                                // for both regions has to scroll.
+                                .child(if body_fills {
+                                    div().w_full().min_h_full().flex_shrink_0().child(
+                                        div()
+                                            .w_full()
+                                            .debug_selector(|| "pw-panel-content".into())
+                                            .child(body),
+                                    )
+                                } else {
                                     div()
                                         .flex_shrink_0()
                                         .w_full()
@@ -539,8 +556,8 @@ pub(crate) fn panel_sheet(
                                                 .w_full()
                                                 .debug_selector(|| "pw-panel-content".into())
                                                 .child(body),
-                                        ),
-                                ),
+                                        )
+                                }),
                         )
                         // The bar is a sibling of the scrolling area, not a
                         // child of it: it stays in the viewport while the
@@ -667,6 +684,7 @@ mod tests {
                 div().h(px(40.0)).into_any_element(),
                 outer.into_any_element(),
                 Some(footer),
+                false,
                 &self.scroll,
                 cx,
             ))

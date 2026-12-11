@@ -681,6 +681,66 @@ pub(crate) fn prepare_app(args: Args) -> crate::App {
         }
     }
 
+    // The Notes sheet's divider at a chosen share, for a capture. It goes
+    // through the same clamped setter a drag uses, so the picture cannot
+    // show a split the product would refuse.
+    if let Ok(value) = std::env::var("PLANEWEAVER_GPUI_NOTES_SPLIT") {
+        if let Ok(fraction) = value.parse::<f32>() {
+            let height = std::env::var("PLANEWEAVER_GPUI_SIZE")
+                .ok()
+                .and_then(|size| {
+                    size.split_once('x')
+                        .map(|(_, height)| height.trim().to_string())
+                })
+                .and_then(|height| height.parse::<f32>().ok())
+                .unwrap_or(720.0);
+            app.notes_panel_set_default_split_fraction(
+                fraction,
+                crate::notes_panel_body_height(height),
+            );
+        }
+    }
+
+    // The Notes sheet's tree menu, grid and confirmation, for their pictures.
+    // Each goes through the method the row's control calls.
+    if let Ok(value) = std::env::var("PLANEWEAVER_GPUI_NOTES_VIEW") {
+        if value == "grid" {
+            app.notes_panel.view = crate::NoteView::Grid;
+        } else if value == "list" {
+            app.notes_panel.view = crate::NoteView::List;
+        }
+    }
+    if let Ok(value) = std::env::var("PLANEWEAVER_GPUI_NOTES_MENU") {
+        if let Some((kind, index)) = value.split_once(':') {
+            if let Ok(index) = index.parse::<usize>() {
+                match kind {
+                    "folder" => {
+                        app.notes_panel_open_folder_menu_at(index, (900.0, 320.0));
+                    }
+                    "note" => {
+                        app.notes_panel_open_note_menu_at(index, (900.0, 320.0));
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    if let Ok(value) = std::env::var("PLANEWEAVER_GPUI_NOTES_CONFIRM") {
+        if let Some((kind, index)) = value.split_once(':') {
+            if let Ok(index) = index.parse::<usize>() {
+                match kind {
+                    "folder" => {
+                        app.notes_panel_confirm_delete_folder(index);
+                    }
+                    "note" => {
+                        app.notes_panel_confirm_delete_note(index);
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+
     // The Maps sheet's card-menu proof: open one map's menu before the first
     // frame, at the card column of the window the run is sized for, so a
     // capture shows the menu a right-click draws without a pointer.

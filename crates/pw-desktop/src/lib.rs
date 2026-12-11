@@ -63,17 +63,20 @@ pub use commands::write_png;
 pub(crate) use commands::{parse_dump_size, player_dump_path};
 pub use pw_app::{
     brush_disc_diameter, clamp_brush_radius, load_map, load_map_for_open,
-    load_map_for_open_with_progress, load_session, load_session_with_progress, player_projection,
-    same_path, sample_document, sample_map, session_path, try_load_map, try_load_map_with_progress,
-    view_projection, App, Args, Assets, CampaignForm, CampaignRename, CharacterSave,
-    CharacterTarget, FogPreset, GlanceState, HomeConfirm, HomeFocus, HomeMenu, HomeRow,
-    HomeSection, HomeState, ItemRename, Key, LibraryEntry, LoadStage, LoadedMap, MeasureMode,
-    MeasureUnit, Measurement, MediaMenu, MediaMove, MediaRow, MediaState, MediaTrashEntry,
-    MediaView, Modifiers, NoteMode, NoteMove, NoteOpen, NoteRow, NoteSave, NoteView,
-    NotesPanelState, NoticeAction, OpenCharacter, OpenNote, PathKind, PathRequest, PathState,
-    PathTarget, Presentation, RenameTarget, Screen, SelectionAction, SelectionMenu, SettingsScope,
-    Stroke, TokenEdit, TokenSelection, Tool, ViewportGrab, DEFAULT_CELL_FEET, FEET_TO_METRES,
-    HEIGHT, MAP_ASSET, MAX_BRUSH_RADIUS, MIN_BRUSH_RADIUS, UNDO_DEPTH, USAGE, WIDTH,
+    load_map_for_open_with_progress, load_session, load_session_with_progress,
+    notes_panel_body_height, notes_split, player_projection, same_path, sample_document,
+    sample_map, session_path, try_load_map, try_load_map_with_progress, view_projection, App, Args,
+    Assets, CampaignForm, CampaignRename, CharacterSave, CharacterTarget, FogPreset, GlanceState,
+    HomeConfirm, HomeFocus, HomeMenu, HomeRow, HomeSection, HomeState, ItemRename, Key,
+    LibraryEntry, LoadStage, LoadedMap, MeasureMode, MeasureUnit, Measurement, MediaMenu,
+    MediaMove, MediaRow, MediaState, MediaTrashEntry, MediaView, Modifiers, NoteMode, NoteMove,
+    NoteOpen, NoteRow, NoteSave, NoteView, NotesPanelConfirm, NotesPanelMenu, NotesPanelRename,
+    NotesPanelRenameTarget, NotesPanelState, NotesSplit, NotesSplitDrag, NoticeAction,
+    OpenCharacter, OpenNote, PathKind, PathRequest, PathState, PathTarget, Presentation,
+    RenameTarget, Screen, SelectionAction, SelectionMenu, SettingsScope, Stroke, TokenEdit,
+    TokenSelection, Tool, ViewportGrab, DEFAULT_CELL_FEET, FEET_TO_METRES, HEIGHT, MAP_ASSET,
+    MAX_BRUSH_RADIUS, MIN_BRUSH_RADIUS, NOTES_PANEL_BODY_CHROME, NOTES_SPLIT_BOTTOM_MIN,
+    NOTES_SPLIT_DEFAULT, NOTES_SPLIT_DIVIDER, NOTES_SPLIT_TOP_MIN, UNDO_DEPTH, USAGE, WIDTH,
 };
 
 /// When the process started, for the cold-start measurement.

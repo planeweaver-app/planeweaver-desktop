@@ -91,7 +91,11 @@ pub use media::{
     MediaViewer, MediaViewport, MediaZoom, Presentation, RotatedFit, MEDIA_TRASH_DIR,
     MEDIA_VIEW_ENV, MEDIA_ZOOM_LIMIT, ROTATION_DETENT_DEGREES,
 };
-pub use notes_panel::NotesPanelState;
+pub use notes_panel::{
+    notes_panel_body_height, notes_split, NotesPanelConfirm, NotesPanelMenu, NotesPanelRename,
+    NotesPanelRenameTarget, NotesPanelState, NotesSplit, NotesSplitDrag, NOTES_PANEL_BODY_CHROME,
+    NOTES_SPLIT_BOTTOM_MIN, NOTES_SPLIT_DEFAULT, NOTES_SPLIT_DIVIDER, NOTES_SPLIT_TOP_MIN,
+};
 pub use paint::Stroke;
 pub use panels::{FogPreset, SettingsScope};
 pub use ping::Ping;

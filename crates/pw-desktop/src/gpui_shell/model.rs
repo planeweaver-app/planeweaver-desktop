@@ -972,6 +972,10 @@ impl Model {
         if self.app.media_viewer_open() || self.app.media_delete_confirm().is_some() {
             return;
         }
+        if self.app.notes_panel.split_drag.is_some() {
+            self.app.notes_panel_end_split_drag();
+            cx.notify();
+        }
         self.note_gesture();
         let painted = self.app.painting.is_some();
         let moved_viewport = self.app.dragging_viewport();
@@ -998,6 +1002,16 @@ impl Model {
             return;
         }
         if self.app.media_viewer_open() || self.app.media_delete_confirm().is_some() {
+            return;
+        }
+        // A divider drag belongs to the Notes sheet even though the pointer
+        // is over chrome; it is the one chrome gesture the map's move path
+        // must see, and it ends on the next release.
+        if self.app.notes_panel.split_drag.is_some() {
+            let y = position.y.as_f32();
+            let available = crate::notes_panel_body_height(self.last_logical.1);
+            self.app.notes_panel_drag_split(y, available);
+            cx.notify();
             return;
         }
         if pressed.is_some() || modifiers.alt {

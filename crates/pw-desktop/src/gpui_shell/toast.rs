@@ -225,10 +225,14 @@ impl Model {
                 relative_path,
                 folder,
             } => {
-                if let Err(error) = self
-                    .app
-                    .home_move_note_to_folder(&relative_path, folder.as_deref())
-                {
+                let result = if self.app.home().is_some() {
+                    self.app
+                        .home_move_note_to_folder(&relative_path, folder.as_deref())
+                } else {
+                    self.app
+                        .notes_panel_move_note_to_folder(&relative_path, folder.as_deref())
+                };
+                if let Err(error) = result {
                     self.toast(ToastSeverity::Error, error, None, cx);
                 }
             }
@@ -312,6 +316,15 @@ impl Model {
                     .map(|action| (pw_i18n::t("toast.undo").to_string(), toast_action(action)));
                 pending.push((ToastSeverity::Success, message, action));
             }
+        }
+        if let Some(message) = self.app.notes_panel.notice.take() {
+            let action = self
+                .app
+                .notes_panel
+                .notice_action
+                .take()
+                .map(|action| (pw_i18n::t("toast.undo").to_string(), toast_action(action)));
+            pending.push((ToastSeverity::Success, message, action));
         }
         if let Some(message) = self.app.library_notice.take() {
             let action = self

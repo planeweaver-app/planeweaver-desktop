@@ -379,6 +379,15 @@ impl Render for DmView {
                 .child(self.library_rename_layer(cx))
                 .child(self.library_delete_layer(cx));
         }
+        // The Notes sheet's tree menu, its rename form and its confirmation
+        // sit over the sheet in that order, so a menu is never clipped by the
+        // sheet that owns the row.
+        if panel == Some(Panel::Notes) {
+            root = root
+                .child(self.notes_menu_layer(cx))
+                .child(self.notes_rename_layer(cx))
+                .child(self.notes_confirm_layer(cx));
+        }
         // The Media sheet's row menu sits over the sheet it was opened from,
         // exactly as the tab's does. The shared layer dismisses on a press
         // outside it and stays inside the sheet's own edge when the keyboard

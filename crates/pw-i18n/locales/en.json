@@ -821,6 +821,8 @@
     "panel.notes.title": "Notes",
     "panel.notes.description": "The open map's notes and the campaign's whole notes tree.",
     "notes.panel.all.section": "All notes",
+    "notes.panel.divider.label": "Resize the notes sections",
+    "notes.panel.divider.tooltip": "Drag to resize; double-click to reset",
     "notes.panel.empty.campaign": "No campaign owns this map.",
     "notes.panel.empty.campaign.body": "A note needs a campaign's notes folder; open this map from its campaign.",
     "notes.panel.empty.map": "No notes for this map yet.",

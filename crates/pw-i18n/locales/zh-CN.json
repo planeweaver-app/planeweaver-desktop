@@ -821,6 +821,8 @@
     "panel.notes.title": "笔记",
     "panel.notes.description": "当前地图的笔记，以及战役的完整笔记树。",
     "notes.panel.all.section": "全部笔记",
+    "notes.panel.divider.label": "调整笔记分区大小",
+    "notes.panel.divider.tooltip": "拖动调整大小；双击重置",
     "notes.panel.empty.campaign": "没有战役包含此地图。",
     "notes.panel.empty.campaign.body": "笔记需要战役的笔记文件夹；请从所属战役打开此地图。",
     "notes.panel.empty.map": "此地图还没有笔记。",

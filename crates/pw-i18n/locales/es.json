@@ -821,6 +821,8 @@
     "panel.notes.title": "Notas",
     "panel.notes.description": "Las notas del mapa abierto y todo el árbol de notas de la campaña.",
     "notes.panel.all.section": "Todas las notas",
+    "notes.panel.divider.label": "Cambiar el tamaño de las secciones de notas",
+    "notes.panel.divider.tooltip": "Arrastra para cambiar el tamaño; doble clic para restablecer",
     "notes.panel.empty.campaign": "Ninguna campaña contiene este mapa.",
     "notes.panel.empty.campaign.body": "Una nota necesita la carpeta de notas de una campaña; abre este mapa desde su campaña.",
     "notes.panel.empty.map": "Este mapa aún no tiene notas.",

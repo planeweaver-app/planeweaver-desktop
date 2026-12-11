@@ -765,11 +765,18 @@ impl App {
     }
 
     /// Put a deleted note's file back from the campaign's notes trash.
+    ///
+    /// The editor's Notes panel deletes into the same trash, so with no start
+    /// screen open the panel's own reader puts the file back and refreshes
+    /// the tree it is showing.
     pub fn home_restore_note(&mut self, trashed: &Path, original: &Path) -> Result<(), String> {
+        if self.home.is_none() {
+            return self.notes_panel_restore_note(trashed, original).map(|_| ());
+        }
         let result = self
             .home
             .as_mut()
-            .ok_or_else(|| pw_i18n::t("home.error.open_campaign").to_string())?
+            .expect("the start screen is open")
             .restore_trashed_note(trashed, original);
         self.finish_home_action(result)
     }

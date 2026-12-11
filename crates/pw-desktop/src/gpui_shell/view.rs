@@ -772,14 +772,23 @@ impl DmView {
                 InputEvent::Change => {
                     let text = state.read(cx).value().to_string();
                     folder_model.update(cx, |model, cx| {
-                        model.app.home_set_note_folder_draft(&text);
-                        model.app.notes_panel_set_folder_draft(&text);
+                        // The sheet's one field is the new-folder draft or,
+                        // while the rename form is in front, the name being
+                        // edited. They never show together.
+                        if model.app.notes_panel.rename.is_some() {
+                            model.app.notes_panel_set_rename_name(&text);
+                        } else {
+                            model.app.home_set_note_folder_draft(&text);
+                            model.app.notes_panel_set_folder_draft(&text);
+                        }
                         cx.notify();
                     });
                 }
                 InputEvent::PressEnter { .. } => {
                     folder_model.update(cx, |model, cx| {
-                        if model.app.notes_open {
+                        if model.app.notes_panel.rename.is_some() {
+                            let _ = model.app.notes_panel_submit_rename();
+                        } else if model.app.notes_open {
                             let _ = model.app.notes_panel_create_folder();
                         } else {
                             let _ = model.app.home_create_note_folder();
