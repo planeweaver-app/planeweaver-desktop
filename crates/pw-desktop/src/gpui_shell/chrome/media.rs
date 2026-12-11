@@ -346,17 +346,48 @@ impl DmView {
             // A control that cannot work on this platform is not drawn at
             // all: a disabled mute is a promise the build cannot keep.
             let (control, hint) = if available {
+                // A toggle, not a checkbox: the state has to read at every
+                // size from the theme's primary, and a 30 px button beside the
+                // angle field is the sheet's own vocabulary for on and off.
                 let sound_model = model.clone();
-                let sound = Checkbox::new("pw-media-sound")
-                    .label(pw_i18n::t("media.present.sound"))
-                    .checked(!muted)
-                    .on_change(move |checked, _, cx| {
-                        let checked = *checked;
+                let mut sound = Button::new("pw-media-sound")
+                    .h(px(30.0))
+                    .icon(
+                        Icon::default()
+                            .path(if muted {
+                                "icons/volume-x.svg"
+                            } else {
+                                "icons/volume-2.svg"
+                            })
+                            .w(px(14.0))
+                            .h(px(14.0)),
+                    )
+                    .label(if muted {
+                        pw_i18n::t("media.present.muted")
+                    } else {
+                        pw_i18n::t("media.present.sound")
+                    })
+                    .tooltip(if muted {
+                        pw_i18n::t("media.present.sound.on.tooltip")
+                    } else {
+                        pw_i18n::t("media.present.sound.off.tooltip")
+                    })
+                    .accessibility_label(if muted {
+                        pw_i18n::t("media.present.muted")
+                    } else {
+                        pw_i18n::t("media.present.sound")
+                    })
+                    .on_click(move |_, _, cx| {
                         sound_model.update(cx, |model, cx| {
-                            model.app.set_presentation_muted(!checked);
+                            model.app.toggle_presentation_sound();
                             cx.notify();
                         });
                     });
+                sound = if muted {
+                    sound.ghost()
+                } else {
+                    sound.primary()
+                };
                 (
                     sound.into_any_element(),
                     pw_i18n::t("media.present.sound.hint").to_string(),

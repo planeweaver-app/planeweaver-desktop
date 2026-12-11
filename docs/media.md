@@ -361,12 +361,15 @@ mechanism. They are the DM's window on its **Players** segment with
 `diego_muere.mp4` turned 30° and unmuted, through the same `App` methods the
 sheet's controls call (`PLANEWEAVER_GPUI_MEDIA_PRESENT`,
 `PLANEWEAVER_GPUI_MEDIA_ANGLE`, `PLANEWEAVER_GPUI_MEDIA_SOUND`), at
-1280 × 720 and 1000 × 620 in Dark and Light. The 1000 × 620 Dark one is
-**withheld**: in that window the checked Sound control's indicator renders in
-the theme's muted fill instead of the primary one (measured fill
-`#303030` against `#fafafa` at 1280 × 720 and `#171717` at 1000 × 620 Light,
-while the app reports `muted false, available true` in the same run), so the
-three published pictures are the ones whose controls read correctly.
+1280 × 720 and 1000 × 620 in Dark and Light. The sound control is a 30 px
+toggle, primary when the sound is on: the published four measure `#fafafa` on
+the `#0a0a0a` surface in Dark and `#171717` on the `#ffffff` surface in Light,
+at both sizes. It is a button rather than a checkbox because gpui-kit's
+checkbox paints its indicator from a theme token that, in a window created
+after the theme change, still carried the *other* mode's primary: measured
+`#171717` on the dark surface at 1000 × 620 while 1280 × 720 read `#fafafa`,
+with the app reporting the control checked and the backend available in the
+same run.
 
 ## The app's own viewer
 
