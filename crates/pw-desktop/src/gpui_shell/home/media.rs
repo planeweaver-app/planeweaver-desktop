@@ -593,8 +593,7 @@ impl DmView {
                 *index,
                 row,
                 entry.as_ref(),
-                *index == selected,
-                *index + 1 == rows.len(),
+                (*index == selected, *index + 1 == rows.len()),
                 cx,
             ));
         }
@@ -607,10 +606,10 @@ impl DmView {
         index: usize,
         row: &MediaRow,
         entry: Option<&MediaEntry>,
-        selected: bool,
-        last: bool,
+        state: (bool, bool),
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let (selected, last) = state;
         let is_folder = matches!(row, MediaRow::Folder { .. });
         let (label, meta, date) = match row {
             MediaRow::Folder { path, .. } => (

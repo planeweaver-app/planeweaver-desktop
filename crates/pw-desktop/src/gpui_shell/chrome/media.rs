@@ -148,8 +148,10 @@ impl DmView {
                     *index,
                     row,
                     entry.as_ref(),
-                    *index == selected,
-                    rows.len(),
+                    (
+                        *index == selected,
+                        crate::gpui_shell::media_row_edge(*index, rows.len()),
+                    ),
                     model,
                     cx,
                 ));
@@ -805,12 +807,11 @@ impl DmView {
         index: usize,
         row: &MediaRow,
         entry: Option<&MediaEntry>,
-        selected: bool,
-        count: usize,
+        state: (bool, crate::gpui_shell::MediaRowEdge),
         model: &Entity<Model>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let edge = crate::gpui_shell::media_row_edge(index, count);
+        let (selected, edge) = state;
         let select_model = model.clone();
         let open_relative = match row {
             MediaRow::Item { relative, .. } => Some(relative.clone()),

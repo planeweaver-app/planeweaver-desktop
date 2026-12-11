@@ -63,13 +63,13 @@ fn a_media_list_row_takes_the_radius_of_the_edge_it_touches() {
     assert_eq!(media_row_edge(1, 4), MediaRowEdge::Middle);
     assert_eq!(media_row_edge(2, 4), MediaRowEdge::Middle);
     assert_eq!(media_row_edge(3, 4), MediaRowEdge::Last);
-    assert_eq!(media_row_edge(3, 4).bottom(), true);
-    assert_eq!(media_row_edge(3, 4).top(), false);
-    assert_eq!(media_row_edge(0, 4).top(), true);
-    assert_eq!(media_row_edge(1, 4).top(), false);
-    assert_eq!(media_row_edge(1, 4).bottom(), false);
-    assert_eq!(media_row_edge(0, 1).top(), true);
-    assert_eq!(media_row_edge(0, 1).bottom(), true);
+    assert!(media_row_edge(3, 4).bottom());
+    assert!(!media_row_edge(3, 4).top());
+    assert!(media_row_edge(0, 4).top());
+    assert!(!media_row_edge(1, 4).top());
+    assert!(!media_row_edge(1, 4).bottom());
+    assert!(media_row_edge(0, 1).top());
+    assert!(media_row_edge(0, 1).bottom());
 }
 
 #[test]

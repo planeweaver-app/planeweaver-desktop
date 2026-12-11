@@ -41,6 +41,9 @@ pub(crate) fn campaign_mark_element(mark: CampaignMark, ink: Hsla, size: f32) ->
     }
 }
 
+/// A campaign preset SVG's bytes and the file stamp they were read at.
+pub(crate) type CampaignSvg = (Option<std::time::SystemTime>, Option<Arc<[u8]>>);
+
 pub(crate) struct DmView {
     pub(crate) model: Entity<Model>,
     pub(crate) focus: FocusHandle,
@@ -99,8 +102,7 @@ pub(crate) struct DmView {
     /// Campaign preset SVGs read once, keyed by their file path and the
     /// file's modification time. The bytes are the vendored Tabler file;
     /// the dialog and the rail tint them with `currentColor`.
-    pub(crate) campaign_svgs:
-        HashMap<std::path::PathBuf, (Option<std::time::SystemTime>, Option<Arc<[u8]>>)>,
+    pub(crate) campaign_svgs: HashMap<std::path::PathBuf, CampaignSvg>,
     /// The new-campaign form's name field.
     pub(crate) home_campaign_name_input: Entity<InputState>,
     /// The typed campaign name in the delete-campaign confirmation.
