@@ -299,6 +299,7 @@ impl Model {
             panel_open: self.app.panel_open(),
             tool: self.app.tool,
             rail_collapsed: self.rail_collapsed,
+            nav_expanded: self.app.appearance.nav_expanded,
             share_open: self.app.share.open,
             hint_width: self.hint_width,
         }
@@ -308,6 +309,22 @@ impl Model {
     /// it is: the keys work in both states.
     pub(crate) fn toggle_rail(&mut self, cx: &mut Context<Self>) {
         self.rail_collapsed = !self.rail_collapsed;
+        cx.notify();
+    }
+
+    /// Ask the panel strip for the state its toggle names.
+    ///
+    /// The request is what persists; the width floor still decides what is
+    /// drawn, so at a window too narrow for the words the strip stays icons
+    /// and the toggle's tooltip has already said why. Asking for labels while
+    /// the floor wins is still recorded: they appear as soon as the window can
+    /// hold them, without another press.
+    pub(crate) fn press_nav_toggle(&mut self, cx: &mut Context<Self>) {
+        let expanded =
+            super::chrome::nav_shows_labels(self.app.appearance.nav_expanded, self.last_logical.0);
+        if self.app.set_nav_expanded(!expanded) {
+            let _ = self.app.save_appearance();
+        }
         cx.notify();
     }
 

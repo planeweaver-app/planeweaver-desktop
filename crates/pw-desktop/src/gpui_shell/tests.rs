@@ -13,8 +13,18 @@ fn state(tool: Tool) -> ChromeInput {
         panel_open: false,
         tool,
         rail_collapsed: false,
+        nav_expanded: false,
         share_open: false,
         hint_width: 300.0,
+    }
+}
+
+/// The same state with the DM having asked the panel strip for its labels:
+/// the drawn width still answers to the window.
+fn labelled(tool: Tool) -> ChromeInput {
+    ChromeInput {
+        nav_expanded: true,
+        ..state(tool)
     }
 }
 
@@ -366,6 +376,50 @@ fn the_compact_tool_card_anchors_to_the_selected_tools_row() {
 }
 
 #[test]
+fn the_new_strip_toggle_does_not_move_the_compact_tool_card() {
+    // The strip's toggle changes the bottom card, never the dock's. At a
+    // width where both strip forms are possible, the compact dock's card
+    // keeps the exact place it landed with: 10 points right of the column and
+    // its top on the selected tool's row, a 0 px offset from that row.
+    for (width, height) in [(1600.0, 720.0), (1600.0, 620.0)] {
+        for tool in [Tool::Reveal, Tool::Shroud, Tool::Measure] {
+            let mut icons = collapsed(tool);
+            icons.nav_expanded = false;
+            let mut words = collapsed(tool);
+            words.nav_expanded = true;
+
+            let compact_strip = chrome_layout(width, height, icons);
+            let labelled_strip = chrome_layout(width, height, words);
+            assert!(
+                !compact_strip.nav_expanded && labelled_strip.nav_expanded,
+                "the fixture must exercise both strip forms at {width}x{height}"
+            );
+            assert_ne!(compact_strip.nav.width, labelled_strip.nav.width);
+
+            let card = compact_strip
+                .rail_controls
+                .expect("the compact tool's card");
+            assert_eq!(
+                card,
+                labelled_strip
+                    .rail_controls
+                    .expect("the labelled strip's card"),
+                "the strip's form moved the {} card at {width}x{height}",
+                tool.title()
+            );
+            assert!(
+                (card.x - (compact_strip.rail.x + compact_strip.rail.width + 10.0)).abs() < 1e-4,
+                "the card sits to the right of the strip"
+            );
+            assert!(
+                (card.y - compact_strip.tool_row(tool).y).abs() < 1e-4,
+                "the card's top is the selected tool's row, 0 px offset"
+            );
+        }
+    }
+}
+
+#[test]
 fn the_measure_card_reserves_two_mode_rows_and_the_share_toggle() {
     // 12 px padding, a 44 px Line/Circle row, 8 px; a 44 px Cone/Square row,
     // 8 px; and the 32 px Show-to-players toggle. Square shares Cone's row
@@ -459,27 +513,40 @@ fn the_view_switch_is_centred_on_the_window_not_on_the_stage() {
 
 #[test]
 fn the_sheet_buttons_go_compact_before_they_reach_the_centred_switch() {
-    // The labelled strip ends at 20 + 565 = 585 and the centred switch
-    // starts at `width / 2 - 122`; with the scaffold's 10 points between
-    // neighbours, 1434 is the exact boundary and 1440 is the rounded one.
-    // One point under it the five buttons are icons; at it they keep their
-    // words and still clear the switch.
-    let compact = chrome_layout(1439.0, 720.0, state(Tool::Select));
+    // The strip's own floor, with the DM asking for icons: the labelled card
+    // ends at 20 + 601 = 621 and the centred switch starts at
+    // `width / 2 - 122`; with the scaffold's 10 points between neighbours,
+    // 1506 is the exact boundary and 1512 is the rounded one. One point
+    // under it the five buttons are icons; at it they keep their words and
+    // still clear the switch.
+    let compact = chrome_layout(1511.0, 720.0, state(Tool::Select));
     assert!(
-        (compact.nav.width - 245.0).abs() < 1e-4,
-        "1439 is compact: {}",
+        (compact.nav.width - 281.0).abs() < 1e-4,
+        "1511 is compact: {}",
         compact.nav.width
     );
-    let labelled = chrome_layout(1440.0, 720.0, state(Tool::Select));
+    assert!(!compact.nav_expanded);
+    let labelled = chrome_layout(1512.0, 720.0, labelled(Tool::Select));
     assert!(
-        (labelled.nav.width - 565.0).abs() < 1e-4,
-        "1440 keeps the words: {}",
+        (labelled.nav.width - 601.0).abs() < 1e-4,
+        "1512 keeps the words: {}",
         labelled.nav.width
     );
+    assert!(labelled.nav_expanded);
     assert!(
         labelled.view.x >= labelled.nav.x + labelled.nav.width + 10.0,
-        "the labelled strip still clears the centred switch at 1440"
+        "the labelled strip still clears the centred switch at 1512"
     );
+
+    // The toggle is part of each card, not a floating square beside it: the
+    // five sheet buttons keep the room they had, which is 108.2 points each
+    // labelled and 44.2 as icons.
+    let inner: f32 = 601.0 - 2.0 * 4.0 - 5.0 * 4.0 - 32.0;
+    assert!((inner / 5.0 - 108.2).abs() < 1e-4);
+    let icons = chrome_layout(1280.0, 720.0, state(Tool::Select));
+    let inner: f32 = 281.0 - 2.0 * 4.0 - 5.0 * 4.0 - 32.0;
+    assert!((inner / 5.0 - 44.2).abs() < 1e-4);
+    assert!((icons.nav.width - 281.0).abs() < 1e-4);
 
     // At the minimum window the strip is icon-only on both sides of the
     // sheet: closed and open. Its right edge never reaches the switch's.
@@ -490,13 +557,93 @@ fn the_sheet_buttons_go_compact_before_they_reach_the_centred_switch() {
             input.rail_collapsed = dock;
             let layout = chrome_layout(1000.0, 620.0, input);
             assert!(
-                (layout.nav.width - 245.0).abs() < 1e-4,
+                (layout.nav.width - 281.0).abs() < 1e-4,
                 "the 1000 x 620 strip is icon-only (sheet open: {open}, collapsed: {dock})"
             );
             assert!(
                 layout.nav.x + layout.nav.width + 10.0 <= layout.view.x,
                 "the icon strip clears the centred switch at 1000 x 620"
             );
+        }
+    }
+}
+
+#[test]
+fn the_panel_strip_draws_the_choice_the_window_permits() {
+    // Icons are the default at every width, even where the words would fit:
+    // the choice is the DM's, and a fresh install has asked for nothing.
+    for width in [1000.0, 1280.0, 1512.0, 1920.0] {
+        let compact = chrome_layout(width, 720.0, state(Tool::Select));
+        assert!(!compact.nav_expanded, "compact at {width}");
+        assert!((compact.nav.width - 281.0).abs() < 1e-4);
+    }
+
+    // An explicit request for the words wins only while they fit. 1280 is
+    // not enough for the five words beside the centred switch, and 1000 is
+    // far under it: both draw the icon strip and say so.
+    for width in [1000.0, 1280.0, 1511.0] {
+        let floored = chrome_layout(width, 720.0, labelled(Tool::Select));
+        assert!(
+            !floored.nav_expanded,
+            "the width floor wins at {width}: the labels cannot clear the switch"
+        );
+        assert!((floored.nav.width - 281.0).abs() < 1e-4);
+    }
+    let fits = chrome_layout(1512.0, 720.0, labelled(Tool::Select));
+    assert!(fits.nav_expanded);
+    assert!((fits.nav.width - 601.0).abs() < 1e-4);
+
+    // The helper and the layout answer the same question.
+    assert!(super::chrome::nav_shows_labels(true, 1512.0));
+    assert!(!super::chrome::nav_shows_labels(true, 1511.999));
+    assert!(!super::chrome::nav_shows_labels(false, 1920.0));
+}
+
+#[test]
+fn the_panel_strips_toggle_names_the_state_a_press_asks_for() {
+    use super::chrome::navigation::NavToggleFace;
+
+    // Compact: the icon points at the words; labelled: back to icons.
+    let compact = NavToggleFace::of(false, false);
+    assert_eq!(compact, NavToggleFace::Expand);
+    assert_eq!(compact.icon(), "icons/chevron-right.svg");
+    assert_eq!(compact.key(), "chrome.nav.expand");
+
+    let expanded = NavToggleFace::of(true, false);
+    assert_eq!(expanded, NavToggleFace::Collapse);
+    assert_eq!(expanded.icon(), "icons/chevron-left.svg");
+    assert_eq!(expanded.key(), "chrome.nav.collapse");
+
+    // The floor keeps the strip compact, so the face still offers the words;
+    // its label names the width they need instead of pretending they fit.
+    let floored = NavToggleFace::of(false, true);
+    assert_eq!(floored, NavToggleFace::ExpandWhy);
+    assert_eq!(floored.icon(), "icons/chevron-right.svg");
+    assert_eq!(floored.key(), "chrome.nav.expand_why");
+    assert!(
+        floored.label().contains("1512"),
+        "the floor's tooltip says the width: {}",
+        floored.label()
+    );
+    assert_ne!(floored.label(), compact.label());
+
+    // Every face's key is complete in the three shipped catalogues, and the
+    // why form keeps its placeholder there.
+    for face in [
+        NavToggleFace::Collapse,
+        NavToggleFace::Expand,
+        NavToggleFace::ExpandWhy,
+    ] {
+        for language in pw_i18n::Language::ALL {
+            let value = pw_i18n::value_for(language, face.key())
+                .unwrap_or_else(|| panic!("{} is missing in {language:?}", face.key()));
+            if face == NavToggleFace::ExpandWhy {
+                assert!(
+                    value.contains("{width}"),
+                    "{} lost its width in {language:?}: {value}",
+                    face.key()
+                );
+            }
         }
     }
 }

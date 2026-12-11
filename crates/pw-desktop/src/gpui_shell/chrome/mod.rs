@@ -35,24 +35,39 @@ const RAIL_HEIGHT: f32 = RAIL_PAD * 2.0
     + RAIL_GAP
     + RAIL_TOGGLE;
 
-const NAV_WIDTH: f32 = 565.0;
-/// The five-button row at its icon-only width: one icon per sheet, which is
-/// what the bottom-left card keeps whenever the labelled strip would run
-/// into a view switch centred on the window.
-const NAV_COMPACT_WIDTH: f32 = 245.0;
+/// The five sheet buttons at their labelled width: the row's own padding,
+/// the gaps and 108.2 points of icon, word and keycap each.
+const NAV_LABELS_WIDTH: f32 = 565.0;
+/// The same five targets as icons only.
+const NAV_ICONS_WIDTH: f32 = 245.0;
 const NAV_HEIGHT: f32 = 48.0;
 const NAV_GAP: f32 = 4.0;
+/// The strip's own padding, which the toggle's vertical margin repeats so a
+/// 32 px square centres in the 48 px card.
+const NAV_PAD: f32 = 4.0;
 
-/// The smallest window that holds the five labelled sheet buttons beside a
-/// view switch centred on the window.
+/// The compact/expand control at the end of the strip: the dock's own 32 px
+/// footer toggle, so the two strips teach the same gesture at the same size.
+const NAV_TOGGLE: f32 = 32.0;
+
+/// The labelled strip: the five sheet buttons exactly as they were, plus the
+/// toggle and the gap before it. The toggle is a fixed square, so the five
+/// words keep the points they had and adding it widens the card rather than
+/// squeezing a label.
+pub(crate) const NAV_LABELLED_WIDTH: f32 = NAV_LABELS_WIDTH + NAV_GAP + NAV_TOGGLE;
+/// The icon strip plus the same toggle: the five 44.2 px targets keep their
+/// size too.
+pub(crate) const NAV_ICONS_TOTAL_WIDTH: f32 = NAV_ICONS_WIDTH + NAV_GAP + NAV_TOGGLE;
+
+/// The smallest window that holds the labelled strip beside a view switch
+/// centred on the window.
 ///
-/// The labelled strip ends at 20 + 565 = 585, the switch's left edge is
+/// The labelled strip ends at 20 + 601 = 621, the switch's left edge is
 /// `width / 2 - 122`, and the scaffold leaves 10 points between neighbours,
-/// so 585 + 10 + 122 = 717 is the least half-width: 1434. Rounded up to a
-/// whole 1440 so the two ends never sit on the same pixel. Below it the
-/// strip is icon-only, earlier than the old 1240, because a labelled row
-/// would otherwise push the switch off the window's centre.
-const NAV_LABELLED_MIN_WIDTH: f32 = 1440.0;
+/// so 621 + 10 + 122 = 753 is the least half-width: 1506. Rounded up to 1512
+/// so the two ends never sit on the same pixel and the width stays a whole
+/// number of pixels at the usual scale factors (1512 = 8 × 189).
+pub(crate) const NAV_LABELLED_MIN_WIDTH: f32 = 1512.0;
 
 /// The DM/players switch: two buttons, each with an icon and its own word.
 /// 200 held the English pair and not "Vista del DM" beside "Jugadores":
@@ -136,6 +151,10 @@ pub(crate) struct ChromeInput {
     pub(crate) panel_open: bool,
     pub(crate) tool: Tool,
     pub(crate) rail_collapsed: bool,
+    /// The DM asked the bottom strip of panel buttons for its labels. The
+    /// width rule below is the floor: the drawn state is this request only
+    /// while the words fit beside the centred view switch.
+    pub(crate) nav_expanded: bool,
     /// The Share dropdown is open.
     pub(crate) share_open: bool,
     /// The shortcut hint's measured content width.
@@ -157,6 +176,9 @@ pub(crate) struct ChromeLayout {
     /// and the view switch to sit side by side.
     pub(crate) hint: Option<HudRect>,
     pub(crate) nav: HudRect,
+    /// Whether the strip draws its labels: the request honoured by the width
+    /// floor. The toggle's face and its explanation both read this.
+    pub(crate) nav_expanded: bool,
     pub(crate) view: HudRect,
     pub(crate) share: HudRect,
     /// The Share dropdown, when open, directly under its control.
@@ -345,6 +367,17 @@ impl DmView {
     }
 }
 
+/// Whether the bottom strip of panel buttons draws its labels.
+///
+/// The request is the DM's preference and the window is the floor: the words
+/// need [`NAV_LABELLED_MIN_WIDTH`] to clear the view switch centred on the
+/// window. Below it the strip keeps its five targets as icons, and the
+/// toggle's tooltip says why. A request for icons asks for no room, so it is
+/// always honoured.
+pub(crate) fn nav_shows_labels(requested: bool, view_width: f32) -> bool {
+    requested && view_width.max(0.0) >= NAV_LABELLED_MIN_WIDTH
+}
+
 pub(crate) fn chrome_layout(view_width: f32, view_height: f32, state: ChromeInput) -> ChromeLayout {
     let width = view_width.max(1.0);
     let height = view_height.max(1.0);
@@ -366,14 +399,16 @@ pub(crate) fn chrome_layout(view_width: f32, view_height: f32, state: ChromeInpu
     };
     let rail_height = RAIL_HEIGHT;
     let rail_top = HUD_EDGE + IDENTITY_HEIGHT + HUD_GAP;
-    // Five labelled buttons take 565 points. Beside a switch centred on
-    // the window they only fit from 1440 up; below that the row keeps its
-    // five targets and drops the words, every button keeping its icon, its
-    // tooltip and its accessible name.
-    let nav_width = if width < NAV_LABELLED_MIN_WIDTH {
-        NAV_COMPACT_WIDTH
+    // Five labelled buttons take 565 points and the strip's own toggle 36
+    // more. Beside a switch centred on the window they only fit from 1512
+    // up; below that the row keeps its five targets and drops the words,
+    // every button keeping its icon, its tooltip and its accessible name.
+    // The DM's request is the preference; this window is the floor.
+    let nav_expanded = nav_shows_labels(state.nav_expanded, width);
+    let nav_width = if nav_expanded {
+        NAV_LABELLED_WIDTH
     } else {
-        NAV_WIDTH
+        NAV_ICONS_TOTAL_WIDTH
     };
     let nav_top = height - HUD_EDGE - NAV_HEIGHT;
     // The brush and Measure controls belong to the tool in hand and keep
@@ -469,6 +504,7 @@ pub(crate) fn chrome_layout(view_width: f32, view_height: f32, state: ChromeInpu
             width: nav_width,
             height: NAV_HEIGHT,
         },
+        nav_expanded,
         view: HudRect {
             x: view_x,
             y: view_top,
@@ -594,7 +630,7 @@ mod chip;
 mod library;
 mod media;
 mod menu;
-mod navigation;
+pub(crate) mod navigation;
 mod notes;
 mod overlay;
 mod panel;

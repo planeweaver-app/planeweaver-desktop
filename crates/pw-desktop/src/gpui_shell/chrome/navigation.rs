@@ -162,6 +162,64 @@ pub(crate) fn apply_view_segment_press(app: &mut crate::App, index: usize) {
     app.set_player_view(view_switch_target(index));
 }
 
+/// The face of the strip's compact/expand control.
+///
+/// The icon names the state a press asks for, not the one drawn: a compact
+/// strip offers `expand`, an expanded one `collapse`. When the window's floor
+/// is what keeps the strip compact, the face still offers `expand` and its
+/// label carries the width the words need, so the button never pretends the
+/// strip is something the window cannot draw.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum NavToggleFace {
+    /// The strip is labelled; a press asks for icons.
+    Collapse,
+    /// The DM asked for icons and the window honours it; a press asks for
+    /// the words.
+    Expand,
+    /// The DM asked for the words and the window is too narrow for them; a
+    /// press still asks for them and the label says the width they need.
+    ExpandWhy,
+}
+
+impl NavToggleFace {
+    pub(crate) fn of(expanded: bool, floored: bool) -> Self {
+        if expanded {
+            Self::Collapse
+        } else if floored {
+            Self::ExpandWhy
+        } else {
+            Self::Expand
+        }
+    }
+
+    pub(crate) fn icon(self) -> &'static str {
+        match self {
+            Self::Collapse => "icons/chevron-left.svg",
+            Self::Expand | Self::ExpandWhy => "icons/chevron-right.svg",
+        }
+    }
+
+    pub(crate) fn key(self) -> &'static str {
+        match self {
+            Self::Collapse => "chrome.nav.collapse",
+            Self::Expand => "chrome.nav.expand",
+            Self::ExpandWhy => "chrome.nav.expand_why",
+        }
+    }
+
+    /// The tooltip and the accessible name: the why form names the width the
+    /// words need, so the strip's compact state always has an explanation.
+    pub(crate) fn label(self) -> String {
+        match self {
+            Self::ExpandWhy => pw_i18n::t_args(
+                self.key(),
+                &[("width", &format!("{NAV_LABELLED_MIN_WIDTH:.0}"))],
+            ),
+            _ => pw_i18n::t(self.key()).to_string(),
+        }
+    }
+}
+
 impl DmView {
     /// The shortcut hint's width: its own content, or the full bar while it
     /// is carrying a players' window notice.
@@ -202,7 +260,9 @@ impl DmView {
 
     pub(crate) fn navigation(&self, model: &Entity<Model>, cx: &App) -> AnyElement {
         let layout = self.hud_layout(cx);
-        let compact = layout.nav.width < 300.0;
+        let expanded = layout.nav_expanded;
+        let requested = model.read(cx).app.appearance.nav_expanded;
+        let floored = requested && !expanded;
         let open_panel = panel_of(&model.read(cx).app);
         let mut row = div()
             .absolute()
@@ -212,7 +272,7 @@ impl DmView {
             .h(px(layout.nav.height))
             .flex()
             .gap(px(NAV_GAP))
-            .p(px(4.0))
+            .p(px(NAV_PAD))
             .rounded(px(12.0))
             .bg(cx.theme().popover)
             .border_1()
@@ -267,7 +327,23 @@ impl DmView {
                         "chrome.nav.tooltip",
                         &[("panel", label), ("key", key)],
                     ))
-                    .child(if compact {
+                    .child(if expanded {
+                        div()
+                            .w_full()
+                            .flex()
+                            .items_center()
+                            .gap(px(7.0))
+                            .child(
+                                Icon::default()
+                                    .path(icon)
+                                    .w(px(16.0))
+                                    .h(px(16.0))
+                                    .text_color(cx.theme().muted_foreground),
+                            )
+                            .child(div().flex_1().text_size(px(12.0)).child(chrome_text(label)))
+                            .child(Kbd::label(key))
+                            .into_any_element()
+                    } else {
                         div()
                             .w_full()
                             .flex()
@@ -285,28 +361,43 @@ impl DmView {
                                     }),
                             )
                             .into_any_element()
-                    } else {
-                        div()
-                            .w_full()
-                            .flex()
-                            .items_center()
-                            .gap(px(7.0))
-                            .child(
-                                Icon::default()
-                                    .path(icon)
-                                    .w(px(16.0))
-                                    .h(px(16.0))
-                                    .text_color(cx.theme().muted_foreground),
-                            )
-                            .child(div().flex_1().text_size(px(12.0)).child(chrome_text(label)))
-                            .child(Kbd::label(key))
-                            .into_any_element()
                     })
                     .on_click(move |_, _, cx| {
                         model.update(cx, |model, cx| model.open_panel(panel, cx));
                     }),
             );
         }
+
+        // The last button folds the words away or brings them back. It is the
+        // dock's own footer gesture in the strip's direction, and the icon
+        // names what a press asks for rather than what is drawn: a press on a
+        // compact strip asks for labels even when the window's floor is what
+        // keeps them off, and the tooltip carries the width they need.
+        let (icon, label) = {
+            let face = NavToggleFace::of(expanded, floored);
+            (face.icon(), face.label())
+        };
+        let model_for_toggle = model.clone();
+        row = row.child(
+            Button::new("pw-nav-toggle")
+                .ghost()
+                .w(px(NAV_TOGGLE))
+                .h(px(NAV_TOGGLE))
+                .my(px(NAV_PAD))
+                .flex_shrink_0()
+                .accessibility_label(label.clone())
+                .tooltip(label)
+                .icon(
+                    Icon::default()
+                        .path(icon)
+                        .w(px(16.0))
+                        .h(px(16.0))
+                        .text_color(cx.theme().muted_foreground),
+                )
+                .on_click(move |_, _, cx| {
+                    model_for_toggle.update(cx, |model, cx| model.press_nav_toggle(cx));
+                }),
+        );
         row.into_any_element()
     }
 
@@ -620,6 +711,7 @@ mod tests {
                 panel_open,
                 tool: app.tool,
                 rail_collapsed: false,
+                nav_expanded: false,
                 share_open: false,
                 hint_width: 300.0,
             };

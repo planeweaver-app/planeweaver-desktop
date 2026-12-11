@@ -1,5 +1,6 @@
 //! The appearance choices a person makes once and expects to keep: the theme,
-//! the accent colour and the language.
+//! the accent colour, the language and whether the bottom strip of panel
+//! buttons carries its labels.
 //!
 //! They are per-user, not document state, so they live in the platform's
 //! config directory beside the Share preferences:
@@ -131,6 +132,13 @@ pub struct Appearance {
     /// The chosen language tag (`en`, `es`, `zh-CN`). `None` means "follow the
     /// system locale", resolved on load; it is the state of a first run.
     pub language: Option<String>,
+    /// Whether the bottom strip of panel buttons asks for its labels.
+    ///
+    /// The request, not the drawn state: the strip still falls back to icons
+    /// when the window cannot hold the words beside the centred view switch.
+    /// Compact is the default, so an absent key means compact and the file
+    /// an older build wrote keeps its shape until the DM asks for labels.
+    pub nav_expanded: bool,
 }
 
 pub const DEFAULT_THEME: &str = "Default Dark";
@@ -142,6 +150,7 @@ impl Default for Appearance {
             accent: AccentChoice::Theme,
             recent_accents: Vec::new(),
             language: None,
+            nav_expanded: false,
         }
     }
 }
@@ -221,11 +230,19 @@ impl Appearance {
             .map(str::trim)
             .filter(|tag| !tag.is_empty())
             .map(str::to_string);
+        // The strip's request is written only when the DM asked for labels, so
+        // a missing key (or any value this build does not know) is compact.
+        let nav_expanded = object
+            .and_then(|object| object.get("navigation"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .is_some_and(|layout| layout.eq_ignore_ascii_case("expanded"));
         Self {
             theme,
             accent,
             recent_accents,
             language,
+            nav_expanded,
         }
     }
 
@@ -247,6 +264,15 @@ impl Appearance {
         }
         if let Some(language) = &self.language {
             object.insert("language".to_string(), Value::String(language.clone()));
+        }
+        // Compact is the default and stays absent, exactly as `language`
+        // stays absent while it follows the system: a choice that needs no
+        // override does not rewrite the rest of the DM's file.
+        if self.nav_expanded {
+            object.insert(
+                "navigation".to_string(),
+                Value::String("expanded".to_string()),
+            );
         }
         let body = Value::Object(object);
         format!(
@@ -333,7 +359,7 @@ pub fn save_appearance(path: &Path, appearance: &Appearance) -> io::Result<()> {
 }
 
 impl crate::App {
-    /// Persist the current theme, accent and language.
+    /// Persist the current theme, accent, language and strip layout.
     ///
     /// Called the moment one of them changes, not on quit: a DM who picks a
     /// theme and then loses the session to a crash still has the theme.
@@ -387,6 +413,20 @@ impl crate::App {
             return false;
         }
         self.appearance.language = language;
+        true
+    }
+
+    /// Ask the bottom strip of panel buttons for its labels, or for icons.
+    ///
+    /// This is the request the DM made, not the state the strip draws: the
+    /// width rule still folds the labels away when they cannot fit beside the
+    /// centred view switch. The persistence path is the appearance file, so
+    /// the caller saves right after this returns true.
+    pub fn set_nav_expanded(&mut self, expanded: bool) -> bool {
+        if self.appearance.nav_expanded == expanded {
+            return false;
+        }
+        self.appearance.nav_expanded = expanded;
         true
     }
 }
@@ -444,6 +484,7 @@ mod tests {
             accent: AccentChoice::Custom(AccentColor::parse("#3B82F6").unwrap()),
             recent_accents: vec![AccentColor::parse("#3B82F6").unwrap()],
             language: Some("es".to_string()),
+            nav_expanded: true,
         };
         save_appearance(&path, &chosen).unwrap();
 
@@ -457,11 +498,66 @@ mod tests {
             "the custom choice survives, not just the colour"
         );
         assert_eq!(restored.language.as_deref(), Some("es"));
+        assert!(
+            restored.nav_expanded,
+            "the strip's request for labels survives a restart"
+        );
         assert_eq!(
             restored.recent_accents,
             vec![AccentColor::new(0x3b, 0x82, 0xf6)],
             "the recent row survives too"
         );
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn the_strip_starts_compact_and_a_labels_choice_survives_a_restart() {
+        let path = temporary("navigation");
+        // A profile from before the strip had a choice: theme, accent and
+        // language only. It starts compact and keeps everything it wrote.
+        std::fs::write(
+            &path,
+            "{\"theme\":\"Default Light\",\"accent\":{\"mode\":\"theme\"},\"language\":\"es\"}\n",
+        )
+        .unwrap();
+        let restored = load_appearance(&path);
+        assert!(!restored.nav_expanded, "an old profile starts compact");
+        assert_eq!(restored.theme, "Default Light");
+        assert_eq!(restored.language.as_deref(), Some("es"));
+
+        // The DM asks for labels: the request is written as its own key and
+        // read back through the same load path a restart uses.
+        let mut app = crate::App::new(crate::Args {
+            image: None,
+            grid: 70,
+            maps: Vec::new(),
+            player_view: false,
+            player_window: false,
+            token_image: None,
+            list_displays: false,
+            capture: None,
+            dump: None,
+            list_extensions: None,
+        });
+        app.appearance = restored;
+        assert!(!app.set_nav_expanded(false), "compact is already the state");
+        assert!(app.set_nav_expanded(true));
+        save_appearance(&path, &app.appearance).unwrap();
+        let labelled = load_appearance(&path);
+        assert!(labelled.nav_expanded);
+        assert_eq!(
+            labelled.theme, "Default Light",
+            "the strip's choice does not disturb the theme beside it"
+        );
+
+        // Back to icons: compact is the default, so the key is not left
+        // behind claiming a choice that is no longer made.
+        assert!(app.set_nav_expanded(false));
+        save_appearance(&path, &app.appearance).unwrap();
+        assert!(!load_appearance(&path).nav_expanded);
+        assert!(!std::fs::read_to_string(&path)
+            .unwrap()
+            .contains("navigation"));
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 
@@ -624,12 +720,17 @@ mod tests {
             accent: AccentChoice::Custom(AccentColor::new(0x10, 0xb9, 0x81)),
             recent_accents: vec![AccentColor::new(0x10, 0xb9, 0x81)],
             language: None,
+            nav_expanded: false,
         }
         .to_json();
         assert!(text.contains("\"theme\": \"Default Dark\""));
         assert!(text.contains("\"mode\": \"custom\""));
         assert!(text.contains("\"hex\": \"#10b981\""));
         assert!(!text.contains("language"));
+        assert!(
+            !text.contains("navigation"),
+            "compact is the default and is not written as a choice"
+        );
         assert!(text.ends_with('\n'));
         assert_eq!(
             Appearance::from_json(&text).accent,
