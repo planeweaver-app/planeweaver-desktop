@@ -128,10 +128,10 @@ archive, verifies its sha256, builds the libraries and writes the runner,
 `COPYING.LGPLv2.1` and `SOURCE.txt`. `appimage-release.sh` calls it before
 repacking, so a release built from a clean checkout carries all four.
 
-The AppImage measures **28,862,968 bytes** with this decoder. The same tree
-with the previous, picture-only decoder gives **28,568,056 bytes**, so the
+The AppImage measures **28,944,888 bytes** with this decoder. The same tree
+with the previous, picture-only decoder gives **28,649,976 bytes**, so the
 sound costs **294,912 bytes (0.28 MiB)** in the bundle, and with no decoder at
-all **27,580,920 bytes**. `docs/media.md` has the measurements, the coverage
+all **27,662,840 bytes**. `docs/media.md` has the measurements, the coverage
 and the gaps.
 
 The cast sender is an ordinary host binary that shares the AppImage's glibc

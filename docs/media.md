@@ -5,8 +5,8 @@ players, turned to any angle, and a video's sound plays on the machine that
 presents. The players' window is the presentation; the DM's own preview draws
 the same picture from the same state.
 
-The AppImage is **28,862,968 bytes** with the decoder, its licence and its
-source notice. The same tree with no decoder at all is **27,580,920 bytes**,
+The AppImage is **28,944,888 bytes** with the decoder, its licence and its
+source notice. The same tree with no decoder at all is **27,662,840 bytes**,
 so the decoder's own share is **1,282,048 bytes (1.22 MiB)**; the sound alone
 costs **294,912 bytes (0.28 MiB)** of that. *Sizes* below has every figure and
 how each was measured.
@@ -277,10 +277,10 @@ Windows cross build to a C compiler.
 | `planeweaver-ffmpeg`, picture only (the previous runner) | 2,686,176 | H.264/HEVC/VP8/VP9 and swscale |
 | `planeweaver-ffmpeg`, picture and sound (this change) | 3,267,904 | + AAC/Opus/Vorbis/MP3, swresample and the sound loop |
 | the runner's growth | **+581,728 (0.55 MiB, +21.7%)** | the whole of the sound in the decoder |
-| AppImage with this runner | 28,862,968 | measured after `appimage-release.sh` |
-| same tree, previous runner | 28,568,056 | the same AppDir repacked |
+| AppImage with this runner | 28,944,888 | measured after `appimage-release.sh` |
+| same tree, previous runner | 28,649,976 | the same AppDir repacked |
 | **the sound's share of the AppImage** | **294,912 (0.28 MiB)** | with minus without, same tree |
-| same tree, no decoder at all | 27,580,920 | the decoder's total share is 1,282,048 |
+| same tree, no decoder at all | 27,662,840 | the decoder's total share is 1,282,048 |
 
 The AppImage is built by `tools/dev/appimage-release.sh`, which links the
 runner with `tools/dev/build-ffmpeg.sh`. The "same tree" figures are the same
