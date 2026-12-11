@@ -680,6 +680,8 @@
     "home.note.details.tags.placeholder": "keep, factions",
     "home.note.details.maps": "地图",
     "home.note.details.characters": "角色",
+    "home.note.details.remove": "移除 {name}",
+    "home.note.details.add": "添加 {name}",
     "home.note.toolbar.heading": "标题",
     "home.note.toolbar.bold": "粗体",
     "home.note.toolbar.italic": "斜体",

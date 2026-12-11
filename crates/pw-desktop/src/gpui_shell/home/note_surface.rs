@@ -808,7 +808,14 @@ impl NoteSurface {
                             .text_color(theme.muted_foreground),
                     )
                     .label((*map).clone())
-                    .tooltip((*map).clone())
+                    .tooltip(pw_i18n::t_args(
+                        "home.note.details.remove",
+                        &[("name", map.as_str())],
+                    ))
+                    .accessibility_label(pw_i18n::t_args(
+                        "home.note.details.remove",
+                        &[("name", map.as_str())],
+                    ))
                     .on_click(move |_, _, cx| (remove)(&map_owned, cx)),
             );
         }
@@ -831,7 +838,14 @@ impl NoteSurface {
                             .text_color(theme.muted_foreground),
                     )
                     .label(map.clone())
-                    .tooltip(map.clone())
+                    .tooltip(pw_i18n::t_args(
+                        "home.note.details.add",
+                        &[("name", map.as_str())],
+                    ))
+                    .accessibility_label(pw_i18n::t_args(
+                        "home.note.details.add",
+                        &[("name", map.as_str())],
+                    ))
                     .on_click(move |_, _, cx| (add_map)(&map_owned, cx)),
             );
         }
@@ -858,7 +872,14 @@ impl NoteSurface {
                             .text_color(theme.muted_foreground),
                     )
                     .label(character.clone())
-                    .tooltip(character.clone())
+                    .tooltip(pw_i18n::t_args(
+                        "home.note.details.remove",
+                        &[("name", character.as_str())],
+                    ))
+                    .accessibility_label(pw_i18n::t_args(
+                        "home.note.details.remove",
+                        &[("name", character.as_str())],
+                    ))
                     .on_click(move |_, _, cx| (remove)(&character_owned, cx)),
             );
         }
@@ -882,7 +903,14 @@ impl NoteSurface {
                             .text_color(theme.muted_foreground),
                     )
                     .label(name.clone())
-                    .tooltip(name.clone())
+                    .tooltip(pw_i18n::t_args(
+                        "home.note.details.add",
+                        &[("name", name.as_str())],
+                    ))
+                    .accessibility_label(pw_i18n::t_args(
+                        "home.note.details.add",
+                        &[("name", name.as_str())],
+                    ))
                     .on_click(move |_, _, cx| (add_character)(&id, cx)),
             );
         }

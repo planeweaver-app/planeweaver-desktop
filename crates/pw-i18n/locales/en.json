@@ -680,6 +680,8 @@
     "home.note.details.tags.placeholder": "keep, factions",
     "home.note.details.maps": "Maps",
     "home.note.details.characters": "Characters",
+    "home.note.details.remove": "Remove {name}",
+    "home.note.details.add": "Add {name}",
     "home.note.toolbar.heading": "Heading",
     "home.note.toolbar.bold": "Bold",
     "home.note.toolbar.italic": "Italic",
