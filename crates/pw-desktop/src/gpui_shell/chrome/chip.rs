@@ -41,7 +41,7 @@ pub(crate) fn return_to_home(app: &mut crate::App) {
 fn identity_row(
     name: String,
     meta: String,
-    icon: Option<Arc<RenderImage>>,
+    icon: Option<CampaignMark>,
     back: impl IntoElement,
     cx: &App,
 ) -> impl IntoElement {
@@ -63,12 +63,15 @@ fn identity_row(
                     .bg(cx.theme().muted)
                     .border_1()
                     .border_color(cx.theme().border)
+                    .flex()
+                    .items_center()
+                    .justify_center()
                     .debug_selector(|| "pw-identity-icon".into())
-                    .child(
-                        img(ImageSource::Render(icon))
-                            .object_fit(ObjectFit::Cover)
-                            .size_full(),
-                    ),
+                    .child(campaign_mark_element(
+                        icon,
+                        cx.theme().muted_foreground,
+                        18.0,
+                    )),
             )
         })
         .child(
@@ -136,9 +139,8 @@ impl DmView {
             .app
             .library_campaign
             .as_ref()
-            .map(pw_app::home::icon_path)
-            .filter(|path| path.is_file());
-        let icon = icon_path.and_then(|path| self.campaign_icon(&path, cx));
+            .and_then(pw_app::home::icon_file);
+        let icon = icon_path.and_then(|path| self.campaign_mark(&path, cx));
         let layout = self.hud_layout(cx);
         let home_model = model.clone();
         let back = Button::new("pw-home")

@@ -59,8 +59,8 @@ mod screen;
 pub use categories::ordered_folders;
 
 pub use icon::{
-    campaign_icon_preset, clear_icon, has_icon, icon_path, set_icon, set_icon_from_bytes,
-    CampaignIconPreset, CAMPAIGN_ICON_PRESETS,
+    campaign_icon_preset, clear_icon, has_icon, icon_file, icon_path, icon_svg_path, set_icon,
+    set_preset_icon, CampaignIconPreset, CAMPAIGN_ICON_PRESETS,
 };
 
 pub use character::{CharacterNotesBlockView, CharacterSave, CharacterTarget, OpenCharacter};

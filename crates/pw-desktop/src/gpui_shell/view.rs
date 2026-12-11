@@ -16,6 +16,31 @@ pub(crate) enum HomeModalShown {
     IconPicker,
 }
 
+/// The two files a campaign icon can be: a chosen image, decoded once, or a
+/// vendored preset SVG, whose bytes the theme tints with `currentColor`.
+#[derive(Clone)]
+pub(crate) enum CampaignMark {
+    Image(Arc<RenderImage>),
+    Svg(Arc<[u8]>),
+}
+
+/// The inside of a campaign's icon tile: a chosen image covers the tile, a
+/// preset SVG sits centred on the theme's ink at the row's icon size.
+pub(crate) fn campaign_mark_element(mark: CampaignMark, ink: Hsla, size: f32) -> AnyElement {
+    match mark {
+        CampaignMark::Image(image) => img(ImageSource::Render(image))
+            .object_fit(ObjectFit::Cover)
+            .size_full()
+            .into_any_element(),
+        CampaignMark::Svg(bytes) => Icon::default()
+            .data(&bytes)
+            .w(px(size))
+            .h(px(size))
+            .text_color(ink)
+            .into_any_element(),
+    }
+}
+
 pub(crate) struct DmView {
     pub(crate) model: Entity<Model>,
     pub(crate) focus: FocusHandle,
@@ -68,9 +93,11 @@ pub(crate) struct DmView {
     /// not decode is `None`, so the fallback is not retried every frame.
     pub(crate) campaign_icons:
         HashMap<std::path::PathBuf, (Option<std::time::SystemTime>, Option<Arc<RenderImage>>)>,
-    /// The decoded preset icons for the campaign icon dialog, by preset id.
-    /// Decoded once: a dialog redraw must not re-decode ten PNGs a frame.
-    pub(crate) campaign_icon_presets: HashMap<&'static str, Option<Arc<RenderImage>>>,
+    /// Campaign preset SVGs read once, keyed by their file path and the
+    /// file's modification time. The bytes are the vendored Tabler file;
+    /// the dialog and the rail tint them with `currentColor`.
+    pub(crate) campaign_svgs:
+        HashMap<std::path::PathBuf, (Option<std::time::SystemTime>, Option<Arc<[u8]>>)>,
     /// The new-campaign form's name field.
     pub(crate) home_campaign_name_input: Entity<InputState>,
     /// The typed campaign name in the delete-campaign confirmation.
@@ -854,7 +881,7 @@ impl DmView {
             presentation_error: None,
             presentation_sound_error: None,
             campaign_icons: HashMap::new(),
-            campaign_icon_presets: HashMap::new(),
+            campaign_svgs: HashMap::new(),
             home_campaign_name_input,
             home_confirm_input,
             home_rename_input,
@@ -1293,6 +1320,33 @@ impl DmView {
             return;
         }
         input.update(cx, |state, cx| state.set_value(value, window, cx));
+    }
+
+    /// One campaign's mark: the chosen image decoded, or the preset SVG's
+    /// bytes, so a row can draw either without knowing which file it is.
+    pub(crate) fn campaign_mark(
+        &mut self,
+        path: &std::path::Path,
+        cx: &App,
+    ) -> Option<CampaignMark> {
+        let is_svg = path
+            .extension()
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("svg"));
+        if !is_svg {
+            return self.campaign_icon(path, cx).map(CampaignMark::Image);
+        }
+        let modified = std::fs::metadata(path)
+            .and_then(|metadata| metadata.modified())
+            .ok();
+        if let Some((cached_modified, cached)) = self.campaign_svgs.get(path) {
+            if *cached_modified == modified {
+                return cached.clone().map(CampaignMark::Svg);
+            }
+        }
+        let bytes: Option<Arc<[u8]>> = std::fs::read(path).ok().map(Arc::from);
+        self.campaign_svgs
+            .insert(path.to_path_buf(), (modified, bytes.clone()));
+        bytes.map(CampaignMark::Svg)
     }
 
     /// One campaign's icon, decoded once per file version.

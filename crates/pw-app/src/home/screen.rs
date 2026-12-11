@@ -391,7 +391,7 @@ impl App {
 
     /// Store one of the shipped presets as a campaign's icon.
     ///
-    /// A preset that will not decode is reported inside the dialog and the
+    /// A preset that will not write is reported inside the dialog and the
     /// dialog stays open; nothing is written and no other tile is affected.
     pub fn home_choose_icon_preset(&mut self, id: &str) -> Result<(), String> {
         let Some(index) = self.home.as_ref().and_then(|home| home.icon_picker) else {
@@ -412,7 +412,7 @@ impl App {
             }
             return Err(message);
         };
-        if let Err(reason) = super::icon::set_icon_from_bytes(&campaign, preset.bytes) {
+        if let Err(reason) = super::icon::set_preset_icon(&campaign, preset.svg) {
             let message = pw_i18n::t_args("home.error.icon", &[("reason", &reason)]);
             if let Some(home) = self.home.as_mut() {
                 home.icon_picker_error = Some(message.clone());
@@ -2095,6 +2095,7 @@ mod tests {
         let campaign = app.home().unwrap().campaigns()[0].clone();
         assert!(!crate::home::has_icon(&campaign));
         assert!(!crate::home::icon_path(&campaign).exists());
+        assert!(!crate::home::icon_svg_path(&campaign).exists());
     }
 
     #[test]

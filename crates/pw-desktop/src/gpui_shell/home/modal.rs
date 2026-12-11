@@ -698,8 +698,7 @@ impl DmView {
         for preset in pw_app::home::CAMPAIGN_ICON_PRESETS {
             let choose_model = model.clone();
             let id = preset.id;
-            let image = self.preset_image(id);
-            let mut tile = div()
+            let tile = div()
                 .id(format!("pw-home-icon-preset-{id}"))
                 .w(px(68.0))
                 .h(px(68.0))
@@ -720,25 +719,16 @@ impl DmView {
                         cx.notify();
                     });
                 });
-            if let Some(image) = image {
-                tile = tile.child(
-                    img(ImageSource::Render(image))
-                        .object_fit(ObjectFit::Contain)
-                        .w(px(54.0))
-                        .h(px(54.0)),
-                );
-            } else {
-                // A preset whose PNG will not decode is still a named tile:
-                // the dialog keeps working and the failure is reported on
-                // the press, never as a grid of holes.
-                tile = tile.child(
-                    Icon::default()
-                        .path("icons/image.svg")
-                        .w(px(22.0))
-                        .h(px(22.0))
-                        .text_color(cx.theme().muted_foreground),
-                );
-            }
+            // The vendored SVG is drawn with the theme's own ink: the grid
+            // is the shipped preset as it will look in the rail, on either
+            // deck, at this size and at 32 px.
+            let tile = tile.child(
+                Icon::default()
+                    .data(preset.svg)
+                    .w(px(40.0))
+                    .h(px(40.0))
+                    .text_color(cx.theme().foreground),
+            );
             grid = grid.child(tile);
         }
         let add_model = model.clone();

@@ -1143,8 +1143,7 @@ impl DmView {
                                 meta,
                                 kind: campaign.kind,
                                 missing: false,
-                                icon: pw_app::home::has_icon(campaign)
-                                    .then(|| pw_app::home::icon_path(campaign)),
+                                icon: pw_app::home::icon_file(campaign),
                             }
                         })
                         .collect();
@@ -1328,8 +1327,7 @@ impl DmView {
                                 kind: campaign.kind,
                                 maps: campaign.maps.len(),
                                 changed: relative_time(when, now),
-                                icon: pw_app::home::has_icon(campaign)
-                                    .then(|| pw_app::home::icon_path(campaign)),
+                                icon: pw_app::home::icon_file(campaign),
                             }
                         })
                         .collect()
@@ -1352,9 +1350,6 @@ impl DmView {
                 },
             }
         };
-        if snapshot.icon_picker.is_some() {
-            self.ensure_preset_icons();
-        }
         let fallback = snapshot
             .path
             .as_ref()
@@ -2104,11 +2099,11 @@ impl DmView {
                 pw_store::library::CampaignKind::LooseFolder => ("icons/folder.svg", icon_ink),
             }
         };
-        let icon_image = campaign
+        let mark = campaign
             .icon
             .as_ref()
-            .and_then(|path| self.campaign_icon(path, cx));
-        let has_icon_image = icon_image.is_some();
+            .and_then(|path| self.campaign_mark(path, cx));
+        let has_mark = mark.is_some();
         let tile = div()
             .w(px(32.0))
             .h(px(32.0))
@@ -2121,14 +2116,10 @@ impl DmView {
             .flex()
             .items_center()
             .justify_center()
-            .when_some(icon_image, |tile, image| {
-                tile.child(
-                    img(ImageSource::Render(image))
-                        .object_fit(ObjectFit::Cover)
-                        .size_full(),
-                )
+            .when_some(mark, |tile, mark| {
+                tile.child(campaign_mark_element(mark, icon_ink, 18.0))
             })
-            .when(!has_icon_image, |tile| {
+            .when(!has_mark, |tile| {
                 tile.child(
                     Icon::default()
                         .path(icon)
@@ -2615,11 +2606,11 @@ impl DmView {
     ) -> AnyElement {
         let mut grid = div().flex().flex_wrap().gap(px(10.0));
         for line in &snapshot.recent_campaigns {
-            let icon = line
+            let mark = line
                 .icon
                 .as_ref()
-                .and_then(|path| self.campaign_icon(path, cx));
-            let has_icon = icon.is_some();
+                .and_then(|path| self.campaign_mark(path, cx));
+            let has_mark = mark.is_some();
             let fallback = match line.kind {
                 pw_store::library::CampaignKind::Campaign => "icons/book-open.svg",
                 pw_store::library::CampaignKind::LooseFolder => "icons/folder.svg",
@@ -2636,14 +2627,14 @@ impl DmView {
                 .flex()
                 .items_center()
                 .justify_center()
-                .when_some(icon, |tile, image| {
-                    tile.child(
-                        img(ImageSource::Render(image))
-                            .object_fit(ObjectFit::Cover)
-                            .size_full(),
-                    )
+                .when_some(mark, |tile, mark| {
+                    tile.child(campaign_mark_element(
+                        mark,
+                        cx.theme().muted_foreground,
+                        18.0,
+                    ))
                 })
-                .when(!has_icon, |tile| {
+                .when(!has_mark, |tile| {
                     tile.child(
                         Icon::default()
                             .path(fallback)
@@ -4989,20 +4980,6 @@ impl DmView {
             .into_any_element()
     }
 
-    /// Decode the shipped preset icons once, for the icon dialog.
-    fn ensure_preset_icons(&mut self) {
-        for preset in pw_app::home::CAMPAIGN_ICON_PRESETS {
-            self.campaign_icon_presets
-                .entry(preset.id)
-                .or_insert_with(|| decode_bytes(preset.bytes));
-        }
-    }
-
-    /// The decoded preset, when its PNG could be read.
-    pub(crate) fn preset_image(&self, id: &str) -> Option<Arc<RenderImage>> {
-        self.campaign_icon_presets.get(id).cloned().flatten()
-    }
-
     /// The decoded preview of one map, from the library's 320 px cache.
     ///
     /// The first frame for a map generates or finds the cache file and
@@ -5024,18 +5001,6 @@ impl DmView {
         self.home_thumbs.insert(map_path, image.clone());
         image
     }
-}
-
-/// Decode an embedded PNG into the BGRA image GPUI's atlas expects.
-fn decode_bytes(bytes: &[u8]) -> Option<Arc<RenderImage>> {
-    let image = image::load_from_memory(bytes).ok()?.to_rgba8();
-    let (width, height) = image.dimensions();
-    let mut bgra = image.into_raw();
-    for pixel in bgra.as_chunks_mut::<4>().0 {
-        pixel.swap(0, 2);
-    }
-    let buffer = ImageBuffer::<ImageRgba<u8>, Vec<u8>>::from_raw(width, height, bgra)?;
-    Some(Arc::new(RenderImage::new(vec![Frame::new(buffer)])))
 }
 
 #[cfg(test)]
