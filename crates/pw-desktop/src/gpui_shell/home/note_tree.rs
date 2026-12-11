@@ -111,6 +111,27 @@ const NOTE_CHANGED: f32 = 96.0;
 const NOTE_ACTION: f32 = 24.0;
 const ROW_GAP: f32 = 8.0;
 
+/// The 2 px primary rule a selected row carries, in the row's left slot.
+///
+/// The slot is drawn on every row — transparent when the row is not the
+/// selected one — and the row's left padding starts after it, so a click
+/// moves neither the chevron nor the note icon. A rule drawn as a border
+/// instead took the row's own divider colour with it and pulled the row's
+/// contents two pixels right, which is what made a selected row look broken.
+fn note_selection_rule(selected: bool, theme: &Theme) -> AnyElement {
+    div()
+        .debug_selector(|| "pw-note-selection-rule".into())
+        .w(px(2.0))
+        .h_full()
+        .flex_shrink_0()
+        .bg(if selected {
+            theme.primary
+        } else {
+            gpui_kit::transparent_black()
+        })
+        .into_any_element()
+}
+
 /// Everything the tree draws, read once per frame by its host.
 pub(crate) struct NoteTreeSnapshot {
     pub(crate) surface: NoteTreeSurface,
@@ -123,6 +144,8 @@ pub(crate) struct NoteTreeSnapshot {
     pub(crate) folder_error: Option<String>,
     pub(crate) errors: usize,
     pub(crate) view: NoteView,
+    /// How many presses a note opens on, from the Notes preferences.
+    pub(crate) open: crate::NoteOpen,
     /// `Some` pins the tree to that height with its own scroll, for a panel
     /// that also has a region above it; `None` lets it fill its column.
     pub(crate) tree_height: Option<f32>,
@@ -520,8 +543,14 @@ impl DmView {
         bar.into_any_element()
     }
 
-    /// One folder row: chevron, folder icon, name, count, delete, and a
-    /// drop target. It is the file manager's folder line, not a map group.
+    /// One folder row: the selection rule, chevron, folder icon, name, count,
+    /// and the `…` menu. It is the file manager's folder line, not a map
+    /// group.
+    ///
+    /// The tab carries the same `…` the notes and the campaign rail carry, so
+    /// a folder's Rename and Delete are in one menu instead of a lone trash
+    /// button beside the name. The map's panel keeps its single trash control:
+    /// its narrow tree has no menu host, and the panel is about reading.
     fn note_tree_folder_row(
         &self,
         path: &str,
@@ -536,8 +565,10 @@ impl DmView {
         let label = path.rsplit('/').next().unwrap_or(path).to_string();
         let select_model = self.model.clone();
         let toggle_path = path.to_string();
+        let menu_model = self.model.clone();
         let delete_model = self.model.clone();
-        let delete_path = path.to_string();
+        let right_model = self.model.clone();
+        let right_path = path.to_string();
         let drop_folder = Some(path.to_string());
         let drop_model = self.model.clone();
         let drop_border = theme.primary;
@@ -556,13 +587,11 @@ impl DmView {
             .flex()
             .items_center()
             .gap(px(8.0))
-            .pl(px(10.0 + depth as f32 * 14.0))
+            .pl(px(depth as f32 * 14.0))
             .pr(px(8.0))
             .border_b_1()
             .border_color(theme.border)
-            .when(selected, |row| {
-                row.bg(theme.muted).border_l_2().border_color(theme.primary)
-            })
+            .when(selected, |row| row.bg(theme.muted))
             .when(selected, |row| row.aria_active_descendant())
             .cursor_pointer()
             .role(gpui_kit::Role::Button)
@@ -586,7 +615,30 @@ impl DmView {
                     }
                     cx.notify();
                 });
-            })
+            });
+        if surface.is_home() {
+            // A right-click on the row is the row's own menu, at the pointer.
+            row = row.on_mouse_down(MouseButton::Right, move |event, _, cx| {
+                cx.stop_propagation();
+                let at = (event.position.x.as_f32(), event.position.y.as_f32());
+                let path = right_path.clone();
+                right_model.update(cx, |model, cx| {
+                    let row = model
+                        .app
+                        .home()
+                        .map(|home| home.note_rows())
+                        .and_then(|rows| {
+                            rows.iter().position(|line| {
+                                matches!(line, crate::NoteRow::Folder { path: candidate, .. } if candidate == &path)
+                            })
+                        })
+                        .unwrap_or(0);
+                    model.app.home_open_folder_menu_at(row, at);
+                    cx.notify();
+                });
+            });
+        }
+        row = row
             .drag_over::<NoteDrag>(move |style, _, _, _| style.border_color(drop_border))
             .on_drop::<NoteDrag>(move |drag, _, cx| {
                 let folder = drop_folder.clone();
@@ -606,7 +658,11 @@ impl DmView {
                     }
                     cx.notify();
                 });
-            })
+            });
+        // The rule's slot is in every row, empty unless selected, so the
+        // chevron sits where it sat before the click.
+        row = row.child(note_selection_rule(selected, &theme));
+        row = row
             .child(
                 Icon::default()
                     .path(if collapsed {
@@ -633,7 +689,7 @@ impl DmView {
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(theme.foreground)
                     .truncate()
-                    .child(label),
+                    .child(label.clone()),
             )
             .child(
                 div()
@@ -644,38 +700,62 @@ impl DmView {
                     .text_color(theme.muted_foreground)
                     .child(pw_i18n::tn("home.note.folder.count", count as u64, &[])),
             );
-        let delete_label = pw_i18n::t_args("home.note.folder.delete", &[("name", path)]);
-        let delete = Button::new(format!("pw-note-folder-delete-{surface:?}-{path}"))
-            .ghost()
-            .w(px(NOTE_ACTION))
-            .h(px(NOTE_ACTION))
-            .tab_stop(false)
-            .icon(
-                Icon::default()
-                    .path("icons/trash.svg")
-                    .w(px(13.0))
-                    .h(px(13.0))
-                    .text_color(theme.danger),
-            )
-            .tooltip(pw_i18n::t("home.note.folder.delete.tooltip"))
-            .accessibility_label(delete_label)
-            .on_click(move |_, _, cx| {
-                cx.stop_propagation();
-                let path = delete_path.clone();
-                delete_model.update(cx, |model, cx| {
-                    match surface {
-                        NoteTreeSurface::Home => {
-                            let _ = model.app.home_delete_note_folder(&path);
-                        }
-                        NoteTreeSurface::Panel => {
-                            let _ = model.app.notes_panel_delete_folder(&path);
-                        }
-                    }
-                    cx.notify();
-                });
-            });
-        // A folder's delete sits in the same slot the notes' trailing controls
+        // A folder's options sit in the slot the notes' trailing controls
         // occupy, so its count and their dates end on the same line.
+        let delete_label = pw_i18n::t_args("home.note.folder.delete", &[("name", path)]);
+        let delete_path = path.to_string();
+        let options: AnyElement = if surface.is_home() {
+            Button::new(format!("pw-note-folder-more-{surface:?}-{path}"))
+                .ghost()
+                .w(px(NOTE_ACTION))
+                .h(px(NOTE_ACTION))
+                .tab_stop(false)
+                .when(selected, |button| button.bg(theme.popover))
+                .icon(
+                    Icon::default()
+                        .path("icons/ellipsis.svg")
+                        .w(px(13.0))
+                        .h(px(13.0))
+                        .text_color(theme.muted_foreground),
+                )
+                .tooltip(pw_i18n::t_args("home.more_actions", &[("name", &label)]))
+                .accessibility_label(pw_i18n::t_args("home.more_actions", &[("name", &label)]))
+                .on_click(move |event, _, cx| {
+                    cx.stop_propagation();
+                    let at = event.position();
+                    let at = (at.x.as_f32(), at.y.as_f32());
+                    menu_model.update(cx, |model, cx| {
+                        model.app.home_open_folder_menu_at(row_index, at);
+                        cx.notify();
+                    });
+                })
+                .into_any_element()
+        } else {
+            Button::new(format!("pw-note-folder-delete-{surface:?}-{path}"))
+                .ghost()
+                .w(px(NOTE_ACTION))
+                .h(px(NOTE_ACTION))
+                .tab_stop(false)
+                .when(selected, |button| button.bg(theme.popover))
+                .icon(
+                    Icon::default()
+                        .path("icons/trash.svg")
+                        .w(px(13.0))
+                        .h(px(13.0))
+                        .text_color(theme.danger),
+                )
+                .tooltip(pw_i18n::t("home.note.folder.delete.tooltip"))
+                .accessibility_label(delete_label)
+                .on_click(move |_, _, cx| {
+                    cx.stop_propagation();
+                    let path = delete_path.clone();
+                    delete_model.update(cx, |model, cx| {
+                        let _ = model.app.notes_panel_delete_folder(&path);
+                        cx.notify();
+                    });
+                })
+                .into_any_element()
+        };
         row = row.child(
             div()
                 .w(px(surface.actions_width()))
@@ -683,7 +763,7 @@ impl DmView {
                 .flex()
                 .items_center()
                 .justify_end()
-                .child(delete),
+                .child(options),
         );
         row.into_any_element()
     }
@@ -701,6 +781,7 @@ impl DmView {
     ) -> AnyElement {
         let surface = snapshot.surface;
         let selected = row_index == snapshot.selection;
+        let open = snapshot.open;
         let select_model = self.model.clone();
         let menu_model = self.model.clone();
         let right_model = self.model.clone();
@@ -715,15 +796,11 @@ impl DmView {
             .flex()
             .items_center()
             .gap(px(8.0))
-            .pl(px(10.0 + depth as f32 * 14.0))
+            .pl(px(depth as f32 * 14.0))
             .pr(px(8.0))
             .border_b_1()
             .border_color(cx.theme().border)
-            .when(selected, |row| {
-                row.bg(cx.theme().muted)
-                    .border_l_2()
-                    .border_color(cx.theme().primary)
-            })
+            .when(selected, |row| row.bg(cx.theme().muted))
             .when(selected, |row| row.aria_active_descendant())
             .cursor_pointer()
             .role(gpui_kit::Role::ListItem)
@@ -737,7 +814,7 @@ impl DmView {
                 })
             })
             .on_click(move |event, _, cx| {
-                let open = event.click_count() >= 2;
+                let open = open.opens_on(event.click_count());
                 select_model.update(cx, |model, cx| {
                     match surface {
                         NoteTreeSurface::Home => {
@@ -767,6 +844,7 @@ impl DmView {
             });
         }
         row = row
+            .child(note_selection_rule(selected, cx.theme()))
             .child(
                 Icon::default()
                     .path("icons/notebook-text.svg")
@@ -800,6 +878,7 @@ impl DmView {
                     .w(px(NOTE_ACTION))
                     .h(px(NOTE_ACTION))
                     .tab_stop(false)
+                    .when(selected, |button| button.bg(cx.theme().popover))
                     .icon(
                         Icon::default()
                             .path("icons/ellipsis.svg")
@@ -834,6 +913,7 @@ impl DmView {
             .w(px(NOTE_ACTION))
             .h(px(NOTE_ACTION))
             .tab_stop(false)
+            .when(selected, |button| button.bg(cx.theme().popover))
             .icon(
                 Icon::default()
                     .path("icons/folder-input.svg")
@@ -937,7 +1017,12 @@ impl DmView {
         card.into_any_element()
     }
 
-    /// The notes as preview cards, grouped under folder headers.
+    /// The notes and their folders as preview tiles, in the list's order.
+    ///
+    /// Folders used to be full-width headers here, so the grid had no folder
+    /// to click and no count to read. They are tiles now, in the same flat
+    /// order the list draws — folders first at every level, then the notes of
+    /// that level — so the two views say the same thing in the same order.
     fn note_tree_grid(&self, snapshot: &NoteTreeSnapshot, cx: &mut Context<Self>) -> AnyElement {
         let mut grid = div()
             .id(format!("pw-note-grid-{:?}", snapshot.surface))
@@ -948,24 +1033,22 @@ impl DmView {
             .role(gpui_kit::Role::List)
             .aria_label(pw_i18n::t("home.section.notes"));
         for (row_index, row) in snapshot.rows.iter().enumerate() {
+            let selected = row_index == snapshot.selection;
             match row {
                 NoteRow::Folder { path, depth, count } => {
-                    grid = grid.child(
-                        div()
-                            .w_full()
-                            .child(self.note_tree_folder_row(path, *depth, *count, snapshot, cx)),
-                    );
+                    grid = grid.child(self.note_tree_folder_card(
+                        row_index, path, *depth, *count, selected, snapshot, cx,
+                    ));
                 }
                 NoteRow::Note { index, .. } => {
                     let Some(note) = snapshot.notes.get(*index) else {
                         continue;
                     };
-                    let selected = row_index == snapshot.selection;
                     grid = grid.child(self.note_tree_card(
                         *index,
                         note,
-                        &note.relative_path,
                         selected,
+                        snapshot.open,
                         snapshot.surface,
                         cx,
                     ));
@@ -975,13 +1058,211 @@ impl DmView {
         grid.into_any_element()
     }
 
+    /// One folder tile: a page like a note card, with the folder's name, the
+    /// place it sits in, its note count and its `…` menu.
+    ///
+    /// It selects and folds exactly as the folder's row does, and it is a
+    /// drop target for a dragged note, so the grid is not a second, weaker
+    /// way to use the tree.
+    #[allow(clippy::too_many_arguments)]
+    fn note_tree_folder_card(
+        &self,
+        row_index: usize,
+        path: &str,
+        depth: usize,
+        count: usize,
+        selected: bool,
+        snapshot: &NoteTreeSnapshot,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let surface = snapshot.surface;
+        let collapsed = snapshot.collapsed.iter().any(|folder| folder == path);
+        let label = path.rsplit('/').next().unwrap_or(path).to_string();
+        let place = path
+            .rsplit_once('/')
+            .map(|(parent, _)| parent.to_string())
+            .unwrap_or_default();
+        let select_model = self.model.clone();
+        let toggle_path = path.to_string();
+        let menu_model = self.model.clone();
+        let drop_folder = Some(path.to_string());
+        let drop_model = self.model.clone();
+        let drop_border = cx.theme().primary;
+        let count_text = pw_i18n::tn("home.note.folder.count", count as u64, &[]);
+        let mut card = div()
+            .id(("pw-note-folder-card", row_index))
+            .w(px(220.0))
+            .h(px(160.0))
+            .flex_shrink_0()
+            .flex()
+            .flex_col()
+            .rounded(px(10.0))
+            .bg(cx.theme().popover)
+            .border_1()
+            .border_color(if selected {
+                cx.theme().primary
+            } else {
+                cx.theme().border
+            })
+            .shadow_sm()
+            .cursor_pointer()
+            .role(gpui_kit::Role::ListItem)
+            .aria_label(pw_i18n::t_args(
+                "home.note.folder.label",
+                &[("name", &label), ("count", &count_text)],
+            ))
+            .aria_expanded(!collapsed)
+            .when(selected, |card| card.aria_active_descendant())
+            .on_click(move |_, _, cx| {
+                let path = toggle_path.clone();
+                select_model.update(cx, |model, cx| {
+                    match surface {
+                        NoteTreeSurface::Home => {
+                            model.app.home_select_note_row(row_index);
+                            model.app.home_toggle_note_folder(&path);
+                        }
+                        NoteTreeSurface::Panel => {
+                            model.app.notes_panel_select_row(row_index);
+                            model.app.notes_panel_toggle_folder(&path);
+                        }
+                    }
+                    cx.notify();
+                });
+            })
+            .drag_over::<NoteDrag>(move |style, _, _, _| style.border_color(drop_border))
+            .on_drop::<NoteDrag>(move |drag, _, cx| {
+                let folder = drop_folder.clone();
+                drop_model.update(cx, |model, cx| {
+                    match surface {
+                        NoteTreeSurface::Home => {
+                            let _ = model
+                                .app
+                                .home_move_note_to_folder(&drag.relative_path, folder.as_deref());
+                        }
+                        NoteTreeSurface::Panel => {
+                            let _ = model.app.notes_panel_move_note_to_folder(
+                                &drag.relative_path,
+                                folder.as_deref(),
+                            );
+                        }
+                    }
+                    cx.notify();
+                });
+            })
+            .child(
+                div()
+                    .flex_1()
+                    .m(px(6.0))
+                    .mb(px(0.0))
+                    .min_h_0()
+                    .rounded(px(7.0))
+                    .bg(cx.theme().background)
+                    .border_1()
+                    .border_color(cx.theme().border)
+                    .p(px(10.0))
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.0))
+                    .child(
+                        Icon::default()
+                            .path("icons/folder.svg")
+                            .w(px(20.0))
+                            .h(px(20.0))
+                            .text_color(if selected {
+                                cx.theme().primary
+                            } else {
+                                cx.theme().muted_foreground
+                            }),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(13.0))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(cx.theme().foreground)
+                            .truncate()
+                            .child(label.clone()),
+                    )
+                    .when(depth > 0, |panel| {
+                        panel.child(
+                            div()
+                                .text_size(px(11.0))
+                                .text_color(cx.theme().muted_foreground)
+                                .truncate()
+                                .child(place.clone()),
+                        )
+                    }),
+            );
+        let mut foot = div()
+            .h(px(28.0))
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(6.0))
+            .px(px(10.0))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(5.0))
+                    .child(
+                        Icon::default()
+                            .path(if collapsed {
+                                "icons/chevron-right.svg"
+                            } else {
+                                "icons/chevron-down.svg"
+                            })
+                            .w(px(12.0))
+                            .h(px(12.0))
+                            .text_color(cx.theme().muted_foreground),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(11.0))
+                            .text_color(cx.theme().muted_foreground)
+                            .child(count_text),
+                    ),
+            );
+        if surface.is_home() {
+            // The tab's folder tile carries the same `…` the row does; the
+            // panel's tree has no menu host and draws no dead control.
+            foot = foot.child(
+                Button::new(format!("pw-note-folder-card-more-{surface:?}-{row_index}"))
+                    .ghost()
+                    .w(px(22.0))
+                    .h(px(22.0))
+                    .tab_stop(false)
+                    .icon(
+                        Icon::default()
+                            .path("icons/ellipsis.svg")
+                            .w(px(12.0))
+                            .h(px(12.0))
+                            .text_color(cx.theme().muted_foreground),
+                    )
+                    .tooltip(pw_i18n::t_args("home.more_actions", &[("name", &label)]))
+                    .accessibility_label(pw_i18n::t_args("home.more_actions", &[("name", &label)]))
+                    .on_click(move |event, _, cx| {
+                        cx.stop_propagation();
+                        let at = event.position();
+                        let at = (at.x.as_f32(), at.y.as_f32());
+                        menu_model.update(cx, |model, cx| {
+                            model.app.home_open_folder_menu_at(row_index, at);
+                            cx.notify();
+                        });
+                    }),
+            );
+        }
+        card = card.child(foot);
+        card.into_any_element()
+    }
+
     /// One preview card.
     fn note_tree_card(
         &self,
         index: usize,
         note: &NoteLine,
-        relative_path: &str,
         selected: bool,
+        open: crate::NoteOpen,
         surface: NoteTreeSurface,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -989,7 +1270,7 @@ impl DmView {
         let menu_model = self.model.clone();
         let right_model = self.model.clone();
         let drag = NoteDrag {
-            relative_path: relative_path.to_string(),
+            relative_path: note.relative_path.clone(),
             title: note.title.clone(),
         };
         div()
@@ -1017,11 +1298,11 @@ impl DmView {
                 })
             })
             .on_click(move |event, _, cx| {
-                let open = event.click_count() >= 2;
+                let opens_now = open.opens_on(event.click_count());
                 select_model.update(cx, |model, cx| {
                     match surface {
                         NoteTreeSurface::Home => {
-                            if open {
+                            if opens_now {
                                 let _ = model.app.home_open_note(index);
                             } else {
                                 model.app.home_select_note_row(
@@ -1039,7 +1320,7 @@ impl DmView {
                         }
                         NoteTreeSurface::Panel => {
                             model.app.notes_panel_select_note(index);
-                            if open {
+                            if opens_now {
                                 open_panel_note(model, index, cx);
                             }
                         }

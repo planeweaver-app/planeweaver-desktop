@@ -806,5 +806,31 @@ pub(crate) fn prepare_app(args: Args) -> crate::App {
         }
     }
 
+    // The Notes tab's proof states run last, so a refresh or a section change
+    // above cannot move the highlight they set. Each goes through the method
+    // the pointer, the keyboard or the control calls, so a picture is a
+    // picture of the product's state, not of a private path.
+    if start_at_home {
+        if let Ok(row) = std::env::var("PLANEWEAVER_GPUI_NOTE_ROW") {
+            if let Ok(row) = row.parse::<usize>() {
+                app.home_select_note_row(row);
+            }
+        }
+        // The click choice, for the Settings picture.
+        if let Ok(value) = std::env::var("PLANEWEAVER_GPUI_NOTE_OPEN") {
+            app.set_note_open(match value.as_str() {
+                "double" => crate::NoteOpen::Double,
+                _ => crate::NoteOpen::Single,
+            });
+        }
+        // A folder's options menu, at a stable anchor, so the menu's items
+        // can be photographed without the pointer.
+        if let Ok(row) = std::env::var("PLANEWEAVER_GPUI_FOLDER_MENU") {
+            if let Ok(row) = row.parse::<usize>() {
+                app.home_open_folder_menu_at(row, (700.0, 320.0));
+            }
+        }
+    }
+
     app
 }

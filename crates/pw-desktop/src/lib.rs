@@ -69,11 +69,11 @@ pub use pw_app::{
     CharacterTarget, FogPreset, GlanceState, HomeConfirm, HomeFocus, HomeMenu, HomeRow,
     HomeSection, HomeState, ItemRename, Key, LibraryEntry, LoadStage, LoadedMap, MeasureMode,
     MeasureUnit, Measurement, MediaMenu, MediaMove, MediaRow, MediaState, MediaTrashEntry,
-    MediaView, Modifiers, NoteMode, NoteMove, NoteRow, NoteSave, NoteView, NotesPanelState,
-    NoticeAction, OpenCharacter, OpenNote, PathKind, PathRequest, PathState, PathTarget,
-    Presentation, RenameTarget, Screen, SelectionAction, SelectionMenu, SettingsScope, Stroke,
-    TokenEdit, TokenSelection, Tool, ViewportGrab, DEFAULT_CELL_FEET, FEET_TO_METRES, HEIGHT,
-    MAP_ASSET, MAX_BRUSH_RADIUS, MIN_BRUSH_RADIUS, UNDO_DEPTH, USAGE, WIDTH,
+    MediaView, Modifiers, NoteMode, NoteMove, NoteOpen, NoteRow, NoteSave, NoteView,
+    NotesPanelState, NoticeAction, OpenCharacter, OpenNote, PathKind, PathRequest, PathState,
+    PathTarget, Presentation, RenameTarget, Screen, SelectionAction, SelectionMenu, SettingsScope,
+    Stroke, TokenEdit, TokenSelection, Tool, ViewportGrab, DEFAULT_CELL_FEET, FEET_TO_METRES,
+    HEIGHT, MAP_ASSET, MAX_BRUSH_RADIUS, MIN_BRUSH_RADIUS, UNDO_DEPTH, USAGE, WIDTH,
 };
 
 /// When the process started, for the cold-start measurement.

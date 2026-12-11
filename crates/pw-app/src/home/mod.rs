@@ -66,7 +66,7 @@ pub use icon::{
 pub use character::{CharacterNotesBlockView, CharacterSave, CharacterTarget, OpenCharacter};
 pub use form::{validate_campaign_name, CampaignForm};
 pub use note::{NoteMode, NoteMove, NoteRow, NoteSave, OpenNote};
-pub use notes_view::NoteView;
+pub use notes_view::{NoteOpen, NotePreferences, NoteView};
 pub use path::{PathKind, PathRequest, PathState, PathTarget};
 
 /// Which screen the application is showing.
@@ -159,13 +159,17 @@ pub enum HomeMenu {
     Character { index: usize },
     /// One note row's menu.
     Note { index: usize },
+    /// One note folder's menu: the row it is drawn on.
+    Folder { row: usize },
 }
 
 /// What the start screen is asking the DM to confirm.
 ///
-/// Both confirmations are the screen's only destructive actions. A map goes
+/// These confirmations are the screen's only destructive actions. A map goes
 /// to the campaign's own trash and can be restored; a campaign goes to the
-/// system's trash, and the screen says so with the folder's own path.
+/// system's trash, and the screen says so with the folder's own path. A
+/// folder's notes are not deleted with it: they move up one level, and the
+/// confirmation says so before anything moves.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HomeConfirm {
     /// Move one map into the campaign's trash.
@@ -188,6 +192,12 @@ pub enum HomeConfirm {
         relative_path: String,
         title: String,
     },
+    /// Remove one note folder, moving its contents up a level first.
+    DeleteFolder {
+        campaign: PathBuf,
+        path: String,
+        count: usize,
+    },
 }
 
 impl HomeConfirm {
@@ -201,7 +211,8 @@ impl HomeConfirm {
         match self {
             Self::DeleteMap { campaign, .. }
             | Self::DeleteCampaign { campaign, .. }
-            | Self::DeleteNote { campaign, .. } => campaign,
+            | Self::DeleteNote { campaign, .. }
+            | Self::DeleteFolder { campaign, .. } => campaign,
             Self::DeleteCharacter { .. } => Path::new(""),
         }
     }
@@ -222,13 +233,22 @@ impl HomeConfirm {
         }
     }
 
+    /// The folder a folder delete acts on, when this is one.
+    pub fn folder_path(&self) -> Option<&str> {
+        match self {
+            Self::DeleteFolder { path, .. } => Some(path),
+            _ => None,
+        }
+    }
+
     /// The map a map delete acts on, when this is one.
     pub fn map_path(&self) -> Option<&Path> {
         match self {
             Self::DeleteMap { path, .. } => Some(path),
             Self::DeleteCampaign { .. }
             | Self::DeleteCharacter { .. }
-            | Self::DeleteNote { .. } => None,
+            | Self::DeleteNote { .. }
+            | Self::DeleteFolder { .. } => None,
         }
     }
 
@@ -236,7 +256,10 @@ impl HomeConfirm {
     pub fn typed(&self) -> &str {
         match self {
             Self::DeleteCampaign { typed, .. } => typed,
-            Self::DeleteMap { .. } | Self::DeleteCharacter { .. } | Self::DeleteNote { .. } => "",
+            Self::DeleteMap { .. }
+            | Self::DeleteCharacter { .. }
+            | Self::DeleteNote { .. }
+            | Self::DeleteFolder { .. } => "",
         }
     }
 
@@ -255,7 +278,10 @@ impl HomeConfirm {
     pub fn typed_matches(&self) -> bool {
         match self {
             Self::DeleteCampaign { name, typed, .. } => typed.trim() == name,
-            Self::DeleteMap { .. } | Self::DeleteCharacter { .. } | Self::DeleteNote { .. } => true,
+            Self::DeleteMap { .. }
+            | Self::DeleteCharacter { .. }
+            | Self::DeleteNote { .. }
+            | Self::DeleteFolder { .. } => true,
         }
     }
 }
@@ -300,15 +326,17 @@ pub enum RenameTarget {
     Character,
     Note,
     Map,
+    /// A note folder, named by its row in the tree.
+    Folder,
 }
 
-/// The inline rename form for a character or a note.
+/// The inline rename form for a character, a note or a note folder.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ItemRename {
     pub target: RenameTarget,
-    /// The item's place in `characters()` or `notes()`.
+    /// The item's place in `characters()`, `notes()` or the tree's rows.
     pub index: usize,
-    /// Its path under `notes/`, for a note.
+    /// Its path under `notes/`, for a note or a folder.
     pub relative_path: String,
     /// The map file, for a map.
     pub path: Option<PathBuf>,
@@ -422,8 +450,10 @@ pub struct HomeState {
     pub note_selection: usize,
     /// How the Notes tab lays its notes out: rows or preview cards.
     pub note_view: NoteView,
-    /// Where that choice is remembered, so a toggle writes the same file the
-    /// start-up read.
+    /// How many presses a note row takes to open.
+    pub note_open: NoteOpen,
+    /// Where those choices are remembered, so a change writes the same file
+    /// the start-up read.
     pub note_view_path: Option<PathBuf>,
     /// The note folders folded away, by path under `notes/`.
     pub collapsed_note_folders: Vec<String>,
@@ -438,6 +468,11 @@ pub struct HomeState {
 impl HomeState {
     /// The state for a library, scanned once.
     pub fn new(library: CampaignLibrary) -> Self {
+        let note_path = notes_view::notes_view_path();
+        let note_preferences = note_path
+            .as_deref()
+            .map(notes_view::load)
+            .unwrap_or_default();
         let mut home = Self {
             library,
             index: LibraryIndex::default(),
@@ -480,11 +515,9 @@ impl HomeState {
             open_note: None,
             note_index: None,
             note_selection: 0,
-            note_view: notes_view::notes_view_path()
-                .as_deref()
-                .map(notes_view::load)
-                .unwrap_or_default(),
-            note_view_path: notes_view::notes_view_path(),
+            note_view: note_preferences.view,
+            note_open: note_preferences.open,
+            note_view_path: note_path,
             collapsed_note_folders: Vec::new(),
             note_move: None,
             note_new_folder: None,
@@ -1080,6 +1113,32 @@ impl HomeState {
         true
     }
 
+    /// Open one note folder's menu under the pointer.
+    ///
+    /// The menu hangs off the row, not the folder's path: the folder a row
+    /// names is read when the menu is drawn and when its item runs, so a
+    /// rename or a fold while the menu is open cannot leave it pointing at a
+    /// folder that left.
+    pub fn open_folder_menu_at(&mut self, row: usize, at: (f32, f32)) -> bool {
+        if !matches!(self.note_rows().get(row), Some(NoteRow::Folder { .. })) {
+            return false;
+        }
+        self.menu = Some(HomeMenu::Folder { row });
+        self.menu_at = Some(at);
+        self.confirm = None;
+        self.rename = None;
+        self.item_rename = None;
+        true
+    }
+
+    /// The folder a tree row names, when that row is a folder.
+    pub fn note_folder_at_row(&self, row: usize) -> Option<String> {
+        match self.note_rows().get(row) {
+            Some(NoteRow::Folder { path, .. }) => Some(path.clone()),
+            _ => None,
+        }
+    }
+
     /// Open the rename form for a character or a note.
     pub fn open_item_rename(&mut self, target: RenameTarget, index: usize) -> bool {
         let (name, relative_path, path) = match target {
@@ -1111,6 +1170,16 @@ impl HomeState {
                     Some(map.path.clone()),
                 )
             }
+            RenameTarget::Folder => {
+                let Some(folder) = self.note_folder_at_row(index) else {
+                    return false;
+                };
+                (
+                    folder.rsplit('/').next().unwrap_or(&folder).to_string(),
+                    folder,
+                    None,
+                )
+            }
         };
         self.item_rename = Some(ItemRename {
             target,
@@ -1140,6 +1209,7 @@ impl HomeState {
                 .map(|()| pw_i18n::t_args("home.character.renamed", &[("name", &name)])),
             RenameTarget::Note => self.rename_note(rename.index, &name),
             RenameTarget::Map => self.rename_map(rename.path.as_deref(), &name),
+            RenameTarget::Folder => self.rename_note_folder(&rename.relative_path, &name),
         };
         match &result {
             Ok(_) => {
@@ -1175,6 +1245,39 @@ impl HomeState {
             campaign: campaign.path.clone(),
             relative_path: entry.relative_path.clone(),
             title: entry.note.title.clone(),
+        });
+        self.menu = None;
+        self.menu_at = None;
+        self.rename = None;
+        self.item_rename = None;
+        self.error = None;
+        true
+    }
+
+    /// Ask to delete one note folder, with the confirmation in front.
+    ///
+    /// Nothing moves until the confirmation's button runs: deleting a folder
+    /// moves its notes up one level, and a misread menu press must not be
+    /// able to do that on its own.
+    pub fn open_delete_folder_confirm(&mut self, row: usize) -> bool {
+        let Some(campaign) = self.opened_campaign().cloned() else {
+            return false;
+        };
+        let Some(path) = self.note_folder_at_row(row) else {
+            return false;
+        };
+        let count = self
+            .note_rows()
+            .get(row)
+            .and_then(|row| match row {
+                NoteRow::Folder { count, .. } => Some(*count),
+                NoteRow::Note { .. } => None,
+            })
+            .unwrap_or(0);
+        self.confirm = Some(HomeConfirm::DeleteFolder {
+            campaign: campaign.path.clone(),
+            path,
+            count,
         });
         self.menu = None;
         self.menu_at = None;
@@ -1913,10 +2016,8 @@ mod tests {
             open_note: None,
             note_index: None,
             note_selection: 0,
-            note_view: notes_view::notes_view_path()
-                .as_deref()
-                .map(notes_view::load)
-                .unwrap_or_default(),
+            note_view: NoteView::List,
+            note_open: NoteOpen::Single,
             note_view_path: notes_view::notes_view_path(),
             collapsed_note_folders: Vec::new(),
             note_move: None,

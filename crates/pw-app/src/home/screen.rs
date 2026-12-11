@@ -573,6 +573,20 @@ impl App {
             .is_some_and(|home| home.open_note_menu_at(index, at))
     }
 
+    /// Open one note folder's menu under the pointer.
+    pub fn home_open_folder_menu_at(&mut self, row: usize, at: (f32, f32)) -> bool {
+        self.home
+            .as_mut()
+            .is_some_and(|home| home.open_folder_menu_at(row, at))
+    }
+
+    /// Ask to delete a folder, with the confirmation in front.
+    pub fn home_confirm_delete_folder(&mut self, row: usize) -> bool {
+        self.home
+            .as_mut()
+            .is_some_and(|home| home.open_delete_folder_confirm(row))
+    }
+
     /// Open a character's or a note's rename form.
     pub fn home_open_item_rename(&mut self, target: super::RenameTarget, index: usize) -> bool {
         self.home
@@ -692,6 +706,14 @@ impl App {
                 .as_mut()
                 .expect("the confirmation came from the start screen")
                 .delete_confirmed_note();
+            return self.finish_home_action(result);
+        }
+        if confirm.folder_path().is_some() {
+            let result = self
+                .home
+                .as_mut()
+                .expect("the confirmation came from the start screen")
+                .delete_confirmed_folder();
             return self.finish_home_action(result);
         }
         if let Some(path) = confirm.map_path() {
@@ -1619,6 +1641,31 @@ impl App {
             home.toggle_note_view();
         }
     }
+
+    /// Choose the list or the grid from the Settings screen.
+    pub fn home_set_note_view(&mut self, view: crate::NoteView) {
+        if let Some(home) = self.home.as_mut() {
+            home.set_note_view(view);
+        }
+    }
+
+    /// How many presses the Notes tab's rows take to open a note.
+    ///
+    /// The preference is read without a campaign too: the Settings screen is
+    /// drawn over the start screen whether or not a campaign is open.
+    pub fn note_open(&self) -> crate::NoteOpen {
+        self.home
+            .as_ref()
+            .map(HomeState::note_open)
+            .unwrap_or_default()
+    }
+
+    /// Choose one click or two for the Notes tab's rows, and remember it.
+    pub fn set_note_open(&mut self, open: crate::NoteOpen) {
+        if let Some(home) = self.home.as_mut() {
+            home.set_note_open(open);
+        }
+    }
     /// Ask to delete one note, with the confirmation in front.
     pub fn home_open_delete_note_confirm(&mut self, index: usize) -> bool {
         self.home
@@ -1713,6 +1760,14 @@ impl App {
             .as_mut()
             .ok_or_else(|| pw_i18n::t("home.error.open_campaign").to_string())?
             .delete_note_folder(folder)
+    }
+
+    /// Rename a folder where it sits: its notes keep their names and order.
+    pub fn home_rename_note_folder(&mut self, folder: &str, name: &str) -> Result<String, String> {
+        self.home
+            .as_mut()
+            .ok_or_else(|| pw_i18n::t("home.error.open_campaign").to_string())?
+            .rename_note_folder(folder, name)
     }
 
     /// Move a note into a folder, or the top level.

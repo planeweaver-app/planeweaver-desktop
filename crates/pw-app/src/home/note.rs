@@ -496,6 +496,71 @@ impl HomeState {
         }
     }
 
+    /// Rename a folder where it sits: its notes keep their names and order.
+    ///
+    /// The store refuses a name already taken in the parent and keeps
+    /// `attachments` reserved; this only carries the outcome to the screen
+    /// and follows the folder the DM renamed.
+    pub fn rename_note_folder(&mut self, folder: &str, name: &str) -> Result<String, String> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err(pw_i18n::t("home.note.folder.name_required").to_string());
+        }
+        let store = self
+            .note_store()
+            .ok_or_else(|| pw_i18n::t("home.error.open_campaign").to_string())?;
+        match store.rename_folder(folder, name) {
+            Ok(renamed) => {
+                let old_prefix = format!("{folder}/");
+                let new_prefix = format!("{renamed}/");
+                self.collapsed_note_folders = self
+                    .collapsed_note_folders
+                    .iter()
+                    .map(|path| {
+                        if path == folder {
+                            renamed.clone()
+                        } else if let Some(rest) = path.strip_prefix(&old_prefix) {
+                            format!("{new_prefix}{rest}")
+                        } else {
+                            path.clone()
+                        }
+                    })
+                    .collect();
+                self.refresh_note_index();
+                self.reconcile_open_note();
+                self.select_note_folder(&renamed);
+                self.notice = Some(pw_i18n::t_args(
+                    "home.note.folder.renamed",
+                    &[("name", &renamed)],
+                ));
+                self.notice_action = None;
+                self.note_folder_error = None;
+                Ok(renamed)
+            }
+            Err(error) => {
+                let message = error.to_string();
+                self.note_folder_error = Some(message.clone());
+                Err(message)
+            }
+        }
+    }
+
+    /// Run the folder deletion the confirmation names.
+    pub fn delete_confirmed_folder(&mut self) -> Result<String, String> {
+        let Some(HomeConfirm::DeleteFolder { path, .. }) = self.confirm.clone() else {
+            return Err(pw_i18n::t("home.error.nothing_to_delete").to_string());
+        };
+        self.confirm = None;
+        self.menu = None;
+        self.menu_at = None;
+        self.item_rename = None;
+        let moved = self.delete_note_folder(&path)?;
+        Ok(pw_i18n::t_args(
+            "home.note.folder.deleted",
+            &[("name", &path), ("count", &moved.to_string())],
+        ))
+    }
+
     /// Move a note into a folder (or the top level) and follow it.
     pub fn move_note_to_folder(
         &mut self,
@@ -814,17 +879,37 @@ impl HomeState {
         self.note_view
     }
 
+    /// How many presses a note row takes to open.
+    pub fn note_open(&self) -> NoteOpen {
+        self.note_open
+    }
+
     /// Choose the list or the grid, and remember it.
     pub fn set_note_view(&mut self, view: NoteView) {
         self.note_view = view;
+        self.save_note_preferences();
+    }
+
+    /// Choose one click or two, and remember it.
+    pub fn set_note_open(&mut self, open: NoteOpen) {
+        self.note_open = open;
+        self.save_note_preferences();
+    }
+
+    /// Write both choices to the one preference file.
+    fn save_note_preferences(&self) {
         let Some(path) = self.note_view_path.clone() else {
             return;
         };
-        if let Err(error) = notes_view::save(&path, view) {
+        let preferences = NotePreferences {
+            view: self.note_view,
+            open: self.note_open,
+        };
+        if let Err(error) = notes_view::save(&path, preferences) {
             // A view preference is a convenience: a read-only config
             // directory must not stop the DM writing a note.
             eprintln!(
-                "planeweaver: could not remember the notes view at {}: {error}",
+                "planeweaver: could not remember the notes preferences at {}: {error}",
                 path.display()
             );
         }
@@ -833,6 +918,11 @@ impl HomeState {
     /// Switch between the list and the grid.
     pub fn toggle_note_view(&mut self) {
         self.set_note_view(self.note_view.toggled());
+    }
+
+    /// Whether a row pressed this many times opens its note.
+    pub fn note_opens_on(&self, presses: usize) -> bool {
+        self.note_open.opens_on(presses)
     }
 
     /// Create a note and open it in the editor.
@@ -1629,9 +1719,112 @@ mod tests {
         assert_eq!(app.home().unwrap().note_view(), NoteView::List);
         app.home_toggle_note_view();
         assert_eq!(app.home().unwrap().note_view(), NoteView::Grid);
-        assert_eq!(notes_view::load(&path), NoteView::Grid);
+        assert_eq!(notes_view::load(&path).view, NoteView::Grid);
         app.home_toggle_note_view();
-        assert_eq!(notes_view::load(&path), NoteView::List);
+        assert_eq!(notes_view::load(&path).view, NoteView::List);
+    }
+
+    #[test]
+    fn a_folder_renames_where_it_sits_from_its_options() {
+        let (mut app, temp) = home("folder-rename");
+        write_note(&temp, "lore/Keep.md", "# Keep\n");
+        refresh(&mut app);
+        app.home_set_section(crate::HomeSection::Notes);
+        let row = app
+            .home()
+            .unwrap()
+            .note_rows()
+            .iter()
+            .position(|row| matches!(row, crate::NoteRow::Folder { path, .. } if path == "lore"))
+            .expect("the folder is a row");
+        assert!(app.home_open_item_rename(crate::RenameTarget::Folder, row));
+        app.home_set_item_rename_name("legend");
+        app.home_submit_item_rename().unwrap();
+        assert!(temp.path().join("Tomb/notes/legend/Keep.md").is_file());
+        assert!(
+            !temp.path().join("Tomb/notes/lore").exists(),
+            "the folder moves; its notes stay inside it"
+        );
+        let rows = app.home().unwrap().note_rows();
+        assert!(
+            rows.iter()
+                .any(|row| matches!(row, crate::NoteRow::Folder { path, .. } if path == "legend")),
+            "the renamed folder is the row now: {rows:?}"
+        );
+        assert!(!rows
+            .iter()
+            .any(|row| matches!(row, crate::NoteRow::Folder { path, .. } if path == "lore")));
+    }
+
+    #[test]
+    fn a_folder_delete_asks_first_and_moves_its_notes_up() {
+        let (mut app, temp) = home("folder-delete");
+        write_note(&temp, "lore/Keep.md", "# Keep\n");
+        refresh(&mut app);
+        app.home_set_section(crate::HomeSection::Notes);
+        let row = app
+            .home()
+            .unwrap()
+            .note_rows()
+            .iter()
+            .position(|row| matches!(row, crate::NoteRow::Folder { path, .. } if path == "lore"))
+            .expect("the folder is a row");
+        assert!(app.home_confirm_delete_folder(row));
+        assert!(
+            temp.path().join("Tomb/notes/lore/Keep.md").is_file(),
+            "the menu opens a confirmation, not a deletion"
+        );
+        app.home_confirm_delete().unwrap();
+        assert!(temp.path().join("Tomb/notes/Keep.md").is_file());
+        assert!(!temp.path().join("Tomb/notes/lore").exists());
+    }
+
+    #[test]
+    fn the_click_choice_is_remembered_beside_the_view() {
+        let (mut app, temp) = home("click-choice");
+        let path = temp.path().join("notes.json");
+        app.home_mut().unwrap().note_view_path = Some(path.clone());
+        assert_eq!(
+            app.note_open(),
+            crate::NoteOpen::Single,
+            "a fresh install opens on one click"
+        );
+        app.set_note_open(crate::NoteOpen::Double);
+        assert_eq!(app.note_open(), crate::NoteOpen::Double);
+        assert_eq!(
+            notes_view::load(&path),
+            NotePreferences {
+                view: NoteView::List,
+                open: crate::NoteOpen::Double,
+            }
+        );
+        // The two choices share one file and one write: changing the layout
+        // keeps the click choice, and changing the click keeps the layout.
+        app.home_toggle_note_view();
+        assert_eq!(notes_view::load(&path).view, NoteView::Grid);
+        assert_eq!(notes_view::load(&path).open, crate::NoteOpen::Double);
+        app.set_note_open(crate::NoteOpen::Single);
+        assert_eq!(notes_view::load(&path).view, NoteView::Grid);
+        assert_eq!(notes_view::load(&path).open, crate::NoteOpen::Single);
+    }
+
+    #[test]
+    fn the_keyboard_opens_the_highlighted_note_whatever_the_click_choice() {
+        let (mut app, temp) = home("click-enter");
+        write_note(&temp, "Alpha.md", "# Alpha\n");
+        write_note(&temp, "Beta.md", "# Beta\n");
+        refresh(&mut app);
+        app.home_mut().unwrap().note_view_path = Some(temp.path().join("notes.json"));
+        app.set_note_open(crate::NoteOpen::Double);
+        app.home_set_section(crate::HomeSection::Notes);
+        app.home_select_note_row(0);
+        // The desktop's Enter calls this, and it must not begin to depend on
+        // the pointer's rule.
+        app.home_mut().unwrap().open_selected_note().unwrap();
+        assert!(
+            app.home().unwrap().is_note_open(),
+            "the second click is the pointer's rule, not the keyboard's"
+        );
     }
 
     #[test]

@@ -4062,6 +4062,7 @@ impl DmView {
             folder_error: snapshot.note_folder_error.clone(),
             errors: snapshot.note_errors,
             view: snapshot.note_view,
+            open: self.model.read(cx).app.note_open(),
             tree_height: None,
         };
         div()
@@ -4238,7 +4239,9 @@ impl DmView {
                     let fallback = (HOME_SIDEBAR + 4.0, 60.0 + 56.0 + index as f32 * 54.0 + 4.0);
                     menu_origin(snapshot.menu_at, fallback, window, (240.0, 360.0))
                 }
-                crate::HomeMenu::Character { .. } | crate::HomeMenu::Note { .. } => menu_origin(
+                crate::HomeMenu::Character { .. }
+                | crate::HomeMenu::Note { .. }
+                | crate::HomeMenu::Folder { .. } => menu_origin(
                     snapshot.menu_at,
                     (window.0 * 0.5, window.1 * 0.4),
                     window,
@@ -4275,6 +4278,7 @@ impl DmView {
             crate::HomeMenu::Map { row } => self.map_menu(row, snapshot, cx),
             crate::HomeMenu::Character { index } => self.character_menu(index, snapshot, cx),
             crate::HomeMenu::Note { index } => self.note_menu(index, snapshot, cx),
+            crate::HomeMenu::Folder { row } => self.folder_menu(row, snapshot, cx),
         };
         div()
             .absolute()
@@ -4900,6 +4904,68 @@ impl DmView {
             }
         }
         menu.child(menu_separator())
+            .child(delete)
+            .into_any_element()
+    }
+
+    /// A note folder's menu: rename it where it sits, or delete it.
+    ///
+    /// The same `…` the notes and the campaign rail carry, so a folder's
+    /// actions are in one place instead of a lone trash button beside its
+    /// name. Deleting asks first; renaming opens the form the notes use.
+    fn folder_menu(
+        &self,
+        row: usize,
+        snapshot: &HomeSnapshot,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let model = self.model.clone();
+        let Some(path) = snapshot.note_rows.get(row).and_then(|line| match line {
+            crate::NoteRow::Folder { path, .. } => Some(path.clone()),
+            crate::NoteRow::Note { .. } => None,
+        }) else {
+            return div().into_any_element();
+        };
+        let name = path.rsplit('/').next().unwrap_or(&path).to_string();
+        let rename_model = model.clone();
+        let rename = menu_item(
+            ("pw-home-menu-rename-folder", row),
+            "icons/pencil.svg",
+            pw_i18n::t("home.note.folder.rename"),
+            Some(pw_i18n::t("home.note.folder.rename.tooltip").to_string()),
+            false,
+            cx,
+            move |_, _, cx| {
+                rename_model.update(cx, |model, cx| {
+                    model
+                        .app
+                        .home_open_item_rename(crate::RenameTarget::Folder, row);
+                    cx.notify();
+                });
+            },
+        );
+        let delete_model = model.clone();
+        let delete = menu_item(
+            ("pw-home-menu-delete-folder", row),
+            "icons/trash.svg",
+            pw_i18n::t("home.note.folder.delete.menu"),
+            Some(pw_i18n::t_args(
+                "home.note.folder.delete.tooltip_name",
+                &[("name", &name)],
+            )),
+            true,
+            cx,
+            move |_, _, cx| {
+                delete_model.update(cx, |model, cx| {
+                    model.app.home_confirm_delete_folder(row);
+                    cx.notify();
+                });
+            },
+        );
+        menu_panel(cx)
+            .aria_label(pw_i18n::t_args("home.more_actions", &[("name", &name)]))
+            .child(rename)
+            .child(menu_separator())
             .child(delete)
             .into_any_element()
     }

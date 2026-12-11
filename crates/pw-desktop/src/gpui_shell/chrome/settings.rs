@@ -813,6 +813,32 @@ impl DmView {
             })
             .into_any_element();
 
+        // How a note opens is the one behaviour the file manager has, so it
+        // ends this section instead of getting a header of its own. The
+        // choice is one binary and it is stored with the list/grid view in
+        // `notes.json`, not with the map.
+        let model_for_open = model.clone();
+        let open_double = model.read(cx).app.note_open() == crate::NoteOpen::Double;
+        let open_notes = panel_field(
+            pw_i18n::t("settings.notes.open"),
+            Checkbox::new("pw-settings-note-open")
+                .label(pw_i18n::t("settings.notes.open.double"))
+                .checked(open_double)
+                .on_change(move |checked, _, cx| {
+                    let checked = *checked;
+                    model_for_open.update(cx, |model, _| {
+                        model.app.set_note_open(if checked {
+                            crate::NoteOpen::Double
+                        } else {
+                            crate::NoteOpen::Single
+                        });
+                    });
+                })
+                .into_any_element(),
+            Some(pw_i18n::t("settings.notes.open.hint").to_string()),
+            cx,
+        );
+
         panel_section(
             pw_i18n::t("settings.library.title"),
             div()
@@ -830,6 +856,7 @@ impl DmView {
                     .into_any_element(),
                 )
                 .child(reveal)
+                .child(div().mt(px(8.0)).child(open_notes))
                 .into_any_element(),
             cx,
         )

@@ -319,6 +319,7 @@ impl DmView {
             folder_error: state.folder_error.clone(),
             errors: state.index.errors.len(),
             view: state.view,
+            open: self.model.read(cx).app.note_open(),
             tree_height: Some(height),
         };
         div()

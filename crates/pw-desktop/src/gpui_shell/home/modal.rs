@@ -456,6 +456,7 @@ impl DmView {
         let is_campaign = confirm.is_delete_campaign();
         let is_character = confirm.character_id().is_some();
         let is_note = confirm.note_relative_path().is_some();
+        let is_folder = confirm.folder_path().is_some();
         let (name, title, purpose, path_line, warning) = match confirm {
             crate::HomeConfirm::DeleteMap { campaign, name, .. } => {
                 let campaign_name = campaign
@@ -497,6 +498,16 @@ impl DmView {
                 ),
                 pw_i18n::t("modal.delete_note.warning").to_string(),
             ),
+            crate::HomeConfirm::DeleteFolder { path, count, .. } => (
+                path.rsplit('/').next().unwrap_or(path).to_string(),
+                pw_i18n::t_args(
+                    "modal.delete.title",
+                    &[("name", path.rsplit('/').next().unwrap_or(path))],
+                ),
+                pw_i18n::t("modal.delete_folder.purpose").to_string(),
+                pw_i18n::t_args("modal.folder", &[("path", &format!("notes/{path}"))]),
+                pw_i18n::tn("modal.delete_folder.warning", *count as u64, &[]),
+            ),
             crate::HomeConfirm::DeleteCharacter { id, name } => (
                 name.clone(),
                 pw_i18n::t_args("modal.delete.title", &[("name", name.as_str())]),
@@ -531,6 +542,8 @@ impl DmView {
                 pw_i18n::t_args("modal.delete_character.aria", &[("name", name.as_str())])
             } else if is_note {
                 pw_i18n::t_args("modal.delete_note.aria", &[("name", name.as_str())])
+            } else if is_folder {
+                pw_i18n::t_args("modal.delete_folder.aria", &[("name", name.as_str())])
             } else {
                 pw_i18n::t_args("modal.delete_map.aria", &[("name", name.as_str())])
             })
@@ -605,6 +618,8 @@ impl DmView {
             pw_i18n::t("modal.delete_character.button")
         } else if is_note {
             pw_i18n::t("modal.delete_note.button")
+        } else if is_folder {
+            pw_i18n::t("modal.delete_folder.button")
         } else {
             pw_i18n::t("modal.delete_map.button")
         };
