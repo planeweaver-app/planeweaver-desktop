@@ -5833,31 +5833,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
 
 [[package]]
-name = "planeweaver-api"
-version = "0.1.0"
-source = "git+https://github.com/planeweaver-app/planeweaver-core?rev=5e229c0d7bfd2aa9ffb1d3dbb57ea1cf334b197e#5e229c0d7bfd2aa9ffb1d3dbb57ea1cf334b197e"
-dependencies = [
- "planeweaver-core",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
- "uuid",
-]
-
-[[package]]
-name = "planeweaver-backend-client"
-version = "0.1.0"
-source = "git+https://github.com/planeweaver-app/planeweaver-core?rev=5e229c0d7bfd2aa9ffb1d3dbb57ea1cf334b197e#5e229c0d7bfd2aa9ffb1d3dbb57ea1cf334b197e"
-dependencies = [
- "planeweaver-api",
- "planeweaver-core",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
- "tracing",
-]
-
-[[package]]
 name = "planeweaver-core"
 version = "0.1.0"
 source = "git+https://github.com/planeweaver-app/planeweaver-core?rev=5e229c0d7bfd2aa9ffb1d3dbb57ea1cf334b197e#5e229c0d7bfd2aa9ffb1d3dbb57ea1cf334b197e"
@@ -6251,7 +6226,6 @@ dependencies = [
  "libc",
  "markdown",
  "pipewire",
- "planeweaver-backend-client",
  "planeweaver-core",
  "planeweaver-extension-api",
  "planeweaver-extension-host",
@@ -6261,7 +6235,6 @@ dependencies = [
  "pollster 1.0.3",
  "pw-app",
  "pw-capture",
- "pw-cast",
  "pw-i18n",
  "rfd",
  "serde",

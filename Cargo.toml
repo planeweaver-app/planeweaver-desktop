@@ -13,8 +13,6 @@ version = "0.1.0"
 edition = "2021"
 rust-version = "1.89"
 license = "AGPL-3.0-or-later"
-repository = "https://github.com/planeweaver-app/planeweaver-desktop"
-homepage = "https://github.com/planeweaver-app/planeweaver-desktop"
 
 # Core comes from git, pinned to the rev of a core release tag: a tag can be
 # moved, a rev cannot. The dependency keys stay pw-* so the library names, and
@@ -28,11 +26,9 @@ pw-render = { package = "planeweaver-render", git = "https://github.com/planewea
 pw-store = { package = "planeweaver-store", git = "https://github.com/planeweaver-app/planeweaver-core", rev = "5e229c0d7bfd2aa9ffb1d3dbb57ea1cf334b197e" }
 pw-extension-api = { package = "planeweaver-extension-api", git = "https://github.com/planeweaver-app/planeweaver-core", rev = "5e229c0d7bfd2aa9ffb1d3dbb57ea1cf334b197e" }
 pw-extension-host = { package = "planeweaver-extension-host", git = "https://github.com/planeweaver-app/planeweaver-core", rev = "5e229c0d7bfd2aa9ffb1d3dbb57ea1cf334b197e" }
-pw-backend-client = { package = "planeweaver-backend-client", git = "https://github.com/planeweaver-app/planeweaver-core", rev = "5e229c0d7bfd2aa9ffb1d3dbb57ea1cf334b197e" }
 
 pw-app = { path = "crates/pw-app" }
 pw-capture = { path = "crates/pw-capture" }
-pw-cast = { path = "crates/pw-cast" }
 pw-i18n = { path = "crates/pw-i18n" }
 
 serde = { version = "1", features = ["derive"] }

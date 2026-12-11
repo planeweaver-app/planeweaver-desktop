@@ -27,10 +27,8 @@ pw-core = { workspace = true }
 pw-viewer = { workspace = true }
 pw-store = { workspace = true }
 pw-capture = { workspace = true }
-pw-cast = { workspace = true }
 pw-extension-api = { workspace = true }
 pw-extension-host = { workspace = true }
-pw-backend-client = { workspace = true }
 pw-render = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
