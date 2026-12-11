@@ -512,15 +512,16 @@ impl Render for NoteWindowView {
                     .gap(px(6.0))
                     .text_size(px(12.0))
                     .text_color(theme.muted_foreground)
-                    .child(campaign)
-                    .child("/")
                     .child(
                         div()
+                            .min_w_0()
+                            .truncate()
                             .text_color(theme.foreground)
                             .font_weight(FontWeight::MEDIUM)
-                            .truncate()
-                            .child(self.session.note.title.clone()),
-                    ),
+                            .child(campaign),
+                    )
+                    .child("/")
+                    .child(pw_i18n::t("home.section.notes")),
             )
             .child({
                 let surface = surface.clone();
@@ -528,6 +529,7 @@ impl Render for NoteWindowView {
                     .ghost()
                     .w(px(28.0))
                     .h(px(28.0))
+                    .selected(outline_open)
                     .icon(
                         Icon::default()
                             .path("icons/table-of-contents.svg")

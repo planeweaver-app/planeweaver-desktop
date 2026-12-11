@@ -14,6 +14,7 @@
 use super::*;
 use gpui_kit::base::text::{TextView, TextViewState};
 use pw_store::notes::Heading;
+use std::borrow::Cow;
 use std::sync::Arc;
 use uuid::Uuid;
 
@@ -86,6 +87,9 @@ pub(crate) struct NoteSurface {
     /// waiting for the typing to stop.
     highlighted_body: String,
     highlight_pending: bool,
+    /// The note's title as of the last frame, for the reader's source and the
+    /// contents column: a leading heading that repeats it is not drawn again.
+    title: String,
 }
 
 /// One toolbar command. Each is one atomic edit through the textarea.
@@ -122,6 +126,7 @@ impl NoteSurface {
             body: String::new(),
             highlighted_body: String::new(),
             highlight_pending: false,
+            title: String::new(),
         }
     }
 
@@ -172,6 +177,7 @@ impl NoteSurface {
         if self.body != view.session.note.body {
             self.body = view.session.note.body.clone();
         }
+        self.title = view.session.note.title.clone();
         // Markdown highlighting is a decoration pass, never an edit: the
         // body is read, the ranges are set on the field, and the text, caret,
         // selection, undo and IME stay exactly as the person left them.
@@ -179,10 +185,10 @@ impl NoteSurface {
             self.schedule_highlight(cx);
         }
         if view.session.mode == NoteMode::Reader {
-            let key = (view.session.note.id, view.render_source.to_string());
+            let source = reader_source(view.render_source, &view.session.note.title);
+            let key = (view.session.note.id, source.to_string());
             if self.reader_key.as_ref() != Some(&key) {
-                self.reader_state =
-                    Some(cx.new(|cx| TextViewState::markdown(view.render_source, cx)));
+                self.reader_state = Some(cx.new(|cx| TextViewState::markdown(&source, cx)));
                 self.reader_key = Some(key);
             }
         }
@@ -201,37 +207,23 @@ impl NoteSurface {
     fn reader(&self, view: &NoteView<'_>, ops: &NoteOps, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         let open = view.session;
-        let edit_ops = ops.edit.clone();
-        let edit = Button::new("pw-note-edit")
-            .outline()
-            .h(px(30.0))
-            .icon(
-                Icon::default()
-                    .path("icons/pencil.svg")
-                    .w(px(14.0))
-                    .h(px(14.0)),
-            )
-            .label(pw_i18n::t("home.note.read.edit"))
-            .tooltip(pw_i18n::t("home.note.read.edit"))
-            .accessibility_label(pw_i18n::t("home.note.read.edit"))
-            .on_click(move |_, _, cx| (edit_ops)(cx));
         let updated = note_updated(&open.path);
-        let mut header = div()
+        let header = div()
             .h(px(48.0))
             .flex_shrink_0()
             .flex()
             .items_center()
-            .justify_between()
-            .gap(px(12.0))
+            .gap(px(10.0))
             .px(px(16.0))
             .border_b_1()
             .border_color(theme.border)
             .child(
                 div()
+                    .flex_1()
+                    .min_w_0()
                     .flex()
                     .flex_col()
                     .gap(px(1.0))
-                    .min_w_0()
                     .child(
                         div()
                             .text_size(px(19.0))
@@ -243,6 +235,7 @@ impl NoteSurface {
                         div()
                             .text_size(px(11.0))
                             .text_color(theme.muted_foreground)
+                            .truncate()
                             .child(if updated.is_empty() {
                                 pw_i18n::t("home.note.updated.unknown").to_string()
                             } else {
@@ -250,10 +243,12 @@ impl NoteSurface {
                             }),
                     ),
             )
-            .child(edit);
-        header = header.child(self.status_row(open, ops, cx));
+            .when_some(self.save_chip(open, cx), |header, chip| header.child(chip))
+            .child(self.mode_control(view, ops, cx));
         let mut children: Vec<AnyElement> = vec![header.into_any_element()];
-
+        if let Some(failure) = self.save_failure(open, ops, cx) {
+            children.push(failure);
+        }
         let mut meta = self.meta(view, ops, cx);
         if !meta.is_empty() {
             children.push(
@@ -263,7 +258,7 @@ impl NoteSurface {
                     .items_center()
                     .gap(px(4.0))
                     .px(px(16.0))
-                    .py(px(4.0))
+                    .py(px(6.0))
                     .min_h(px(20.0))
                     .children(meta.drain(..))
                     .into_any_element(),
@@ -309,32 +304,63 @@ impl NoteSurface {
 
         if !view.backlinks.is_empty() {
             let mut rows = div()
+                .id("pw-note-backlink-rows")
                 .flex()
                 .flex_col()
-                .gap(px(4.0))
-                .px(px(16.0))
-                .py(px(8.0))
-                .border_t_1()
-                .border_color(theme.border)
-                .child(
-                    div()
-                        .text_size(px(11.0))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(theme.muted_foreground)
-                        .child(pw_i18n::t("home.note.backlinks.title")),
-                );
-            for (id, title) in view.backlinks.iter().take(3) {
+                .gap(px(1.0))
+                .max_h(px(26.0 * 3.0))
+                .overflow_y_scroll();
+            for (id, title) in view.backlinks {
                 let open_ops = ops.open_note.clone();
                 let id = *id;
                 rows = rows.child(
                     Button::new(format!("pw-note-backlink-{id}"))
                         .ghost()
                         .h(px(26.0))
+                        .icon(
+                            Icon::default()
+                                .path("icons/corner-down-right.svg")
+                                .w(px(13.0))
+                                .h(px(13.0))
+                                .text_color(theme.muted_foreground),
+                        )
                         .label(title.clone())
                         .on_click(move |_, _, cx| (open_ops)(id, cx)),
                 );
             }
-            children.push(rows.into_any_element());
+            children.push(
+                div()
+                    .flex_shrink_0()
+                    .px(px(16.0))
+                    .py(px(6.0))
+                    .border_t_1()
+                    .border_color(theme.border)
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(4.0))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(6.0))
+                                    .text_size(px(11.0))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(theme.muted_foreground)
+                                    .child(
+                                        Icon::default()
+                                            .path("icons/link-2.svg")
+                                            .w(px(12.0))
+                                            .h(px(12.0))
+                                            .text_color(theme.muted_foreground),
+                                    )
+                                    .child(pw_i18n::t("home.note.backlinks.title")),
+                            )
+                            .child(rows),
+                    )
+                    .into_any_element(),
+            );
         }
         self.card(children)
     }
@@ -348,64 +374,50 @@ impl NoteSurface {
     ) -> AnyElement {
         let theme = cx.theme().clone();
         let open = view.session;
-        let read_ops = ops.read.clone();
-        let read = Button::new("pw-note-read")
-            .ghost()
-            .h(px(28.0))
-            .label(pw_i18n::t("home.note.read.read"))
-            .on_click(move |_, _, cx| (read_ops)(cx));
-        let edit = Button::new("pw-note-edit-segment")
-            .primary()
-            .h(px(28.0))
-            .label(pw_i18n::t("home.note.read.edit"));
-        let status = self.status_row(open, ops, cx);
         let header = div()
             .h(px(48.0))
             .flex_shrink_0()
             .flex()
             .items_center()
-            .justify_between()
             .gap(px(10.0))
             .px(px(16.0))
             .border_b_1()
             .border_color(theme.border)
             .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.0))
-                    .flex_1()
-                    .min_w_0()
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .child(Input::new(&self.inputs.title)),
-                    )
-                    .child(status),
+                div().flex_1().min_w_0().child(
+                    Input::new(&self.inputs.title)
+                        .appearance(false)
+                        .bordered(false)
+                        .text_size(px(19.0))
+                        .font_weight(FontWeight::SEMIBOLD),
+                ),
             )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(4.0))
-                    .child(read)
-                    .child(edit),
-            );
+            .when_some(self.save_chip(open, cx), |header, chip| header.child(chip))
+            .child(self.mode_control(view, ops, cx));
 
-        let toolbar = self.toolbar(cx);
         let details_open = self.details_open;
         let view_entity = cx.entity();
+        let details_label = pw_i18n::t("home.note.details");
         let details_button = Button::new("pw-note-details-toggle")
-            .ghost()
+            .outline()
             .h(px(28.0))
-            .label(pw_i18n::t("home.note.details"))
+            .selected(details_open)
+            .icon(
+                Icon::default()
+                    .path("icons/info.svg")
+                    .w(px(14.0))
+                    .h(px(14.0)),
+            )
+            .label(details_label)
+            .tooltip(details_label)
+            .accessibility_label(details_label)
             .on_click(move |_, _, cx| {
                 view_entity.update(cx, |surface, cx| {
                     surface.details_open = !surface.details_open;
                     cx.notify();
                 });
             });
+        let toolbar = self.toolbar(cx);
         let body = Textarea::new(&self.inputs.body)
             .appearance(false)
             .bordered(false)
@@ -414,11 +426,12 @@ impl NoteSurface {
         let mut children = vec![
             header.into_any_element(),
             div()
+                .h(px(36.0))
+                .flex_shrink_0()
                 .flex()
                 .items_center()
-                .gap(px(4.0))
+                .gap(px(6.0))
                 .px(px(16.0))
-                .py(px(4.0))
                 .border_b_1()
                 .border_color(theme.border)
                 .child(toolbar)
@@ -426,6 +439,9 @@ impl NoteSurface {
                 .child(details_button)
                 .into_any_element(),
         ];
+        if let Some(failure) = self.save_failure(open, ops, cx) {
+            children.push(failure);
+        }
         let mut body_area = div()
             .relative()
             .flex_1()
@@ -435,9 +451,9 @@ impl NoteSurface {
             body_area = body_area.child(
                 div()
                     .absolute()
-                    .top(px(4.0))
-                    .left(px(16.0))
+                    .top(px(6.0))
                     .right(px(16.0))
+                    .w(px(340.0))
                     .rounded(px(10.0))
                     .bg(theme.popover)
                     .border_1()
@@ -472,10 +488,197 @@ impl NoteSurface {
             .into_any_element()
     }
 
+    /// The Read/Edit switch: one pair, in one place, in both modes.
+    ///
+    /// The held segment is the theme's primary key — the same shape the DM/players
+    /// switch and the fog presets use — so the current mode is visible without
+    /// reading colour alone: the filled segment is the page you are on.
+    fn mode_control(
+        &self,
+        view: &NoteView<'_>,
+        ops: &NoteOps,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let theme = cx.theme().clone();
+        let editing = view.session.mode == NoteMode::Editor;
+        let mut row = div().flex().items_center().gap(px(2.0));
+        for (edit, icon, key) in [
+            (false, "icons/book-open.svg", "home.note.read.read"),
+            (true, "icons/pencil.svg", "home.note.read.edit"),
+        ] {
+            let held = editing == edit;
+            let action = if edit {
+                ops.edit.clone()
+            } else {
+                ops.read.clone()
+            };
+            let label = pw_i18n::t(key);
+            let mut button = Button::new(format!("pw-note-mode-{key}"))
+                .h(px(28.0))
+                .selected(held)
+                .icon(
+                    Icon::default()
+                        .path(icon)
+                        .w(px(14.0))
+                        .h(px(14.0))
+                        .text_color(if held {
+                            theme.primary_foreground
+                        } else {
+                            theme.muted_foreground
+                        }),
+                )
+                .label(label)
+                .accessibility_label(label)
+                .on_click(move |_, _, cx| {
+                    if !held {
+                        (action)(cx);
+                    }
+                });
+            button = if held {
+                button.primary()
+            } else {
+                button.ghost()
+            };
+            row = row.child(button);
+        }
+        row.into_any_element()
+    }
+
+    /// The save state, next to the note's identity and before the mode switch.
+    ///
+    /// A failure is not squeezed in here: [`Self::save_failure`] gives it a row
+    /// of its own, with the actions that recover from it, so the header keeps
+    /// one height at every state.
+    fn save_chip(&self, open: &OpenNote, cx: &App) -> Option<AnyElement> {
+        let theme = cx.theme();
+        let (icon, text) = match &open.save {
+            NoteSave::Saved => ("icons/circle-check.svg", pw_i18n::t("home.note.save.saved")),
+            NoteSave::Saving => (
+                "icons/loader-circle.svg",
+                pw_i18n::t("home.note.save.saving"),
+            ),
+            NoteSave::Unsaved => (
+                "icons/circle-dashed.svg",
+                pw_i18n::t("home.note.save.unsaved"),
+            ),
+            _ => return None,
+        };
+        Some(
+            div()
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .gap(px(4.0))
+                .text_size(px(11.0))
+                .text_color(theme.muted_foreground)
+                .child(
+                    Icon::default()
+                        .path(icon)
+                        .w(px(12.0))
+                        .h(px(12.0))
+                        .text_color(theme.muted_foreground),
+                )
+                .child(text)
+                .into_any_element(),
+        )
+    }
+
+    /// A refused save, with its whole sentence and the actions that recover it.
+    ///
+    /// It sits under the header as a panel status row, the same row every other
+    /// panel uses, so the text has room to be read and the buttons are not
+    /// crammed into 48 px.
+    fn save_failure(&self, open: &OpenNote, ops: &NoteOps, cx: &App) -> Option<AnyElement> {
+        let (tone, text) = match &open.save {
+            NoteSave::Saved | NoteSave::Saving | NoteSave::Unsaved => return None,
+            NoteSave::Failed(reason) => (
+                StatusTone::Error,
+                pw_i18n::t_args("home.note.save.failed", &[("reason", reason)]),
+            ),
+            NoteSave::ReadOnly => (
+                StatusTone::Error,
+                pw_i18n::t("home.note.save.readonly").to_string(),
+            ),
+            NoteSave::ChangedOnDisk => (
+                StatusTone::Error,
+                pw_i18n::t("home.note.save.changed").to_string(),
+            ),
+            NoteSave::Deleted => (
+                StatusTone::Error,
+                pw_i18n::t("home.note.save.deleted").to_string(),
+            ),
+            NoteSave::FolderGone => (
+                StatusTone::Error,
+                pw_i18n::t("home.note.save.folder_gone").to_string(),
+            ),
+        };
+        let mut actions = div().flex().flex_shrink_0().items_center().gap(px(4.0));
+        if open.save == NoteSave::ChangedOnDisk {
+            let reload = ops.reload.clone();
+            let overwrite = ops.overwrite.clone();
+            actions = actions
+                .child(
+                    Button::new("pw-note-reload")
+                        .outline()
+                        .h(px(28.0))
+                        .icon(
+                            Icon::default()
+                                .path("icons/refresh-cw.svg")
+                                .w(px(13.0))
+                                .h(px(13.0)),
+                        )
+                        .label(pw_i18n::t("home.note.save.reload"))
+                        .on_click(move |_, _, cx| (reload)(cx)),
+                )
+                .child(
+                    Button::new("pw-note-overwrite")
+                        .danger()
+                        .h(px(28.0))
+                        .icon(
+                            Icon::default()
+                                .path("icons/replace.svg")
+                                .w(px(13.0))
+                                .h(px(13.0)),
+                        )
+                        .label(pw_i18n::t("home.note.save.overwrite"))
+                        .on_click(move |_, _, cx| (overwrite)(cx)),
+                );
+        } else {
+            let retry = ops.retry.clone();
+            actions = actions.child(
+                Button::new("pw-note-retry")
+                    .outline()
+                    .h(px(28.0))
+                    .icon(
+                        Icon::default()
+                            .path("icons/rotate-ccw.svg")
+                            .w(px(13.0))
+                            .h(px(13.0)),
+                    )
+                    .label(pw_i18n::t("home.note.save.retry"))
+                    .on_click(move |_, _, cx| (retry)(cx)),
+            );
+        }
+        Some(
+            div()
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .gap(px(6.0))
+                .px(px(16.0))
+                .py(px(6.0))
+                .border_b_1()
+                .border_color(cx.theme().border)
+                .child(div().flex_1().min_w_0().child(panel_status(tone, text, cx)))
+                .child(actions)
+                .into_any_element(),
+        )
+    }
+
     fn toolbar(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         let view = cx.entity();
-        let buttons = [
+        let inline = [
             (
                 NoteCommand::Heading,
                 "icons/heading-2.svg",
@@ -501,6 +704,8 @@ impl NoteSurface {
                 "icons/link.svg",
                 "home.note.toolbar.link",
             ),
+        ];
+        let block = [
             (
                 NoteCommand::List,
                 "icons/list.svg",
@@ -522,130 +727,189 @@ impl NoteSurface {
                 "home.note.toolbar.block",
             ),
         ];
-        let mut row = div().flex().items_center().gap(px(2.0));
-        for (command, icon, key) in buttons {
-            let view = view.clone();
-            row = row.child(
-                Button::new(format!("pw-note-tool-{key}"))
-                    .ghost()
-                    .h(px(28.0))
-                    .w(px(28.0))
-                    .tab_stop(false)
-                    .icon(
-                        Icon::default()
-                            .path(icon)
-                            .w(px(14.0))
-                            .h(px(14.0))
-                            .text_color(theme.muted_foreground),
-                    )
-                    .tooltip(pw_i18n::t(key))
-                    .accessibility_label(pw_i18n::t(key))
-                    .on_click(move |_, window, cx| {
-                        view.update(cx, |surface, cx| surface.command(command, window, cx));
-                    }),
-            );
-        }
-        row.into_any_element()
+        let group = |buttons: &[(NoteCommand, &'static str, &'static str)]| {
+            let mut row = div().flex().items_center().gap(px(2.0));
+            for (command, icon, key) in buttons {
+                let view = view.clone();
+                let command = *command;
+                row = row.child(
+                    Button::new(format!("pw-note-tool-{key}"))
+                        .ghost()
+                        .h(px(28.0))
+                        .w(px(28.0))
+                        .tab_stop(false)
+                        .icon(
+                            Icon::default()
+                                .path(*icon)
+                                .w(px(14.0))
+                                .h(px(14.0))
+                                .text_color(theme.muted_foreground),
+                        )
+                        .tooltip(pw_i18n::t(key))
+                        .accessibility_label(pw_i18n::t(key))
+                        .on_click(move |_, window, cx| {
+                            view.update(cx, |surface, cx| surface.command(command, window, cx));
+                        }),
+                );
+            }
+            row
+        };
+        div()
+            .flex()
+            .items_center()
+            .gap(px(6.0))
+            .child(group(&inline))
+            .child(div().w(px(1.0)).h(px(16.0)).bg(theme.border))
+            .child(group(&block))
+            .into_any_element()
     }
 
+    /// The note's metadata, as a popover under its own control.
+    ///
+    /// Attached things and available things are two different sets: a chip
+    /// with an `x` is on the note and leaves it when pressed, a chip with a
+    /// `+` is not on it yet and joins it. Each field is a label above its
+    /// controls, so a long map path never squeezes what the field is.
     fn details(&self, view: &NoteView<'_>, ops: &NoteOps, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         let mut panel = div()
+            .id("pw-note-details")
             .flex()
             .flex_col()
-            .gap(px(6.0))
-            .px(px(16.0))
-            .py(px(8.0))
-            .child(
+            .gap(px(10.0))
+            .px(px(12.0))
+            .py(px(10.0))
+            .max_h(px(320.0))
+            .overflow_y_scroll();
+        panel = panel.child(
+            self.details_field(
+                "home.note.details.tags",
                 div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.0))
-                    .child(
-                        div()
-                            .w(px(80.0))
-                            .text_size(px(11.0))
-                            .text_color(theme.muted_foreground)
-                            .child(pw_i18n::t("home.note.details.tags")),
-                    )
-                    .child(div().flex_1().child(Input::new(&self.inputs.tags))),
-            );
-        let mut chips = div().flex().flex_wrap().gap(px(4.0));
-        for map in view.session.maps() {
+                    .child(Input::new(&self.inputs.tags))
+                    .into_any_element(),
+                cx,
+            ),
+        );
+
+        let maps = view.session.maps();
+        let mut map_chips = div().flex().flex_wrap().gap(px(4.0));
+        for map in &maps {
             let remove = ops.remove_map.clone();
-            let map_owned = map.clone();
-            chips = chips.child(
+            let map_owned = (*map).clone();
+            map_chips = map_chips.child(
                 Button::new(format!("pw-note-map-{map}"))
                     .ghost()
-                    .h(px(24.0))
-                    .label(map.clone())
+                    .h(px(22.0))
+                    .icon(
+                        Icon::default()
+                            .path("icons/x.svg")
+                            .w(px(12.0))
+                            .h(px(12.0))
+                            .text_color(theme.muted_foreground),
+                    )
+                    .label((*map).clone())
+                    .tooltip((*map).clone())
                     .on_click(move |_, _, cx| (remove)(&map_owned, cx)),
             );
         }
-        panel = panel.child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(8.0))
-                .child(
-                    div()
-                        .w(px(80.0))
-                        .text_size(px(11.0))
-                        .text_color(theme.muted_foreground)
-                        .child(pw_i18n::t("home.note.details.maps")),
-                )
-                .child(chips),
-        );
+        for map in view
+            .map_choices
+            .iter()
+            .filter(|choice| !maps.contains(choice))
+        {
+            let add_map = ops.add_map.clone();
+            let map_owned = map.clone();
+            map_chips = map_chips.child(
+                Button::new(format!("pw-note-add-map-{map}"))
+                    .outline()
+                    .h(px(22.0))
+                    .icon(
+                        Icon::default()
+                            .path("icons/plus.svg")
+                            .w(px(12.0))
+                            .h(px(12.0))
+                            .text_color(theme.muted_foreground),
+                    )
+                    .label(map.clone())
+                    .tooltip(map.clone())
+                    .on_click(move |_, _, cx| (add_map)(&map_owned, cx)),
+            );
+        }
+        panel = panel.child(self.details_field(
+            "home.note.details.maps",
+            map_chips.into_any_element(),
+            cx,
+        ));
+
+        let characters = view.session.characters();
         let mut character_chips = div().flex().flex_wrap().gap(px(4.0));
-        for character in view.session.characters() {
+        for character in &characters {
             let remove = ops.remove_character.clone();
             let character_owned = character.clone();
             character_chips = character_chips.child(
                 Button::new(format!("pw-note-character-{character}"))
                     .ghost()
-                    .h(px(24.0))
+                    .h(px(22.0))
+                    .icon(
+                        Icon::default()
+                            .path("icons/x.svg")
+                            .w(px(12.0))
+                            .h(px(12.0))
+                            .text_color(theme.muted_foreground),
+                    )
                     .label(character.clone())
+                    .tooltip(character.clone())
                     .on_click(move |_, _, cx| (remove)(&character_owned, cx)),
             );
         }
-        panel = panel.child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(8.0))
-                .child(
-                    div()
-                        .w(px(80.0))
-                        .text_size(px(11.0))
-                        .text_color(theme.muted_foreground)
-                        .child(pw_i18n::t("home.note.details.characters")),
-                )
-                .child(character_chips),
-        );
-        let mut add = div().flex().flex_wrap().gap(px(4.0));
-        for map in view.map_choices.iter().take(6) {
-            let add_map = ops.add_map.clone();
-            let map_owned = map.clone();
-            add = add.child(
-                Button::new(format!("pw-note-add-map-{map}"))
-                    .ghost()
-                    .h(px(24.0))
-                    .label(format!("+ {map}"))
-                    .on_click(move |_, _, cx| (add_map)(&map_owned, cx)),
-            );
-        }
-        for (id, name) in view.character_choices.iter().take(6) {
+        for (id, name) in view.character_choices.iter().filter(|(id, name)| {
+            !characters.iter().any(|attached| {
+                attached.eq_ignore_ascii_case(name)
+                    || attached.eq_ignore_ascii_case(&id.to_string())
+            })
+        }) {
             let add_character = ops.add_character.clone();
             let id = id.to_string();
-            add = add.child(
+            character_chips = character_chips.child(
                 Button::new(format!("pw-note-add-character-{id}"))
-                    .ghost()
-                    .h(px(24.0))
-                    .label(format!("+ {name}"))
+                    .outline()
+                    .h(px(22.0))
+                    .icon(
+                        Icon::default()
+                            .path("icons/plus.svg")
+                            .w(px(12.0))
+                            .h(px(12.0))
+                            .text_color(theme.muted_foreground),
+                    )
+                    .label(name.clone())
+                    .tooltip(name.clone())
                     .on_click(move |_, _, cx| (add_character)(&id, cx)),
             );
         }
-        panel.child(add).into_any_element()
+        panel
+            .child(self.details_field(
+                "home.note.details.characters",
+                character_chips.into_any_element(),
+                cx,
+            ))
+            .into_any_element()
+    }
+
+    /// One Details field: its label, then its controls.
+    fn details_field(&self, key: &str, control: AnyElement, cx: &App) -> AnyElement {
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(4.0))
+            .child(
+                div()
+                    .text_size(px(11.0))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(cx.theme().muted_foreground)
+                    .child(pw_i18n::t(key)),
+            )
+            .child(control)
+            .into_any_element()
     }
 
     fn meta(&self, view: &NoteView<'_>, ops: &NoteOps, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -659,6 +923,13 @@ impl NoteSurface {
                 Button::new(format!("pw-note-meta-map-{map}"))
                     .ghost()
                     .h(px(24.0))
+                    .icon(
+                        Icon::default()
+                            .path("icons/map.svg")
+                            .w(px(13.0))
+                            .h(px(13.0))
+                            .text_color(theme.muted_foreground),
+                    )
                     .label(map.clone())
                     .on_click(move |_, _, cx| (open)(map_path.clone(), cx))
                     .into_any_element(),
@@ -672,6 +943,13 @@ impl NoteSurface {
                 Button::new(format!("pw-note-meta-character-{character}"))
                     .ghost()
                     .h(px(24.0))
+                    .icon(
+                        Icon::default()
+                            .path("icons/user-round.svg")
+                            .w(px(13.0))
+                            .h(px(13.0))
+                            .text_color(theme.muted_foreground),
+                    )
                     .label(character.clone())
                     .on_click(move |_, _, cx| {
                         if let Ok(id) = Uuid::parse_str(&character_owned) {
@@ -691,7 +969,7 @@ impl NoteSurface {
                 div()
                     .h(px(24.0))
                     .px(px(6.0))
-                    .rounded(px(8.0))
+                    .rounded(px(6.0))
                     .bg(theme.muted)
                     .border_1()
                     .border_color(theme.border)
@@ -704,88 +982,6 @@ impl NoteSurface {
             );
         }
         chips
-    }
-
-    fn status_row(&self, open: &OpenNote, ops: &NoteOps, cx: &App) -> AnyElement {
-        let (tone, text) = match &open.save {
-            NoteSave::Saved => (
-                StatusTone::Success,
-                pw_i18n::t("home.note.save.saved").to_string(),
-            ),
-            NoteSave::Unsaved => (
-                StatusTone::Warning,
-                pw_i18n::t("home.note.save.unsaved").to_string(),
-            ),
-            NoteSave::Saving => (
-                StatusTone::Success,
-                pw_i18n::t("home.note.save.saving").to_string(),
-            ),
-            NoteSave::Failed(reason) => (
-                StatusTone::Error,
-                pw_i18n::t_args("home.note.save.failed", &[("reason", reason)]),
-            ),
-            NoteSave::ReadOnly => (
-                StatusTone::Error,
-                pw_i18n::t("home.note.save.readonly").to_string(),
-            ),
-            NoteSave::ChangedOnDisk => (
-                StatusTone::Error,
-                pw_i18n::t("home.note.save.changed").to_string(),
-            ),
-            NoteSave::Deleted => (
-                StatusTone::Error,
-                pw_i18n::t("home.note.save.deleted").to_string(),
-            ),
-            NoteSave::FolderGone => (
-                StatusTone::Error,
-                pw_i18n::t("home.note.save.folder_gone").to_string(),
-            ),
-        };
-        if matches!(
-            open.save,
-            NoteSave::ReadOnly | NoteSave::ChangedOnDisk | NoteSave::FolderGone
-        ) {
-            let mut row = div()
-                .flex()
-                .items_center()
-                .gap(px(8.0))
-                .child(panel_status(tone, text, cx));
-            if open.save == NoteSave::ChangedOnDisk {
-                let reload = ops.reload.clone();
-                let overwrite = ops.overwrite.clone();
-                row = row
-                    .child(
-                        Button::new("pw-note-reload")
-                            .ghost()
-                            .h(px(24.0))
-                            .label(pw_i18n::t("home.note.save.reload"))
-                            .on_click(move |_, _, cx| (reload)(cx)),
-                    )
-                    .child(
-                        Button::new("pw-note-overwrite")
-                            .ghost()
-                            .h(px(24.0))
-                            .label(pw_i18n::t("home.note.save.overwrite"))
-                            .on_click(move |_, _, cx| (overwrite)(cx)),
-                    );
-            } else {
-                let retry = ops.retry.clone();
-                row = row.child(
-                    Button::new("pw-note-retry")
-                        .ghost()
-                        .h(px(24.0))
-                        .label(pw_i18n::t("home.note.save.retry"))
-                        .on_click(move |_, _, cx| (retry)(cx)),
-                );
-            }
-            row.into_any_element()
-        } else {
-            div()
-                .text_size(px(11.0))
-                .text_color(cx.theme().muted_foreground)
-                .child(text)
-                .into_any_element()
-        }
     }
 
     /// The note's headings as a column, in read and edit mode.
@@ -812,12 +1008,31 @@ impl NoteSurface {
                 div()
                     .px(px(6.0))
                     .pb(px(4.0))
+                    .flex()
+                    .items_center()
+                    .gap(px(4.0))
                     .text_size(px(11.0))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(theme.muted_foreground)
+                    .child(
+                        Icon::default()
+                            .path("icons/table-of-contents.svg")
+                            .w(px(12.0))
+                            .h(px(12.0))
+                            .text_color(theme.muted_foreground),
+                    )
                     .child(pw_i18n::t("home.note.outline.title")),
             );
         for (index, heading) in headings.iter().enumerate() {
+            // A leading heading that repeats the note's title is the title,
+            // not a section: the header already carries it, and the reader
+            // draws the body without it.
+            if index == 0
+                && heading.depth == 1
+                && heading.text.trim().eq_ignore_ascii_case(self.title.trim())
+            {
+                continue;
+            }
             let Some(line) = heading.line else {
                 continue;
             };
@@ -833,7 +1048,7 @@ impl NoteSurface {
                     .items_center()
                     .pl(px(6.0 + indent))
                     .pr(px(4.0))
-                    .rounded(px(5.0))
+                    .rounded(px(6.0))
                     .cursor_pointer()
                     .hover(move |row| row.bg(hover_bg))
                     .role(gpui_kit::Role::ListItem)
@@ -982,6 +1197,43 @@ impl NoteSurface {
 
 fn set_input(input: &Entity<InputState>, value: &str, window: &mut Window, cx: &mut App) {
     input.update(cx, |state, cx| state.set_value(value, window, cx));
+}
+
+/// The reader's source without a leading heading that repeats the title.
+///
+/// A note is usually written with `# <its title>` as its first line, and the
+/// surface already draws the title at 19 / 600 above the prose; drawing it a
+/// second time is the same words twice. The heading is blanked, not removed:
+/// its line break stays, so every later line keeps the number the body and
+/// the contents column address.
+fn reader_source<'a>(source: &'a str, title: &str) -> Cow<'a, str> {
+    let title = title.trim();
+    if title.is_empty() {
+        return Cow::Borrowed(source);
+    }
+    let mut offset = 0;
+    for line in source.split_inclusive('\n') {
+        let text = line.trim();
+        if text.is_empty() {
+            offset += line.len();
+            continue;
+        }
+        let hashes = text
+            .chars()
+            .take_while(|character| *character == '#')
+            .count();
+        if hashes != 1 || !text[hashes..].trim().eq_ignore_ascii_case(title) {
+            break;
+        }
+        let mut blanked = String::with_capacity(source.len());
+        blanked.push_str(&source[..offset]);
+        if line.ends_with('\n') {
+            blanked.push('\n');
+        }
+        blanked.push_str(&source[offset + line.len()..]);
+        return Cow::Owned(blanked);
+    }
+    Cow::Borrowed(source)
 }
 
 /// Wrap the selection, or the caret, in a pair of marks.
@@ -1147,6 +1399,33 @@ fn civil_from_days(days: i64) -> (i64, u32, u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[::core::prelude::v1::test]
+    fn a_leading_heading_that_repeats_the_title_is_blanked() {
+        // The body the store hands over starts after the frontmatter, so the
+        // first line is often empty.
+        let source = "\n# The Gate\n\nThe gate is watched.\n";
+        let reader = reader_source(source, "The Gate");
+        assert_eq!(reader, "\n\n\nThe gate is watched.\n");
+        // Every later line keeps its number, so the contents column still
+        // scrolls to the prose it names (the byte offsets are the reader's
+        // own, which is the string it parses).
+        let line = line_start_offset(&reader, 4).unwrap();
+        assert_eq!(&reader[line..], "The gate is watched.\n");
+        let line = line_start_offset(source, 4).unwrap();
+        assert_eq!(&source[line..], "The gate is watched.\n");
+        // A different title, a deeper heading or a different line stays.
+        assert_eq!(reader_source(source, "The Keep"), source);
+        assert_eq!(reader_source("## The Gate\n", "The Gate"), "## The Gate\n");
+        assert_eq!(
+            reader_source("Text\n# The Gate\n", "The Gate"),
+            "Text\n# The Gate\n"
+        );
+        // The comparison is case-insensitive and keeps a heading-only note.
+        assert_eq!(reader_source("# the gate\n", "The Gate"), "\n");
+        assert_eq!(reader_source("# \n", "The Gate"), "# \n");
+        assert_eq!(reader_source("", "The Gate"), "");
+    }
 
     #[::core::prelude::v1::test]
     fn a_heading_line_is_found_in_the_body_and_the_render_source() {

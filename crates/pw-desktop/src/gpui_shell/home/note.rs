@@ -61,7 +61,14 @@ impl DmView {
             .map(HomeState::note_headings)
             .unwrap_or_default();
         let outline_open = surface.read(cx).outline_open();
-        let title = open.note.title.clone();
+        let campaign = self
+            .model
+            .read(cx)
+            .app
+            .home()
+            .and_then(HomeState::opened_campaign)
+            .map(|campaign| campaign.name.clone())
+            .unwrap_or_default();
 
         // Everything the surface draws, read once from the start screen's
         // state. The session itself stays there; the surface only reads it.
@@ -103,7 +110,7 @@ impl DmView {
         let detach_label = pw_i18n::t("home.note.window.detach");
         let detach_model = self.model.clone();
         let title_bar = div()
-            .h(px(40.0))
+            .h(px(36.0))
             .flex_shrink_0()
             .flex()
             .items_center()
@@ -122,11 +129,21 @@ impl DmView {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .text_size(px(13.0))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(theme.foreground)
-                    .truncate()
-                    .child(title),
+                    .flex()
+                    .items_center()
+                    .gap(px(6.0))
+                    .text_size(px(12.0))
+                    .text_color(theme.muted_foreground)
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .text_color(theme.foreground)
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(campaign),
+                    )
+                    .child("/")
+                    .child(pw_i18n::t("home.section.notes")),
             )
             .child({
                 let detach_model = detach_model.clone();
@@ -168,6 +185,7 @@ impl DmView {
                     .ghost()
                     .w(px(28.0))
                     .h(px(28.0))
+                    .selected(outline_open)
                     .icon(
                         Icon::default()
                             .path("icons/table-of-contents.svg")
