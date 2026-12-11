@@ -7,8 +7,6 @@ license.workspace = true
 description = "Screen enumeration and capture behind one trait, so a failing backend never takes the app down."
 
 [dependencies]
-pw-core = { workspace = true }
-thiserror = { workspace = true }
 tracing = { workspace = true }
 
 # The Wayland portal path is Linux-only. Keeping these target-scoped means a

@@ -6194,9 +6194,7 @@ dependencies = [
  "image",
  "memmap2",
  "pipewire",
- "planeweaver-core",
  "rustix",
- "thiserror 2.0.21",
  "tokio",
  "tracing",
  "tracing-subscriber",
@@ -6211,10 +6209,8 @@ name = "pw-cast"
 version = "0.1.0"
 dependencies = [
  "planeweaver-core",
- "planeweaver-viewer",
  "serde",
  "thiserror 2.0.21",
- "tracing",
 ]
 
 [[package]]

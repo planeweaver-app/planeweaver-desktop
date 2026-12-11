@@ -901,10 +901,8 @@ name = "pw-cast"
 version = "0.1.0"
 dependencies = [
  "planeweaver-core",
- "planeweaver-viewer",
  "serde",
  "thiserror",
- "tracing",
 ]
 
 [[package]]
