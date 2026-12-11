@@ -603,6 +603,69 @@ fn the_ping_accent_control_keeps_its_row() {
     });
 }
 
+#[test]
+fn the_character_top_bar_holds_both_groups_at_the_minimum_window() {
+    // 1000 - 2*20 insets = 960. The left group is the 40-chrome Back (14
+    // icon + 6 gap + 2*10 padding), the 36 avatar, two 12 gaps and the 220
+    // name field: 320 plus the word. The right group is the save state and
+    // the two actions, 10 apart, and the bar keeps 12 between the groups.
+    let (back, language, back_text) = row_width(
+        |language| vec![t_for(language, "character.back").to_string()],
+        12.0,
+        REGULAR,
+        40.0,
+        0.0,
+    );
+    // The save state is a 13 px icon, a 5 px gap and the word at 11; the two
+    // controls spend 14 icon + 6 gap + 2*10 padding = 40 before their words.
+    let (status, ..) = row_width(
+        |language| vec![t_for(language, "character.status.saved").to_string()],
+        11.0,
+        REGULAR,
+        18.0,
+        0.0,
+    );
+    let (show, ..) = row_width(
+        |language| vec![t_for(language, "character.share.button").to_string()],
+        12.0,
+        REGULAR,
+        40.0,
+        0.0,
+    );
+    let (place, ..) = row_width(
+        |language| vec![t_for(language, "character.place_on_map").to_string()],
+        12.0,
+        REGULAR,
+        40.0,
+        0.0,
+    );
+    let left = 320.0 + back;
+    let right = status + show + place + 20.0;
+    assert!(
+        left + 12.0 + right <= 960.0,
+        "the character top bar needs {:.1} points but the window leaves 960 \
+         ({language}: {back_text:?})",
+        left + 12.0 + right
+    );
+}
+
+#[test]
+fn the_character_rail_holds_its_rows_and_its_add_button() {
+    // 168 - 2*1 border - 2*8 padding = 150. A block row spends a 16 icon, an
+    // 8 gap and 2*8 padding = 40 before its label; the foot button is the
+    // full 150 and spends 2*10 padding, a 14 icon and a 6 gap = 40.
+    line("character block row", 110.0, 13.0, MEDIUM, |language| {
+        vec![
+            t_for(language, "character.block.common").to_string(),
+            t_for(language, "character.block.dnd5e").to_string(),
+            t_for(language, "character.block.notes").to_string(),
+        ]
+    });
+    line("character rail add", 110.0, 12.0, MEDIUM, |language| {
+        vec![t_for(language, "character.block.add").to_string()]
+    });
+}
+
 /// Every key named in the cases above exists in all three catalogues, so a
 /// renamed key fails here instead of silently emptying the check.
 #[test]
@@ -652,6 +715,14 @@ fn every_fit_case_names_a_real_key() {
         "home.menu.rename",
         "media.import.result_conversion_failed",
         "settings.ping.accent",
+        "character.back",
+        "character.status.saved",
+        "character.share.button",
+        "character.place_on_map",
+        "character.block.common",
+        "character.block.dnd5e",
+        "character.block.notes",
+        "character.block.add",
     ] {
         for language in Language::ALL {
             assert!(
