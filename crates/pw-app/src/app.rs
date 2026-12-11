@@ -208,8 +208,8 @@ pub struct App {
     pub media_open: bool,
     /// The campaign's media, shared by the Media tab and the Media panel.
     pub media: MediaState,
-    /// The item open in the app's own viewer, when one is. View state: it
-    /// never reaches the document or the players' window.
+    /// The item open in the app's own media window, when one is. View state:
+    /// it never reaches the document or the players' window.
     pub media_viewer: Option<MediaViewer>,
     /// A media delete waiting for its confirmation, naming the item.
     pub media_delete: Option<MediaDelete>,

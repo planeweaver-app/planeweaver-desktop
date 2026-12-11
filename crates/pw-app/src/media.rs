@@ -554,7 +554,7 @@ pub fn media_clamp_pan(
     )
 }
 
-/// The item open in the app's own viewer.
+/// The item open in the app's own media window.
 ///
 /// Playing in the app is not presenting: this state only decides what the DM
 /// window draws. It is view state like [`Presentation`] and is never written
@@ -961,7 +961,7 @@ impl App {
 
     /// Enter the selected folder on the Media tab.
     ///
-    /// An item opens in the app's own viewer. The tab has no players'
+    /// An item opens in the app's own media window. The tab has no players'
     /// window, and playing in the app is not presenting.
     pub fn home_media_activate(&mut self) {
         match self.media.selected_row().cloned() {

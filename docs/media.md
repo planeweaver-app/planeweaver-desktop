@@ -371,19 +371,30 @@ after the theme change, still carried the *other* mode's primary: measured
 with the app reporting the control checked and the backend available in the
 same run.
 
-## The app's own viewer
+## The app's own media window
 
-The Media tab and the Media sheet can open an item in the DM window as well as
-present it. Playing there is not presenting: the players' window keeps its own
-picture and its decoder is untouched. The viewer uses the same trimmed runner,
-started at the DM window's size, with no sound and no rotation — it is a way to
-look at a file, not the projector. Pause stops draining the frame queue so the
-decoder blocks, Play resumes, Stop drops the process, and the time readout
-counts the spans that were actually playing. A still is contained in the
-window; an animated GIF keeps its own frame delays. Closing the viewer, leaving
-the surface, presenting anything or deleting the item drops the process, and a
-timed proof run checks that no `planeweaver-ffmpeg` child is left after a stop.
-There is still no scrub bar and no seeking.
+The Media tab and the Media sheet can open an item in a floating window over
+the DM's app as well as present it. The window is the note window's chrome: a
+title bar with the file's name and kind, maximize/restore and close. Playing
+there is not presenting: the players' window keeps its own picture and its
+decoder is untouched, opening the window presents nothing, and closing it
+stops nothing. The window uses the same trimmed runner, started at its own
+frame size, with no sound and no rotation — it is a way to look at a file, not
+the projector. Pause stops draining the frame queue so the decoder blocks,
+Play resumes, Stop drops the process, and the time readout counts the spans
+that were actually playing. An animated GIF keeps its own frame delays.
+Closing the window, leaving the surface or deleting the item drops the
+process, and a timed proof run checks that no `planeweaver-ffmpeg` child is
+left after a stop. There is still no scrub bar and no seeking.
+
+A still fits the frame by default and can be zoomed with the wheel, the −/+
+buttons or **1:1**, up to 400 % or the picture's own fit when that is already
+larger. Dragging pans only while the picture is larger than the frame, and
+**Fit** resets both scale and pan. Zoom and pan are view state in
+`pw_app::MediaViewer`; maximizing and restoring the window changes the frame,
+never the scale. The geometry is `pw_app::media_fit_scale`,
+`media_zoom_range`, `media_effective_scale` and `media_clamp_pan`, each with
+its own test.
 
 ## Limits
 

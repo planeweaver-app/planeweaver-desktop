@@ -73,7 +73,7 @@ pub(crate) struct DmView {
     /// or replaced file from being served its old picture.
     pub(crate) media_thumbs:
         HashMap<(std::path::PathBuf, u64, Option<std::time::SystemTime>), Option<Arc<RenderImage>>>,
-    /// The app's own viewer state, when an item is open in this window.
+    /// The app's own media window state, when an item is open in this window.
     pub(crate) media_play: Option<crate::gpui_shell::media_view::MediaPlay>,
     /// Whether the media window fills the app window. The note window's
     /// maximize is the same view state; zoom and playback live in the app.

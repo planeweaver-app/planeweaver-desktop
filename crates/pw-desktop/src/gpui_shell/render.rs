@@ -361,7 +361,7 @@ impl Render for DmView {
         if model.read(cx).context_menu.is_some() {
             root = root.child(self.token_menu(&model, cx));
         }
-        // The app's own viewer and the delete confirmation sit over the
+        // The app's media window and the delete confirmation sit over the
         // sheets they were opened from; presenting is a different action and
         // the players' window keeps its own picture.
         root = root
