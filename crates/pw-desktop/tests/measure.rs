@@ -165,7 +165,7 @@ fn a_cone_starts_at_the_first_click_and_labels_feet_and_squares() {
     assert!(cone.cone_contains(Point::new(450.0, 370.0)));
     assert!(!cone.cone_contains(Point::new(450.0, 430.0)));
 
-    // The three modes are one selection: switching re-reads the same ends,
+    // The modes are one selection: switching re-reads the same ends,
     // and switching back keeps them. Nothing here is a document edit.
     let revision = app.document.revision.counter;
     let save_due = app.save_due;
