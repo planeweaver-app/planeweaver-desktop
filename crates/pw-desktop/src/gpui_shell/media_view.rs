@@ -354,11 +354,8 @@ impl DmView {
         let display = zoom.display(image_size, frame);
         let pan = zoom.clamped_pan(image_size, frame);
         let percent = zoom.percent(image_size, frame);
-        let zoom_label = if matches!(zoom.zoom, pw_app::MediaZoom::Fit) {
-            pw_i18n::t("media.zoom.fit").to_string()
-        } else {
-            pw_i18n::t_args("media.zoom.percent", &[("percent", &percent.to_string())])
-        };
+        let zoom_label =
+            pw_i18n::t_args("media.zoom.percent", &[("percent", &percent.to_string())]);
 
         let mut footer = div()
             .flex_shrink_0()
