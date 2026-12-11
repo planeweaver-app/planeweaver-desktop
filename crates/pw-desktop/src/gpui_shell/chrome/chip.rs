@@ -99,17 +99,26 @@ fn identity_row(
         )
 }
 
+/// The fog's resolution inside the identity card's one meta line.
+///
+/// The map's size beside it is written `2100 × 1400`; a non-square fog has to
+/// use the same sign with the same spaces, or one line carries two spellings
+/// of `×`. A square fog keeps the compact `4096²`.
+fn fog_label(columns: u32, rows: u32) -> String {
+    if columns == rows {
+        format!("{columns}²")
+    } else {
+        format!("{columns} × {rows}")
+    }
+}
+
 impl DmView {
     pub(crate) fn identity_chip(&mut self, model: &Entity<Model>, cx: &App) -> AnyElement {
         let (name, meta) = {
             let model = model.read(cx);
             let (width, height) = model.app.document.size();
             let (columns, rows) = model.app.document.fog_resolution();
-            let fog = if columns == rows {
-                format!("{columns}²")
-            } else {
-                format!("{columns}×{rows}")
-            };
+            let fog = fog_label(columns, rows);
             (
                 model.app.document.name.clone(),
                 pw_i18n::t_args(
@@ -203,6 +212,12 @@ mod tests {
                     cx,
                 ))
         }
+    }
+
+    #[::core::prelude::v1::test]
+    fn the_meta_line_spells_its_sign_one_way() {
+        assert_eq!(fog_label(2100, 1400), "2100 × 1400");
+        assert_eq!(fog_label(4096, 4096), "4096²");
     }
 
     #[::core::prelude::v1::test]

@@ -183,6 +183,18 @@ impl DmView {
                     .tooltip(pw_i18n::t("media.present.show.tooltip"))
                     .accessibility_label(pw_i18n::t("media.present.show"))
                     .disabled(!can_show)
+                    // The toolkit's disabled primary is a 15 % primary wash
+                    // with half-strength muted ink: 2.44:1 on the deck, below
+                    // the product's own disabled state (the muted fill and
+                    // half-strength muted ink the confirmations use, 2.56:1).
+                    // The instance style is replayed over the disabled layer,
+                    // so the two colors below are the product's, not the
+                    // toolkit's. Nothing here is the enabled ink.
+                    .when(!can_show, |button| {
+                        button
+                            .bg(cx.theme().muted)
+                            .text_color(cx.theme().muted_foreground.opacity(0.5))
+                    })
                     .on_click(move |_, _, cx| {
                         show_model.update(cx, |model, cx| {
                             let _ = model.app.media_present_selected();
