@@ -1273,7 +1273,7 @@ fn heading_is_title(heading: &Heading, title: &str) -> bool {
 /// second time is the same words twice. The heading is blanked, not removed:
 /// its line break stays, so every later line keeps the number the body and
 /// the contents column address.
-fn reader_source<'a>(source: &'a str, title: &str) -> Cow<'a, str> {
+pub(crate) fn reader_source<'a>(source: &'a str, title: &str) -> Cow<'a, str> {
     let title = title.trim();
     if title.is_empty() {
         return Cow::Borrowed(source);

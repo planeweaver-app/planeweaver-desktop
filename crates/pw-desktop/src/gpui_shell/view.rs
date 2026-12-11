@@ -41,6 +41,55 @@ pub(crate) fn campaign_mark_element(mark: CampaignMark, ink: Hsla, size: f32) ->
     }
 }
 
+/// A character portrait, drawn as a circle in the one place all three
+/// character surfaces build it.
+///
+/// This GPUI version paints an image's corners from the image's own
+/// `corner_radii`; a parent's `overflow_hidden` clips its background and
+/// border but not the image it contains. The radius therefore belongs on the
+/// `img` as well, and it is the same radius as the tile's, so the photo
+/// cannot show a square corner inside a round frame.
+pub(crate) fn character_portrait_tile(
+    image: Option<Arc<RenderImage>>,
+    initials: &str,
+    size: f32,
+    text_size: f32,
+    weight: FontWeight,
+    text_color: Hsla,
+    theme: &Theme,
+) -> AnyElement {
+    let radius = px(size / 2.0);
+    let mut tile = div()
+        .w(px(size))
+        .h(px(size))
+        .flex_shrink_0()
+        .rounded(radius)
+        .overflow_hidden()
+        .bg(theme.muted)
+        .border_1()
+        .border_color(theme.border)
+        .flex()
+        .items_center()
+        .justify_center()
+        .text_size(px(text_size))
+        .font_weight(weight)
+        .text_color(text_color);
+    match image {
+        Some(image) => {
+            tile = tile.child(
+                img(ImageSource::Render(image))
+                    .object_fit(ObjectFit::Cover)
+                    .size_full()
+                    .rounded(radius),
+            );
+        }
+        None => {
+            tile = tile.child(initials.to_string());
+        }
+    }
+    tile.into_any_element()
+}
+
 /// A campaign preset SVG's bytes and the file stamp they were read at.
 pub(crate) type CampaignSvg = (Option<std::time::SystemTime>, Option<Arc<[u8]>>);
 

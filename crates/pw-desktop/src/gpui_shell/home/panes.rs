@@ -3864,7 +3864,6 @@ impl DmView {
             .avatar
             .as_ref()
             .and_then(|path| self.campaign_icon(path, cx));
-        let has_avatar = avatar.is_some();
         let mut row = div()
             .id(("pw-home-character", index))
             .flex()
@@ -3883,34 +3882,15 @@ impl DmView {
                 row.border_t_1().border_color(cx.theme().border)
             })
             .role(gpui_kit::Role::ListItem)
-            .child(
-                div()
-                    .w(px(32.0))
-                    .h(px(32.0))
-                    .flex_shrink_0()
-                    .rounded(px(999.0))
-                    // The portrait is a square image: without clipping it,
-                    // only the initials wear the circle and a real picture
-                    // shows four corners through the rounded tile.
-                    .overflow_hidden()
-                    .bg(cx.theme().muted)
-                    .border_1()
-                    .border_color(cx.theme().border)
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .text_size(px(12.0))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(cx.theme().foreground)
-                    .when_some(avatar, |tile, image| {
-                        tile.child(
-                            img(ImageSource::Render(image))
-                                .object_fit(ObjectFit::Cover)
-                                .size_full(),
-                        )
-                    })
-                    .when(!has_avatar, |tile| tile.child(character.initials.clone())),
-            )
+            .child(character_portrait_tile(
+                avatar,
+                &character.initials,
+                32.0,
+                12.0,
+                FontWeight::MEDIUM,
+                cx.theme().foreground,
+                cx.theme(),
+            ))
             .child(
                 div()
                     .flex_1()

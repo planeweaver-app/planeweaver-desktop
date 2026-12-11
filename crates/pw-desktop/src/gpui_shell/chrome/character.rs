@@ -19,6 +19,7 @@
 
 use super::panel::panel_field;
 use super::*;
+use crate::gpui_shell::home::note_surface::reader_source;
 use crate::PathTarget;
 use gpui_kit::base::text::TextView;
 use pw_core::character::{BlockKind, UnknownBlock};
@@ -73,6 +74,14 @@ fn block_icon(block: &pw_core::character::Block) -> &'static str {
 
 fn block_type_label(block: &pw_core::character::Block) -> String {
     block.type_name().to_string()
+}
+
+/// A notes block's body, read through the Notes panel's reader rule: a
+/// leading H1 that repeats the linked note's title is blanked, because the
+/// block's own link row already says it. The block adds no field for this;
+/// the reader's rule is the one rule.
+fn notes_block_source(source: &str, note_title: Option<&str>) -> String {
+    reader_source(source, note_title.unwrap_or_default()).into_owned()
 }
 
 /// The raw payload, pretty-printed: the text the Copy control puts on the
@@ -205,7 +214,6 @@ impl DmView {
             model.app.home().and_then(HomeState::character_avatar_path)
         };
         let avatar_image = avatar_path.and_then(|path| self.campaign_icon(&path, cx));
-        let has_avatar_image = avatar_image.is_some();
         let back = Button::new("pw-character-back")
             .outline()
             .h(px(CHARACTER_CONTROL))
@@ -325,32 +333,15 @@ impl DmView {
                     .gap(px(12.0))
                     .min_w_0()
                     .child(back)
-                    .child(
-                        div()
-                            .w(px(36.0))
-                            .h(px(36.0))
-                            .flex_shrink_0()
-                            .rounded(px(999.0))
-                            .bg(theme.muted)
-                            .border_1()
-                            .border_color(theme.border)
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .text_size(px(12.0))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .overflow_hidden()
-                            .when_some(avatar_image, |tile, image| {
-                                tile.child(
-                                    img(ImageSource::Render(image))
-                                        .object_fit(ObjectFit::Cover)
-                                        .size_full(),
-                                )
-                            })
-                            .when(!has_avatar_image, |tile| {
-                                tile.child(initials(open.character.name()))
-                            }),
-                    )
+                    .child(character_portrait_tile(
+                        avatar_image,
+                        &initials(open.character.name()),
+                        36.0,
+                        12.0,
+                        FontWeight::SEMIBOLD,
+                        theme.foreground,
+                        &theme,
+                    ))
                     .child(
                         div()
                             .flex()
@@ -792,33 +783,16 @@ impl DmView {
             model.app.home().and_then(HomeState::character_avatar_path)
         };
         let image = path.and_then(|path| self.campaign_icon(&path, cx));
-        let has_image = image.is_some();
         let has_avatar = open.character.avatar().is_some();
-        let preview = div()
-            .w(px(64.0))
-            .h(px(64.0))
-            .flex_shrink_0()
-            .rounded(px(8.0))
-            .overflow_hidden()
-            .bg(theme.muted)
-            .border_1()
-            .border_color(theme.border)
-            .flex()
-            .items_center()
-            .justify_center()
-            .text_size(px(18.0))
-            .font_weight(FontWeight::SEMIBOLD)
-            .text_color(theme.muted_foreground)
-            .when_some(image, |preview, image| {
-                preview.child(
-                    img(ImageSource::Render(image))
-                        .object_fit(ObjectFit::Cover)
-                        .size_full(),
-                )
-            })
-            .when(!has_image, |preview| {
-                preview.child(initials(open.character.name()))
-            });
+        let preview = character_portrait_tile(
+            image,
+            &initials(open.character.name()),
+            64.0,
+            18.0,
+            FontWeight::SEMIBOLD,
+            theme.muted_foreground,
+            &theme,
+        );
 
         let choose_model = self.model.clone();
         let choose_focus = self.focus.clone();
@@ -996,23 +970,23 @@ impl DmView {
                     children.child(panel_hint(pw_i18n::t("character.block.notes.empty"), cx));
             } else {
                 let link_model = self.model.clone();
-                let body =
-                    TextView::markdown(format!("pw-character-note-{}", block_index), view.source)
-                        .scrollable(false)
-                        .on_link_click(move |url, _, _, cx| {
-                            let url = url.to_string();
-                            link_model.update(cx, |model, cx| {
-                                if let Some(rest) = url.strip_prefix("pw:note/") {
-                                    let id = rest.split('#').next().unwrap_or(rest);
-                                    if let Ok(id) = uuid::Uuid::parse_str(id) {
-                                        if let Some(home) = model.app.home_mut() {
-                                            let _ = home.open_character_note(id);
-                                        }
+                let source = notes_block_source(&view.source, view.note_title.as_deref());
+                let body = TextView::markdown(format!("pw-character-note-{}", block_index), source)
+                    .scrollable(false)
+                    .on_link_click(move |url, _, _, cx| {
+                        let url = url.to_string();
+                        link_model.update(cx, |model, cx| {
+                            if let Some(rest) = url.strip_prefix("pw:note/") {
+                                let id = rest.split('#').next().unwrap_or(rest);
+                                if let Ok(id) = uuid::Uuid::parse_str(id) {
+                                    if let Some(home) = model.app.home_mut() {
+                                        let _ = home.open_character_note(id);
                                     }
                                 }
-                                cx.notify();
-                            });
+                            }
+                            cx.notify();
                         });
+                    });
                 children = children.child(body);
             }
         } else {
@@ -1398,6 +1372,29 @@ mod tests {
                 pw_i18n::t("character.block.common"),
                 pw_i18n::t("character.block.dnd5e")
             )
+        );
+    }
+
+    #[::core::prelude::v1::test]
+    fn a_notes_block_does_not_repeat_the_note_title_as_its_first_heading() {
+        // The block's own link row already says "The Gate"; the reader rule
+        // blanks the note's leading heading instead of showing it twice.
+        let hash = '#';
+        let source = format!("{hash} The Gate\n\nThe gate is held by [[Rowan]].\n");
+        assert_eq!(
+            notes_block_source(&source, Some("The Gate")),
+            "\n\nThe gate is held by [[Rowan]].\n"
+        );
+        // Only a matching first H1 is the title; anything else is content.
+        let other = format!("{hash} The Keep\n\nText\n");
+        assert_eq!(
+            notes_block_source(&other, Some("The Gate")),
+            format!("{hash} The Keep\n\nText\n")
+        );
+        assert_eq!(
+            notes_block_source(&source, None),
+            source,
+            "a block with no linked title keeps its body"
         );
     }
 
