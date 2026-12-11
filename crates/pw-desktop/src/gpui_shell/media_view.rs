@@ -152,11 +152,7 @@ pub(crate) const MEDIA_WINDOW_FOOTER: f32 = 57.0;
 /// hang off the edge. Maximized it is the app window exactly. The number is
 /// the window's, not the picture's: the picture fits inside what is left
 /// after the title bar and the footer.
-pub(crate) fn media_window_rect(
-    width: f32,
-    height: f32,
-    maximized: bool,
-) -> (f32, f32, f32, f32) {
+pub(crate) fn media_window_rect(width: f32, height: f32, maximized: bool) -> (f32, f32, f32, f32) {
     if maximized {
         return (0.0, 0.0, width, height);
     }
@@ -231,13 +227,7 @@ impl DmView {
                     let play = self.media_play.as_mut().expect("just created");
                     // The window never turns the picture and never makes a
                     // sound: those belong to a presentation.
-                    match VideoPlayer::start(
-                        &viewer.path,
-                        decode_width,
-                        decode_height,
-                        0.0,
-                        None,
-                    ) {
+                    match VideoPlayer::start(&viewer.path, decode_width, decode_height, 0.0, None) {
                         Ok(video) => play.video = Some(video),
                         Err(reason) => {
                             play.error = Some(pw_i18n::t_args(
@@ -498,12 +488,7 @@ impl DmView {
                     Button::new("pw-media-viewer-play")
                         .outline()
                         .h(px(32.0))
-                        .icon(
-                            Icon::default()
-                                .path(control_icon)
-                                .w(px(15.0))
-                                .h(px(15.0)),
-                        )
+                        .icon(Icon::default().path(control_icon).w(px(15.0)).h(px(15.0)))
                         .label(control_label)
                         .accessibility_label(control_label)
                         .on_click(move |_, _, cx| {
@@ -638,11 +623,9 @@ impl DmView {
                                 event.position.y.as_f32() - content_origin.1,
                             );
                             move_model.update(cx, |model, cx| {
-                                model.app.media_pan_to(
-                                    at,
-                                    image_size,
-                                    (frame_width, frame_height),
-                                );
+                                model
+                                    .app
+                                    .media_pan_to(at, image_size, (frame_width, frame_height));
                                 cx.notify();
                             });
                             cx.stop_propagation();

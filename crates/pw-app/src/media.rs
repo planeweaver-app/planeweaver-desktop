@@ -490,11 +490,7 @@ impl MediaViewport {
 
 /// The scale that fits `image` inside `frame`, with no crop.
 pub fn media_fit_scale(image: (f32, f32), frame: (f32, f32)) -> f32 {
-    if !image.0.is_finite()
-        || !image.1.is_finite()
-        || image.0 <= 0.0
-        || image.1 <= 0.0
-    {
+    if !image.0.is_finite() || !image.1.is_finite() || image.0 <= 0.0 || image.1 <= 0.0 {
         return 1.0;
     }
     let frame_width = frame.0.max(1.0);
@@ -541,17 +537,10 @@ pub fn media_display_size(image: (f32, f32), scale: f32) -> (f32, f32) {
 /// The picture's centre may move only by the overhang on each axis, so a
 /// picture smaller than its frame cannot be dragged at all and a larger one
 /// always covers the frame. At or below fit, the result is zero.
-pub fn media_clamp_pan(
-    pan: (f32, f32),
-    display: (f32, f32),
-    frame: (f32, f32),
-) -> (f32, f32) {
+pub fn media_clamp_pan(pan: (f32, f32), display: (f32, f32), frame: (f32, f32)) -> (f32, f32) {
     let max_x = ((display.0 - frame.0) * 0.5).max(0.0);
     let max_y = ((display.1 - frame.1) * 0.5).max(0.0);
-    (
-        pan.0.clamp(-max_x, max_x),
-        pan.1.clamp(-max_y, max_y),
-    )
+    (pan.0.clamp(-max_x, max_x), pan.1.clamp(-max_y, max_y))
 }
 
 /// The item open in the app's own media window.
@@ -2282,7 +2271,11 @@ mod tests {
         let image = (200.0, 100.0);
         let frame = (800.0, 600.0);
         let mut viewport = MediaViewport::default();
-        assert_eq!(viewport.scale(image, frame), 4.0, "fit upscales a small file");
+        assert_eq!(
+            viewport.scale(image, frame),
+            4.0,
+            "fit upscales a small file"
+        );
         viewport.actual(image, frame);
         assert_eq!(viewport.scale(image, frame), 1.0);
         viewport.fit();
@@ -2326,8 +2319,7 @@ mod tests {
         let image_x_before = (cursor.0 - frame.0 * 0.5 - before_pan.0) / before_scale;
         viewport.zoom_at(2.0, cursor, image, frame);
         let after_scale = viewport.scale(image, frame);
-        let image_x_after =
-            (cursor.0 - frame.0 * 0.5 - viewport.pan.0) / after_scale;
+        let image_x_after = (cursor.0 - frame.0 * 0.5 - viewport.pan.0) / after_scale;
         assert!(
             (image_x_before - image_x_after).abs() < 0.01,
             "the pointer's picture pixel moved: {image_x_before} -> {image_x_after}"
