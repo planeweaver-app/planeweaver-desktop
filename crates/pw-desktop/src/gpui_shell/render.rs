@@ -114,15 +114,23 @@ impl Render for DmView {
         let viewport = window.viewport_size();
         let bounds = window.bounds();
         let scale_factor = window.scale_factor();
+        // The root this frame is a child of is laid out inside the window's
+        // content, not its surface: on Wayland the surface carries
+        // gpui-component's 20-point client-decoration band on each untiled
+        // edge. The media card was already measured this way; the chrome must
+        // be too, or a right-hand sheet and the centred view switch sit 20
+        // points right and 20 points low and the sheet's right edge leaves the
+        // window. Each side's own padding is used because a tiled edge carries
+        // no band, and the padding is zero on a platform without one.
+        let pad = gpui_kit::component::window_paddings(window);
         let (width, height, logical_width, logical_height) = {
-            let width = (viewport.width.as_f32() * scale_factor).round().max(1.0) as u32;
-            let height = (viewport.height.as_f32() * scale_factor).round().max(1.0) as u32;
-            (
-                width,
-                height,
-                viewport.width.as_f32(),
-                viewport.height.as_f32(),
-            )
+            let content_width =
+                (viewport.width.as_f32() - pad.left.as_f32() - pad.right.as_f32()).max(1.0);
+            let content_height =
+                (viewport.height.as_f32() - pad.top.as_f32() - pad.bottom.as_f32()).max(1.0);
+            let width = (content_width * scale_factor).round().max(1.0) as u32;
+            let height = (content_height * scale_factor).round().max(1.0) as u32;
+            (width, height, content_width, content_height)
         };
         self.model.update(cx, |model, _| {
             model.scale = scale_factor;
@@ -370,6 +378,15 @@ impl Render for DmView {
                 .child(self.library_menu_layer(cx))
                 .child(self.library_rename_layer(cx))
                 .child(self.library_delete_layer(cx));
+        }
+        // The Media sheet's row menu sits over the sheet it was opened from,
+        // exactly as the tab's does. The shared layer dismisses on a press
+        // outside it and stays inside the sheet's own edge when the keyboard
+        // opens it.
+        if panel == Some(Panel::Media) {
+            root = root.child(
+                self.media_menu_layer(crate::gpui_shell::home::media::MediaSurface::Sheet, cx),
+            );
         }
         // The app's media window and the delete confirmation sit over the
         // sheets they were opened from; presenting is a different action and

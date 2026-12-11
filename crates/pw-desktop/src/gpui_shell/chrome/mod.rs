@@ -8,6 +8,11 @@ use super::*;
 /// a click can never land on the map through the menu.
 pub(crate) const LIBRARY_MENU_SIZE: (f32, f32) = (240.0, 420.0);
 
+/// The Media row menu: the same 240 point width as the Maps card menu and
+/// the tab's own media menu. The shell's press guard and the shared layer
+/// read one size, so a press cannot land on the map through it.
+pub(crate) const MEDIA_MENU_SIZE: (f32, f32) = (240.0, 240.0);
+
 const HUD_EDGE: f32 = 20.0;
 const HUD_GAP: f32 = 10.0;
 

@@ -107,6 +107,10 @@ impl App {
         }
         if self.tokens_open || self.settings_open || self.media_open || self.notes_open {
             match code {
+                // A media menu is frontmost while it is open: Escape closes
+                // the menu, not the sheet behind it, exactly as it does on
+                // the start screen's tab.
+                Key::Escape if self.media.menu.is_some() => self.media_close_menu(),
                 Key::Escape => self.close_panels(),
                 Key::I => {
                     if self.media_open {
@@ -120,6 +124,22 @@ impl App {
                 Key::Backspace if self.media_open => self.media_go_up(),
                 Key::Enter if self.media_open => {
                     let _ = self.media_activate();
+                }
+                // The sheet's selection has the tab's own row actions: Delete
+                // asks to trash the selected item, and the context-menu key
+                // (or Shift+F10) opens the row menu for the keyboard.
+                Key::Delete if self.media_open => {
+                    if let Some(crate::MediaRow::Item { relative, .. }) =
+                        self.media.selected_row().cloned()
+                    {
+                        self.media_request_delete(&relative);
+                    }
+                }
+                Key::ContextMenu if self.media_open => {
+                    self.media_open_selected_menu();
+                }
+                Key::F10 if self.media_open && self.modifiers.shift => {
+                    self.media_open_selected_menu();
                 }
                 Key::ArrowUp if self.notes_open => self.notes_panel_move(-1),
                 Key::ArrowDown if self.notes_open => self.notes_panel_move(1),

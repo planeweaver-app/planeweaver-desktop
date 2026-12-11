@@ -23,6 +23,52 @@ use crate::{HomeFocus, MediaRow, MediaView, PathTarget};
 
 use pw_store::media::{MediaEntry, MediaKind};
 
+/// The surface that draws the shared media file manager.
+///
+/// The start screen's Media tab and the editor's Media sheet are one list with
+/// one set of actions. The tab is wide and can afford the preview *and* the
+/// kind and changed columns, a column head and the list/grid pair; the sheet is
+/// 380 points wide, so it keeps the same 44 px rows, preview, selection, menu,
+/// trash and viewer, but folds the kind and date into the row's second line and
+/// draws no layout toggle. Everything else is the same code, so the two cannot
+/// drift apart.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MediaSurface {
+    Tab,
+    Sheet,
+}
+
+impl MediaSurface {
+    /// The id prefix every control on the surface carries. The tab and the
+    /// sheet can be open at different times but share one menu and one
+    /// selection, so the prefix is what a test or a capture names.
+    fn prefix(self) -> &'static str {
+        match self {
+            Self::Tab => "pw-home-media",
+            Self::Sheet => "pw-media",
+        }
+    }
+
+    fn list_id(self) -> &'static str {
+        match self {
+            Self::Tab => "pw-home-media-list",
+            Self::Sheet => "pw-media-panel-list",
+        }
+    }
+
+    /// Whether the surface has room for the kind and changed columns. The
+    /// sheet folds both into the row's second line instead.
+    fn has_columns(self) -> bool {
+        matches!(self, Self::Tab)
+    }
+
+    /// Whether the surface offers the list/grid pair. The 380-point sheet has
+    /// no room for a 180-point card, so it is always a list.
+    fn has_views(self) -> bool {
+        matches!(self, Self::Tab)
+    }
+}
+
 /// A folder name or item name's first letters, for a card without a picture.
 fn media_initials(name: &str) -> String {
     let mut letters = name
@@ -100,8 +146,8 @@ impl DmView {
             .flex()
             .flex_col()
             .gap(px(10.0))
-            .child(self.home_media_header(&model, view, cx))
-            .child(self.home_media_breadcrumb(&crumbs, cx));
+            .child(self.media_header(MediaSurface::Tab, &model, view, cx))
+            .child(self.media_breadcrumb(MediaSurface::Tab, &crumbs, cx));
         if let Some(notice) = &notice {
             list = list.child(home_status_line("pw-home-media-notice", notice, true, cx));
         }
@@ -115,14 +161,11 @@ impl DmView {
             list = list.child(self.home_media_move_field(moving, cx));
         }
         if rows.is_empty() {
-            list = list.child(self.home_media_empty(&model, cx));
+            list = list.child(self.media_empty(MediaSurface::Tab, &model, cx));
         } else {
-            list = list.child(match view {
-                MediaView::List => self.home_media_list(&rows, selected, cx),
-                MediaView::Grid => self.home_media_grid(&rows, selected, cx),
-            });
+            list = list.child(self.media_list(MediaSurface::Tab, &rows, selected, view, cx));
         }
-        if let Some(trash) = self.home_media_trash(cx) {
+        if let Some(trash) = self.media_trash(MediaSurface::Tab, cx) {
             list = list.child(trash);
         }
         list.into_any_element()
@@ -130,11 +173,16 @@ impl DmView {
 
     /// The campaign's media trash, under the list, with a Restore for each
     /// item: the map library's Recently deleted, for media.
-    fn home_media_trash(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(crate) fn media_trash(
+        &mut self,
+        surface: MediaSurface,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let trash = self.model.read(cx).app.media_trash();
         if trash.is_empty() {
             return None;
         }
+        let prefix = surface.prefix();
         let mut rows = div().flex().flex_col().gap(px(2.0));
         for (index, entry) in trash.into_iter().enumerate() {
             let restore_model = self.model.clone();
@@ -144,7 +192,7 @@ impl DmView {
             let restore_label = pw_i18n::t_args("library.restore.label", &[("name", &name)]);
             rows = rows.child(
                 div()
-                    .id(("pw-home-media-trash", index))
+                    .id(format!("{prefix}-trash-{index}"))
                     .min_h(px(36.0))
                     .flex()
                     .items_center()
@@ -170,7 +218,7 @@ impl DmView {
                             .child(label),
                     )
                     .child(
-                        Button::new(("pw-home-media-restore", index))
+                        Button::new(format!("{prefix}-restore-{index}"))
                             .ghost()
                             .h(px(28.0))
                             .label(pw_i18n::t("library.restore"))
@@ -211,15 +259,17 @@ impl DmView {
         )
     }
 
-    /// Add media, new folder and the layout pair.
-    fn home_media_header(
+    /// Add media, the layout pair (on the tab) and New folder.
+    pub(crate) fn media_header(
         &self,
+        surface: MediaSurface,
         model: &Entity<Model>,
         view: MediaView,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let prefix = surface.prefix();
         let import_model = model.clone();
-        let import = Button::new("pw-home-media-import")
+        let import = Button::new(format!("{prefix}-import"))
             .outline()
             .h(px(30.0))
             .icon(
@@ -232,12 +282,13 @@ impl DmView {
             .tooltip(pw_i18n::t("media.import.tooltip"))
             .accessibility_label(pw_i18n::t("media.import"))
             .on_click(move |_, _, cx| {
-                import_model.update(cx, |model, cx| {
-                    model.home_choose_path(PathTarget::ImportMedia, cx);
+                import_model.update(cx, |model, cx| match surface {
+                    MediaSurface::Tab => model.home_choose_path(PathTarget::ImportMedia, cx),
+                    MediaSurface::Sheet => model.open_media_add_dialog(cx),
                 });
             });
         let folder_model = model.clone();
-        let new_folder = Button::new("pw-home-media-folder-new")
+        let new_folder = Button::new(format!("{prefix}-folder-new"))
             .ghost()
             .h(px(30.0))
             .icon(
@@ -259,23 +310,28 @@ impl DmView {
         // then the layout pair, then the folder control at the far edge.
         // Media used to carry New folder beside Add media and the pair on the
         // far right, so the same three controls sat in two different places
-        // on two tabs.
+        // on two tabs. The sheet has no room for the pair, so its header is
+        // the same row without the middle control.
         crate::gpui_shell::home::panes::section_header(
             import.into_any_element(),
-            Some(self.home_media_view_toggle(model, view, cx)),
+            surface
+                .has_views()
+                .then(|| self.media_view_toggle(surface, model, view, cx)),
             new_folder.into_any_element(),
         )
     }
 
     /// The rows/cards pair.
-    fn home_media_view_toggle(
+    fn media_view_toggle(
         &self,
+        surface: MediaSurface,
         model: &Entity<Model>,
         view: MediaView,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let prefix = surface.prefix();
         let mut group = div()
-            .id("pw-home-media-view")
+            .id(format!("{prefix}-view"))
             .flex()
             .items_center()
             .gap(px(2.0))
@@ -299,7 +355,7 @@ impl DmView {
             let focus = self.focus.clone();
             let label = pw_i18n::t(key);
             group = group.child(
-                Button::new(format!("pw-home-media-view-{key}"))
+                Button::new(format!("{prefix}-view-{key}"))
                     .ghost()
                     .w(px(30.0))
                     .h(px(26.0))
@@ -332,20 +388,22 @@ impl DmView {
     }
 
     /// The folder path, every segment a way back and the root a drop target.
-    fn home_media_breadcrumb(
+    pub(crate) fn media_breadcrumb(
         &self,
+        surface: MediaSurface,
         crumbs: &[(String, Option<String>)],
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let prefix = surface.prefix();
         let drop_model = self.model.clone();
         let drop_border = cx.theme().primary;
         let mut row = div()
-            .id("pw-home-media-crumbs")
+            .id(format!("{prefix}-crumbs"))
             .flex()
             .items_center()
             .flex_wrap()
             .gap(px(2.0))
-            .debug_selector(|| "pw-home-media-breadcrumb".into())
+            .debug_selector(move || format!("{prefix}-breadcrumb"))
             .drag_over::<crate::gpui_shell::MediaDrag>(move |style, _, _, _| {
                 style.border_color(drop_border)
             })
@@ -379,7 +437,7 @@ impl DmView {
                 let model = self.model.clone();
                 let target = target.clone();
                 row = row.child(
-                    Button::new(format!("pw-home-media-crumb-{index}"))
+                    Button::new(format!("{prefix}-crumb-{index}"))
                         .ghost()
                         .h(px(24.0))
                         .px(px(4.0))
@@ -498,10 +556,16 @@ impl DmView {
             .into_any_element()
     }
 
-    fn home_media_empty(&self, model: &Entity<Model>, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn media_empty(
+        &self,
+        surface: MediaSurface,
+        model: &Entity<Model>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let prefix = surface.prefix();
         let import_model = model.clone();
         div()
-            .id("pw-home-media-empty")
+            .id(format!("{prefix}-empty"))
             .flex()
             .flex_col()
             .items_center()
@@ -528,35 +592,58 @@ impl DmView {
                     .child(pw_i18n::t("media.empty.body")),
             )
             .child(
-                Button::new("pw-home-media-empty-import")
+                Button::new(format!("{prefix}-empty-import"))
                     .outline()
                     .h(px(30.0))
                     .label(pw_i18n::t("media.import"))
                     .accessibility_label(pw_i18n::t("media.import"))
                     .on_click(move |_, _, cx| {
-                        import_model.update(cx, |model, cx| {
-                            model.home_choose_path(PathTarget::ImportMedia, cx);
+                        import_model.update(cx, |model, cx| match surface {
+                            MediaSurface::Tab => {
+                                model.home_choose_path(PathTarget::ImportMedia, cx)
+                            }
+                            MediaSurface::Sheet => model.open_media_add_dialog(cx),
                         });
                     }),
             )
             .into_any_element()
     }
 
-    fn home_media_list(
+    /// The rows, or the preview cards on the tab.
+    pub(crate) fn media_list(
         &mut self,
+        surface: MediaSurface,
+        rows: &[(usize, MediaRow, Option<MediaEntry>)],
+        selected: usize,
+        view: MediaView,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        match view {
+            MediaView::List => self.media_list_rows(surface, rows, selected, cx),
+            MediaView::Grid => self.media_grid(surface, rows, selected, cx),
+        }
+    }
+
+    fn media_list_rows(
+        &mut self,
+        surface: MediaSurface,
         rows: &[(usize, MediaRow, Option<MediaEntry>)],
         selected: usize,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let prefix = surface.prefix();
         let mut list = div()
-            .id("pw-home-media-list")
+            .id(surface.list_id())
+            .role(gpui_kit::Role::List)
+            .aria_label(pw_i18n::t("media.section.items"))
             .flex()
             .flex_col()
             .rounded(px(10.0))
             .border_1()
             .border_color(cx.theme().border)
-            .overflow_hidden()
-            .child(
+            .overflow_hidden();
+        if surface.has_columns() {
+            list = list.child(
                 div()
                     .flex()
                     .items_center()
@@ -578,9 +665,10 @@ impl DmView {
                     .child(div().w(px(96.0)).child(pw_i18n::t("media.column.kind")))
                     .child(div().w(px(90.0)).child(pw_i18n::t("media.column.date"))),
             );
+        }
         let mut rows_element = div()
-            .id("pw-home-media-rows")
-            .debug_selector(|| "pw-home-media-rows".into())
+            .id(format!("{prefix}-rows"))
+            .debug_selector(move || format!("{prefix}-rows"))
             .flex()
             .flex_col()
             // The card's own bottom corners, given to the rows' viewport:
@@ -589,11 +677,15 @@ impl DmView {
             .rounded_b(px(10.0))
             .overflow_hidden();
         for (index, row, entry) in rows {
-            rows_element = rows_element.child(self.home_media_row(
+            rows_element = rows_element.child(self.media_row(
+                surface,
                 *index,
                 row,
                 entry.as_ref(),
-                (*index == selected, *index + 1 == rows.len()),
+                (
+                    *index == selected,
+                    crate::gpui_shell::media_row_edge(*index, rows.len()),
+                ),
                 cx,
             ));
         }
@@ -601,15 +693,17 @@ impl DmView {
         list.into_any_element()
     }
 
-    fn home_media_row(
+    pub(crate) fn media_row(
         &mut self,
+        surface: MediaSurface,
         index: usize,
         row: &MediaRow,
         entry: Option<&MediaEntry>,
-        state: (bool, bool),
+        state: (bool, crate::gpui_shell::MediaRowEdge),
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let (selected, last) = state;
+        let (selected, edge) = state;
+        let prefix = surface.prefix();
         let is_folder = matches!(row, MediaRow::Folder { .. });
         let (label, meta, date) = match row {
             MediaRow::Folder { path, .. } => (
@@ -690,8 +784,50 @@ impl DmView {
             }),
             MediaRow::Folder { .. } => None,
         };
+        let mut name_cell = div()
+            .id(format!("{prefix}-name-{index}"))
+            .flex_1()
+            .min_w_0();
+        name_cell = if surface.has_columns() {
+            name_cell
+                .text_size(px(13.0))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(cx.theme().foreground)
+                .truncate()
+                .tooltip(text_tooltip(label.clone()))
+                .child(label)
+        } else {
+            // The sheet folds the tab's Kind and Changed columns into the
+            // row's second line: 380 points cannot hold the two 96/90-point
+            // columns and a name at once.
+            name_cell
+                .flex()
+                .flex_col()
+                .gap(px(1.0))
+                .child(
+                    div()
+                        .id(format!("{prefix}-name-line-{index}"))
+                        .text_size(px(13.0))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(cx.theme().foreground)
+                        .truncate()
+                        .tooltip(text_tooltip(label.clone()))
+                        .child(label),
+                )
+                .child(
+                    div()
+                        .text_size(px(11.0))
+                        .text_color(cx.theme().muted_foreground)
+                        .truncate()
+                        .child(if date.is_empty() {
+                            meta.clone()
+                        } else {
+                            format!("{meta} · {date}")
+                        }),
+                )
+        };
         let mut row_element = div()
-            .id(("pw-home-media-row", index))
+            .id(format!("{prefix}-row-{index}"))
             .min_h(px(44.0))
             .flex()
             .items_center()
@@ -701,7 +837,13 @@ impl DmView {
             .when(index > 0, |row| {
                 row.border_t_1().border_color(cx.theme().border)
             })
-            .when(last, |row| row.rounded_b(px(10.0)))
+            .when(edge.top() && !surface.has_columns(), |row| {
+                // The tab's first row sits under the column head, which
+                // covers the card's top corners; only the sheet's first row
+                // needs to carry them itself.
+                row.rounded_t(px(10.0))
+            })
+            .when(edge.bottom(), |row| row.rounded_b(px(10.0)))
             .when(selected, |row| row.bg(cx.theme().muted))
             .when(selected, |row| row.aria_active_descendant())
             .cursor_pointer()
@@ -728,7 +870,9 @@ impl DmView {
                 let open_relative = open_relative.clone();
                 click_model.update(cx, |model, cx| {
                     model.app.media_select(index);
-                    model.app.home_set_focus(HomeFocus::Cards);
+                    if surface == MediaSurface::Tab {
+                        model.app.home_set_focus(HomeFocus::Cards);
+                    }
                     if let Some(name) = enter_folder.as_deref() {
                         model.app.media_enter_folder(name);
                     } else if double {
@@ -744,7 +888,9 @@ impl DmView {
                 let at = (event.position.x.as_f32(), event.position.y.as_f32());
                 menu_model.update(cx, |model, cx| {
                     model.app.media_open_menu_at(index, at);
-                    model.app.home_set_focus(HomeFocus::Cards);
+                    if surface == MediaSurface::Tab {
+                        model.app.home_set_focus(HomeFocus::Cards);
+                    }
                     cx.notify();
                 });
             })
@@ -754,32 +900,23 @@ impl DmView {
                     .flex_shrink_0()
                     .child(lead),
             )
-            .child(
-                div()
-                    .id(("pw-home-media-name", index))
-                    .flex_1()
-                    .min_w_0()
-                    .text_size(px(13.0))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(cx.theme().foreground)
-                    .truncate()
-                    .tooltip(text_tooltip(label.clone()))
-                    .child(label),
-            )
-            .child(
-                div()
-                    .w(px(96.0))
-                    .text_size(px(11.0))
-                    .text_color(cx.theme().muted_foreground)
-                    .child(meta),
-            )
-            .child(
-                div()
-                    .w(px(90.0))
-                    .text_size(px(11.0))
-                    .text_color(cx.theme().muted_foreground)
-                    .child(date),
-            );
+            .child(name_cell)
+            .when(surface.has_columns(), |row| {
+                row.child(
+                    div()
+                        .w(px(96.0))
+                        .text_size(px(11.0))
+                        .text_color(cx.theme().muted_foreground)
+                        .child(meta),
+                )
+                .child(
+                    div()
+                        .w(px(90.0))
+                        .text_size(px(11.0))
+                        .text_color(cx.theme().muted_foreground)
+                        .child(date),
+                )
+            });
         if let Some(folder) = drop_folder {
             row_element = row_element
                 .drag_over::<crate::gpui_shell::MediaDrag>(move |style, _, _, _| {
@@ -803,19 +940,21 @@ impl DmView {
         row_element.into_any_element()
     }
 
-    fn home_media_grid(
+    fn media_grid(
         &mut self,
+        surface: MediaSurface,
         rows: &[(usize, MediaRow, Option<MediaEntry>)],
         selected: usize,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let mut grid = div()
-            .id("pw-home-media-grid")
+            .id(format!("{}-grid", surface.prefix()))
             .flex()
             .flex_wrap()
             .gap(px(12.0));
         for (index, row, entry) in rows {
-            grid = grid.child(self.home_media_card(
+            grid = grid.child(self.media_card(
+                surface,
                 *index,
                 row,
                 entry.as_ref(),
@@ -826,14 +965,16 @@ impl DmView {
         grid.into_any_element()
     }
 
-    fn home_media_card(
+    fn media_card(
         &mut self,
+        surface: MediaSurface,
         index: usize,
         row: &MediaRow,
         entry: Option<&MediaEntry>,
         selected: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let prefix = surface.prefix();
         let is_folder = matches!(row, MediaRow::Folder { .. });
         let (label, meta) = match row {
             MediaRow::Folder { path, .. } => (
@@ -925,7 +1066,7 @@ impl DmView {
             MediaRow::Folder { .. } => None,
         };
         let mut card = div()
-            .id(("pw-home-media-card", index))
+            .id(format!("{prefix}-card-{index}"))
             .w(px(180.0))
             .flex()
             .flex_col()
@@ -987,7 +1128,7 @@ impl DmView {
             .child(preview)
             .child(
                 div()
-                    .id(("pw-home-media-card-name", index))
+                    .id(format!("{prefix}-card-name-{index}"))
                     .text_size(px(12.0))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(cx.theme().foreground)
@@ -1026,13 +1167,18 @@ impl DmView {
     }
 
     /// The right-click menu over a media row.
-    pub(crate) fn home_media_menu_layer(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn media_menu_layer(
+        &self,
+        surface: MediaSurface,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let Some(menu) = self.model.read(cx).app.media.menu else {
             return div().into_any_element();
         };
+        let prefix = surface.prefix();
         let close_model = self.model.clone();
         let dismiss = div()
-            .id("pw-home-media-menu-dismiss")
+            .id(format!("{prefix}-menu-dismiss"))
             .absolute()
             .left(px(0.0))
             .top(px(0.0))
@@ -1046,8 +1192,45 @@ impl DmView {
                 });
             });
         let window = self.model.read(cx).last_logical;
-        let fallback = (HOME_SIDEBAR + 140.0, 260.0);
-        let (left, top) = menu_origin(menu.at, fallback, window, (240.0, 240.0));
+        // A keyboard-opened menu has no pointer position. On the tab it opens
+        // near the list; on the sheet it opens inside the sheet, under the
+        // row it acts on, so the 240-point card is never drawn off the edge.
+        let fallback = match surface {
+            MediaSurface::Tab => (HOME_SIDEBAR + 140.0, 260.0),
+            MediaSurface::Sheet => {
+                let layout = crate::gpui_shell::chrome_layout(
+                    window.0,
+                    window.1,
+                    self.model.read(cx).chrome_input(),
+                );
+                layout
+                    .panel
+                    .map(|panel| (panel.x + 20.0, panel.y + 96.0))
+                    .unwrap_or((window.0 - 260.0, 120.0))
+            }
+        };
+        let (left, top) = menu_origin(
+            menu.at,
+            fallback,
+            window,
+            crate::gpui_shell::MEDIA_MENU_SIZE,
+        );
+        let ids = match surface {
+            MediaSurface::Tab => [
+                "pw-home-media-menu-open",
+                "pw-home-media-menu-delete-folder",
+                "pw-home-media-menu-open-item",
+                "pw-home-media-menu-move",
+                "pw-home-media-menu-delete-item",
+            ],
+            MediaSurface::Sheet => [
+                "pw-media-menu-open",
+                "pw-media-menu-delete-folder",
+                "pw-media-menu-open-item",
+                "pw-media-menu-move",
+                "pw-media-menu-delete-item",
+            ],
+        };
         let mut items = Vec::new();
         if let Some(path) = self
             .model
@@ -1060,7 +1243,7 @@ impl DmView {
             let open_path = path.clone();
             let name = path.rsplit('/').next().unwrap_or(&path).to_string();
             items.push(menu_item(
-                ("pw-home-media-menu-open", menu.row),
+                (ids[0], menu.row),
                 "icons/folder-open.svg",
                 pw_i18n::t_args("media.menu.open_folder", &[("name", &name)]),
                 None,
@@ -1077,7 +1260,7 @@ impl DmView {
             let delete_model = self.model.clone();
             let delete_label = pw_i18n::t_args("media.menu.delete_folder", &[("name", &name)]);
             items.push(menu_item(
-                ("pw-home-media-menu-delete-folder", menu.row),
+                (ids[1], menu.row),
                 "icons/trash.svg",
                 pw_i18n::t("home.media.folder.delete"),
                 Some(delete_label),
@@ -1097,7 +1280,7 @@ impl DmView {
             let open_relative = relative.clone();
             let open_label = pw_i18n::t_args("media.open.label", &[("name", &name)]);
             items.push(menu_item(
-                ("pw-home-media-menu-open-item", menu.row),
+                (ids[2], menu.row),
                 "icons/play.svg",
                 pw_i18n::t("media.open"),
                 Some(open_label),
@@ -1115,7 +1298,7 @@ impl DmView {
             let move_model = self.model.clone();
             let move_relative = relative.clone();
             items.push(menu_item(
-                ("pw-home-media-menu-move", menu.row),
+                (ids[3], menu.row),
                 "icons/folder-input.svg",
                 pw_i18n::t("home.media.folder.move"),
                 Some(pw_i18n::t_args(
@@ -1136,7 +1319,7 @@ impl DmView {
             let delete_relative = relative.clone();
             let delete_label = pw_i18n::t_args("media.menu.delete_item", &[("name", &name)]);
             items.push(menu_item(
-                ("pw-home-media-menu-delete-item", menu.row),
+                (ids[4], menu.row),
                 "icons/trash.svg",
                 pw_i18n::t("media.delete"),
                 Some(delete_label),

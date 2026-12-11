@@ -1672,7 +1672,9 @@ impl DmView {
             root = root.child(self.home_menu_layer(&snapshot, cx));
         }
         if self.model.read(cx).app.media.menu.is_some() {
-            root = root.child(self.home_media_menu_layer(cx));
+            root = root.child(
+                self.media_menu_layer(crate::gpui_shell::home::media::MediaSurface::Tab, cx),
+            );
         }
 
         let inputs = self.text_inputs(cx);

@@ -722,6 +722,12 @@ pub(crate) fn prepare_app(args: Args) -> crate::App {
             app.media_select(row);
         }
     }
+    // The sheet's row menu, for a proof picture: open the shared menu on the
+    // selected row. With no pointer position it uses the sheet's own fallback,
+    // which is the state the context-menu key draws.
+    if std::env::var("PLANEWEAVER_GPUI_MEDIA_MENU").as_deref() == Ok("selected") {
+        app.media_open_selected_menu();
+    }
     if let Ok(relative) = std::env::var("PLANEWEAVER_GPUI_MEDIA_PRESENT") {
         if let Err(error) = app.media_present(&relative) {
             app.media.error = Some(error);

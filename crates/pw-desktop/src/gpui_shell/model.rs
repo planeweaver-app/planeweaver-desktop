@@ -859,6 +859,33 @@ impl Model {
             }
             return;
         }
+        // The Media sheet's row menu is the tab's menu over the editor. A
+        // press inside it belongs to the row; a press outside closes it and
+        // must not begin a stroke on the map below.
+        if let Some(menu) = self.app.media.menu.as_ref() {
+            let layout = chrome_layout(
+                self.last_logical.0,
+                self.last_logical.1,
+                self.chrome_input(),
+            );
+            let fallback = layout
+                .panel
+                .map(|panel| (panel.x + 20.0, panel.y + 96.0))
+                .unwrap_or((self.last_logical.0 * 0.5, self.last_logical.1 * 0.5));
+            let (left, top) = crate::gpui_shell::home::panes::menu_origin(
+                menu.at,
+                fallback,
+                self.last_logical,
+                MEDIA_MENU_SIZE,
+            );
+            let (width, height) = MEDIA_MENU_SIZE;
+            let inside = x >= left && x <= left + width && y >= top && y <= top + height;
+            if !inside {
+                self.app.media_close_menu();
+                cx.notify();
+            }
+            return;
+        }
         // The Share popover is a floating card, not a mode. A press inside
         // it belongs to it; a press on a side sheet belongs to the sheet and
         // leaves the picker where it is, so the two stay usable together.
