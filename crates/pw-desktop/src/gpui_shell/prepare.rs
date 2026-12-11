@@ -703,6 +703,32 @@ pub(crate) fn prepare_app(args: Args) -> crate::App {
             app.media.error = Some(error);
         }
     }
+    // The media window's proof states: a named zoom before the first frame,
+    // so a picture can show a zoomed still without driving the pointer. The
+    // window's own size is not known yet, so the mode is the scale's name and
+    // the draw clamps it to the frame.
+    if let Ok(zoom) = std::env::var("PLANEWEAVER_GPUI_MEDIA_ZOOM") {
+        let mode = match zoom.trim().to_ascii_lowercase().as_str() {
+            "fit" => Some(pw_app::MediaZoom::Fit),
+            "actual" | "1:1" => Some(pw_app::MediaZoom::Actual),
+            percent => percent
+                .parse::<f32>()
+                .ok()
+                .map(|value| pw_app::MediaZoom::Custom((value / 100.0).max(0.01))),
+        };
+        if let Some(mode) = mode {
+            app.media_set_zoom(mode);
+        }
+    }
+    if let Ok(pan) = std::env::var("PLANEWEAVER_GPUI_MEDIA_PAN") {
+        let values: Vec<f32> = pan
+            .split(',')
+            .filter_map(|part| part.trim().parse::<f32>().ok())
+            .collect();
+        if values.len() == 2 {
+            app.media_set_pan((values[0], values[1]));
+        }
+    }
     // The delete confirmation's proof: the item is named first; nothing has
     // moved until the panel's button calls `media_confirm_delete`.
     if let Ok(relative) = std::env::var("PLANEWEAVER_GPUI_MEDIA_CONFIRM") {

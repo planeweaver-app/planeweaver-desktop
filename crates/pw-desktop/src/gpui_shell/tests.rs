@@ -3,8 +3,9 @@
 use super::chrome::pills::{live_indicator, GlanceTone};
 use super::chrome::{ChromeInput, SHARE_MENU_WIDTH};
 use super::{
-    cells_text, choose_player_output, chrome_layout, hsla_from_token_color, key_code, over_chrome,
-    panel_of, parse_size, parse_steps, press_reaches_map, token_color_from_hsla, Panel, Step,
+    cells_text, choose_player_output, chrome_layout, hsla_from_token_color, key_code,
+    media_row_edge, over_chrome, panel_of, parse_size, parse_steps, press_reaches_map,
+    token_color_from_hsla, MediaRowEdge, Panel, Step,
 };
 
 /// An open dock with a measured hint: the state the placement tests describe.
@@ -51,6 +52,26 @@ fn sharing(tool: Tool) -> ChromeInput {
 use crate::{brush_disc_diameter, App, Args, GlanceState, Key, Tool};
 use gpui_kit::{hsla, Rgba};
 use pw_core::token::{TokenColor, TokenSize};
+#[test]
+fn a_media_list_row_takes_the_radius_of_the_edge_it_touches() {
+    // A one-row list owns both corners; the first and last of a longer list
+    // own one each, and nothing in the middle inherits either. This is the
+    // clip: GPUI's overflow is rectangular, so the row at the edge carries
+    // the panel's radius itself and a bottom selection stays inside.
+    assert_eq!(media_row_edge(0, 1), MediaRowEdge::Only);
+    assert_eq!(media_row_edge(0, 4), MediaRowEdge::First);
+    assert_eq!(media_row_edge(1, 4), MediaRowEdge::Middle);
+    assert_eq!(media_row_edge(2, 4), MediaRowEdge::Middle);
+    assert_eq!(media_row_edge(3, 4), MediaRowEdge::Last);
+    assert_eq!(media_row_edge(3, 4).bottom(), true);
+    assert_eq!(media_row_edge(3, 4).top(), false);
+    assert_eq!(media_row_edge(0, 4).top(), true);
+    assert_eq!(media_row_edge(1, 4).top(), false);
+    assert_eq!(media_row_edge(1, 4).bottom(), false);
+    assert_eq!(media_row_edge(0, 1).top(), true);
+    assert_eq!(media_row_edge(0, 1).bottom(), true);
+}
+
 #[test]
 fn the_only_shell_is_gpui() {
     // No arguments, and the flag older scripts pass, both run GPUI.

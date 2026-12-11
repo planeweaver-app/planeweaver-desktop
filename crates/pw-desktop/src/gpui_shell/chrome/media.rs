@@ -132,7 +132,9 @@ impl DmView {
                 .aria_label(pw_i18n::t("media.section.items"))
                 .flex()
                 .flex_col()
-                .gap(px(2.0));
+                .gap(px(2.0))
+                .rounded(px(8.0))
+                .overflow_hidden();
             if rows.is_empty() {
                 list = list.child(panel_empty(
                     "icons/images.svg",
@@ -147,6 +149,7 @@ impl DmView {
                     row,
                     entry.as_ref(),
                     *index == selected,
+                    rows.len(),
                     model,
                     cx,
                 ));
@@ -803,9 +806,11 @@ impl DmView {
         row: &MediaRow,
         entry: Option<&MediaEntry>,
         selected: bool,
+        count: usize,
         model: &Entity<Model>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let edge = crate::gpui_shell::media_row_edge(index, count);
         let select_model = model.clone();
         let open_relative = match row {
             MediaRow::Item { relative, .. } => Some(relative.clone()),
@@ -892,7 +897,9 @@ impl DmView {
             .gap(px(9.0))
             .px(px(6.0))
             .py(px(4.0))
-            .rounded(px(6.0))
+            .when(edge.top(), |row| row.rounded_t(px(8.0)))
+            .when(edge.bottom(), |row| row.rounded_b(px(8.0)))
+            .when(!edge.top() && !edge.bottom(), |row| row.rounded(px(6.0)))
             .when(selected, |row| row.bg(cx.theme().muted))
             .when(selected, |row| row.aria_active_descendant())
             .cursor_pointer()

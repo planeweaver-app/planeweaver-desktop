@@ -337,12 +337,229 @@ impl RotatedFit {
     }
 }
 
+/// How the media window scales a still.
+///
+/// `Fit` is the default and follows the window, so a resize or a maximize
+/// never has to be undone; `Actual` is the file's own pixels; `Custom` is a
+/// particular number of window points per source pixel, between the bounds
+/// [`media_zoom_range`] derives from the picture and the frame.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub enum MediaZoom {
+    /// The whole picture inside the window, centred.
+    #[default]
+    Fit,
+    /// One source pixel per window point.
+    Actual,
+    /// A scale the DM reached with the wheel or the buttons.
+    Custom(f32),
+}
+
+/// The largest scale a still may reach, in window points per source pixel.
+///
+/// It is a limit, not a suggestion: the buttons and the wheel both stop here.
+/// A picture whose fit is already larger (a very small file in a large
+/// window) keeps its fit as the ceiling so the default is always reachable.
+pub const MEDIA_ZOOM_LIMIT: f32 = 4.0;
+
+/// How much one press or one wheel notch changes the scale.
+pub const MEDIA_ZOOM_STEP: f32 = 1.25;
+
+/// A still's zoom and pan inside the app's media window.
+///
+/// The pan is the picture's centre relative to the window's centre, in window
+/// points. It is only meaningful when the scaled picture is larger than the
+/// window; at or below fit it is always zero. Zoom and pan are view state:
+/// maximizing or restoring the window changes neither.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct MediaViewport {
+    pub zoom: MediaZoom,
+    /// The picture's centre relative to the frame's centre, in points.
+    pub pan: (f32, f32),
+    /// A pan gesture in progress: the pointer and the pan where it started.
+    drag: Option<((f32, f32), (f32, f32))>,
+}
+
+impl MediaViewport {
+    /// The scale the picture is drawn at in a frame of `frame`.
+    pub fn scale(&self, image: (f32, f32), frame: (f32, f32)) -> f32 {
+        media_effective_scale(self.zoom, image, frame)
+    }
+
+    /// The picture's drawn size in a frame of `frame`.
+    pub fn display(&self, image: (f32, f32), frame: (f32, f32)) -> (f32, f32) {
+        let scale = self.scale(image, frame);
+        media_display_size(image, scale)
+    }
+
+    /// The pan, clamped so no edge of the picture leaves the frame.
+    pub fn clamped_pan(&self, image: (f32, f32), frame: (f32, f32)) -> (f32, f32) {
+        media_clamp_pan(self.pan, self.display(image, frame), frame)
+    }
+
+    /// Fit the picture and clear the pan: the window's reset.
+    pub fn fit(&mut self) {
+        self.zoom = MediaZoom::Fit;
+        self.pan = (0.0, 0.0);
+        self.drag = None;
+    }
+
+    /// Show the picture at its own pixels, centred.
+    pub fn actual(&mut self, image: (f32, f32), frame: (f32, f32)) {
+        let (low, high) = media_zoom_range(image, frame);
+        let fit = media_fit_scale(image, frame);
+        let scale = 1.0_f32.clamp(low, high);
+        self.zoom = if (scale - fit).abs() < 0.001 {
+            MediaZoom::Fit
+        } else {
+            MediaZoom::Actual
+        };
+        self.pan = (0.0, 0.0);
+        self.drag = None;
+    }
+
+    /// Multiply the scale by `factor`, keeping the point under `cursor` in
+    /// place. `cursor` is in frame points from the frame's top-left.
+    pub fn zoom_at(
+        &mut self,
+        factor: f32,
+        cursor: (f32, f32),
+        image: (f32, f32),
+        frame: (f32, f32),
+    ) {
+        if !factor.is_finite() || factor <= 0.0 {
+            return;
+        }
+        let before = self.scale(image, frame);
+        let fit = media_fit_scale(image, frame);
+        let (low, high) = media_zoom_range(image, frame);
+        let after = (before * factor).clamp(low, high);
+        if (after - before).abs() < 0.0005 {
+            return;
+        }
+        let centre = (frame.0 * 0.5, frame.1 * 0.5);
+        let cursor = (cursor.0 - centre.0, cursor.1 - centre.1);
+        let ratio = after / before;
+        // The source point under the pointer must not move: it is the same
+        // picture pixel before and after, so pan' = cursor − (cursor − pan)·r.
+        self.pan = (
+            cursor.0 - (cursor.0 - self.pan.0) * ratio,
+            cursor.1 - (cursor.1 - self.pan.1) * ratio,
+        );
+        self.zoom = if (after - fit).abs() < 0.0005 {
+            MediaZoom::Fit
+        } else if (after - 1.0).abs() < 0.0005 {
+            MediaZoom::Actual
+        } else {
+            MediaZoom::Custom(after)
+        };
+        self.pan = self.clamped_pan(image, frame);
+    }
+
+    /// Start a drag at a point in frame coordinates.
+    pub fn start_pan(&mut self, at: (f32, f32)) {
+        self.drag = Some((at, self.pan));
+    }
+
+    /// Move a drag, clamped to the picture's own edges.
+    pub fn pan_to(&mut self, at: (f32, f32), image: (f32, f32), frame: (f32, f32)) {
+        let Some(((sx, sy), (px, py))) = self.drag else {
+            return;
+        };
+        self.pan = media_clamp_pan(
+            (px + at.0 - sx, py + at.1 - sy),
+            self.display(image, frame),
+            frame,
+        );
+    }
+
+    /// Finish a drag.
+    pub fn end_pan(&mut self) {
+        self.drag = None;
+    }
+
+    /// Whether a pan gesture is in progress.
+    pub fn is_panning(&self) -> bool {
+        self.drag.is_some()
+    }
+
+    /// The scale as the readout names it: whole percent.
+    pub fn percent(&self, image: (f32, f32), frame: (f32, f32)) -> u32 {
+        (self.scale(image, frame) * 100.0).round().max(0.0) as u32
+    }
+}
+
+/// The scale that fits `image` inside `frame`, with no crop.
+pub fn media_fit_scale(image: (f32, f32), frame: (f32, f32)) -> f32 {
+    if !image.0.is_finite()
+        || !image.1.is_finite()
+        || image.0 <= 0.0
+        || image.1 <= 0.0
+    {
+        return 1.0;
+    }
+    let frame_width = frame.0.max(1.0);
+    let frame_height = frame.1.max(1.0);
+    (frame_width / image.0)
+        .min(frame_height / image.1)
+        .max(0.0005)
+}
+
+/// The lowest and highest scales a still may be drawn at in a frame.
+///
+/// Fit is always inside the range, and so is 1:1: a picture smaller than the
+/// window may zoom out to its own pixels, and a large one may grow to
+/// [`MEDIA_ZOOM_LIMIT`] or its fit, whichever is larger. That keeps `Fit` and
+/// `1:1` both truthful at every window and file size.
+pub fn media_zoom_range(image: (f32, f32), frame: (f32, f32)) -> (f32, f32) {
+    let fit = media_fit_scale(image, frame);
+    (fit.min(1.0), fit.max(MEDIA_ZOOM_LIMIT))
+}
+
+/// The scale a zoom mode means for a picture in a frame.
+pub fn media_effective_scale(zoom: MediaZoom, image: (f32, f32), frame: (f32, f32)) -> f32 {
+    let (low, high) = media_zoom_range(image, frame);
+    match zoom {
+        MediaZoom::Fit => media_fit_scale(image, frame),
+        MediaZoom::Actual => 1.0_f32.clamp(low, high),
+        MediaZoom::Custom(scale) => {
+            if scale.is_finite() {
+                scale.clamp(low, high)
+            } else {
+                media_fit_scale(image, frame)
+            }
+        }
+    }
+}
+
+/// The drawn size of a source-sized picture at `scale`.
+pub fn media_display_size(image: (f32, f32), scale: f32) -> (f32, f32) {
+    (image.0.max(0.0) * scale, image.1.max(0.0) * scale)
+}
+
+/// Keep a pan inside the picture's edges.
+///
+/// The picture's centre may move only by the overhang on each axis, so a
+/// picture smaller than its frame cannot be dragged at all and a larger one
+/// always covers the frame. At or below fit, the result is zero.
+pub fn media_clamp_pan(
+    pan: (f32, f32),
+    display: (f32, f32),
+    frame: (f32, f32),
+) -> (f32, f32) {
+    let max_x = ((display.0 - frame.0) * 0.5).max(0.0);
+    let max_y = ((display.1 - frame.1) * 0.5).max(0.0);
+    (
+        pan.0.clamp(-max_x, max_x),
+        pan.1.clamp(-max_y, max_y),
+    )
+}
+
 /// The item open in the app's own viewer.
 ///
 /// Playing in the app is not presenting: this state only decides what the DM
 /// window draws. It is view state like [`Presentation`] and is never written
 /// into a session.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct MediaViewer {
     /// The item's path under `media/`.
     pub relative: String,
@@ -355,6 +572,9 @@ pub struct MediaViewer {
     /// Bumped when the item is opened again or replayed, so the shell starts
     /// a fresh decoder instead of reusing a finished one.
     pub generation: u64,
+    /// The still's zoom and pan. A video ignores it; it is kept so closing
+    /// and reopening the same picture is a fresh fit.
+    pub viewport: MediaViewport,
 }
 
 /// A delete waiting for the confirmation that names the item.
@@ -766,10 +986,12 @@ impl App {
         }
     }
 
-    /// Open one item in the app's own viewer.
+    /// Open one item in the app's own media window.
     ///
-    /// This is playback in the DM window only: the players' window is not
-    /// touched and Present stays the separate action that drives it.
+    /// This is playback in a floating window over the DM's app, never the
+    /// presentation: the players' window is not touched, the incoming window
+    /// state is a fresh fit, and Present stays the separate action that drives
+    /// the players' screen.
     pub fn media_open_viewer(&mut self, relative: &str) -> Result<(), String> {
         let entry = self
             .media
@@ -803,6 +1025,7 @@ impl App {
             kind: entry.kind,
             paused: false,
             generation,
+            viewport: MediaViewport::default(),
         });
         self.media.error = None;
         Ok(())
@@ -818,7 +1041,10 @@ impl App {
         self.media_viewer.is_some()
     }
 
-    /// Close the app's viewer, stopping any decoder with it.
+    /// Close the app's media window, stopping any decoder with it.
+    ///
+    /// The players' picture is not this window's: closing it never calls
+    /// [`App::stop_presentation`].
     pub fn media_close_viewer(&mut self) {
         self.media_viewer = None;
     }
@@ -835,6 +1061,109 @@ impl App {
         if let Some(viewer) = self.media_viewer.as_mut() {
             viewer.paused = false;
             viewer.generation = viewer.generation.wrapping_add(1);
+        }
+    }
+
+    /// Fit the open still and clear its pan: the window's reset.
+    pub fn media_zoom_fit(&mut self) {
+        if let Some(viewer) = self.media_viewer.as_mut() {
+            viewer.viewport.fit();
+        }
+    }
+
+    /// Show the open still at its own pixels, centred.
+    pub fn media_zoom_actual(&mut self, image: (f32, f32), frame: (f32, f32)) {
+        if let Some(viewer) = self.media_viewer.as_mut() {
+            viewer.viewport.actual(image, frame);
+        }
+    }
+
+    /// Zoom the open still by one press of the buttons.
+    pub fn media_zoom_in(&mut self, image: (f32, f32), frame: (f32, f32)) {
+        if let Some(viewer) = self.media_viewer.as_mut() {
+            let centre = (frame.0 * 0.5, frame.1 * 0.5);
+            viewer
+                .viewport
+                .zoom_at(MEDIA_ZOOM_STEP, centre, image, frame);
+        }
+    }
+
+    /// Zoom the open still out by one press of the buttons.
+    pub fn media_zoom_out(&mut self, image: (f32, f32), frame: (f32, f32)) {
+        if let Some(viewer) = self.media_viewer.as_mut() {
+            let centre = (frame.0 * 0.5, frame.1 * 0.5);
+            viewer
+                .viewport
+                .zoom_at(1.0 / MEDIA_ZOOM_STEP, centre, image, frame);
+        }
+    }
+
+    /// Zoom the open still around the pointer. `steps` is positive for a
+    /// wheel notch towards the DM (zoom in) and negative for one away.
+    pub fn media_zoom_wheel(
+        &mut self,
+        steps: f32,
+        cursor: (f32, f32),
+        image: (f32, f32),
+        frame: (f32, f32),
+    ) {
+        if !steps.is_finite() || steps == 0.0 {
+            return;
+        }
+        if let Some(viewer) = self.media_viewer.as_mut() {
+            viewer
+                .viewport
+                .zoom_at(MEDIA_ZOOM_STEP.powf(steps), cursor, image, frame);
+        }
+    }
+
+    /// Start dragging the open still.
+    pub fn media_pan_start(&mut self, at: (f32, f32)) {
+        if let Some(viewer) = self.media_viewer.as_mut() {
+            viewer.viewport.start_pan(at);
+        }
+    }
+
+    /// Move a pan drag in frame points.
+    pub fn media_pan_to(&mut self, at: (f32, f32), image: (f32, f32), frame: (f32, f32)) {
+        if let Some(viewer) = self.media_viewer.as_mut() {
+            viewer.viewport.pan_to(at, image, frame);
+        }
+    }
+
+    /// Finish a pan drag.
+    pub fn media_pan_end(&mut self) {
+        if let Some(viewer) = self.media_viewer.as_mut() {
+            viewer.viewport.end_pan();
+        }
+    }
+
+    /// The open still's scale in a frame, when one is open.
+    pub fn media_zoom_scale(&self, image: (f32, f32), frame: (f32, f32)) -> Option<f32> {
+        self.media_viewer
+            .as_ref()
+            .map(|viewer| viewer.viewport.scale(image, frame))
+    }
+
+    /// Set the open still's zoom mode directly, centred.
+    ///
+    /// The buttons and the wheel go through the geometry helpers; this is the
+    /// named mode (fit, 1:1, or an absolute scale) a proof or a restored view
+    /// asks for before the first frame, when the window's size is not known
+    /// yet. The draw clamps it to the frame's own range.
+    pub fn media_set_zoom(&mut self, zoom: MediaZoom) {
+        if let Some(viewer) = self.media_viewer.as_mut() {
+            viewer.viewport.zoom = zoom;
+            viewer.viewport.pan = (0.0, 0.0);
+            viewer.viewport.drag = None;
+        }
+    }
+
+    /// Set the open still's pan directly, for a proof shot. The draw clamps it
+    /// to the picture's edges.
+    pub fn media_set_pan(&mut self, pan: (f32, f32)) {
+        if let Some(viewer) = self.media_viewer.as_mut() {
+            viewer.viewport.pan = pan;
         }
     }
 
@@ -1034,9 +1363,9 @@ impl App {
         if self.screen == Screen::Home {
             return Err(pw_i18n::t("media.error.editor_only").to_string());
         }
-        // Showing a picture to the players is not playing it in the app:
-        // the in-app player stops so two decoders never run at once.
-        self.media_close_viewer();
+        // Showing a picture to the players and looking at one in the app's
+        // window are independent: the window is not the presentation, it
+        // does not own it, and presenting never closes it.
         let entry = self
             .media
             .entry(relative)
@@ -1892,7 +2221,7 @@ mod tests {
     }
 
     #[test]
-    fn an_item_opened_in_the_app_is_not_a_presentation_and_presenting_stops_it() {
+    fn an_item_opened_in_the_app_is_not_a_presentation_and_neither_owns_the_other() {
         let (root, mut app) = campaign_with_media("viewer");
         app.media_open_viewer("intro.mp4").expect("the video opens");
         assert_eq!(
@@ -1906,10 +2235,103 @@ mod tests {
         app.media_present("altar.png")
             .expect("the picture presents");
         assert!(
-            app.media_viewer().is_none(),
-            "presenting something else stops the in-app playback"
+            app.media_viewer().is_some(),
+            "presenting never closes the app's window: the window is not the presentation"
         );
+        app.media_close_viewer();
+        assert!(app.media_viewer().is_none(), "the window closes");
+        assert_eq!(
+            app.presenting().map(|shown| shown.relative.as_str()),
+            Some("altar.png"),
+            "closing the window leaves the players' picture alone"
+        );
+        app.stop_presentation();
+        assert!(app.presenting().is_none());
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_still_fits_by_default_reaches_one_to_one_and_stops_at_its_limit() {
+        let image = (1600.0, 900.0);
+        let frame = (800.0, 600.0);
+        // The frame is narrower than the picture's 16:9, so fit is width-led.
+        assert_eq!(media_fit_scale(image, frame), 0.5);
+        let mut viewport = MediaViewport::default();
+        assert_eq!(viewport.scale(image, frame), 0.5);
+        assert_eq!(viewport.percent(image, frame), 50);
+        viewport.actual(image, frame);
+        assert_eq!(viewport.zoom, MediaZoom::Actual);
+        assert_eq!(viewport.scale(image, frame), 1.0);
+        for _ in 0..40 {
+            viewport.zoom_at(MEDIA_ZOOM_STEP, (400.0, 300.0), image, frame);
+        }
+        assert_eq!(
+            viewport.scale(image, frame),
+            MEDIA_ZOOM_LIMIT,
+            "the wheel and the buttons stop at the limit"
+        );
+        assert_eq!(viewport.percent(image, frame), 400);
+        viewport.fit();
+        assert_eq!(viewport.zoom, MediaZoom::Fit);
+        assert_eq!(viewport.scale(image, frame), 0.5);
+        assert_eq!(viewport.pan, (0.0, 0.0), "the reset clears the pan");
+    }
+
+    #[test]
+    fn a_small_picture_can_still_reach_its_own_pixels_and_fit_comes_back() {
+        let image = (200.0, 100.0);
+        let frame = (800.0, 600.0);
+        let mut viewport = MediaViewport::default();
+        assert_eq!(viewport.scale(image, frame), 4.0, "fit upscales a small file");
+        viewport.actual(image, frame);
+        assert_eq!(viewport.scale(image, frame), 1.0);
+        viewport.fit();
+        assert_eq!(viewport.scale(image, frame), 4.0);
+    }
+
+    #[test]
+    fn panning_stops_at_the_picture_edge_and_does_nothing_when_it_fits() {
+        let image = (1600.0, 900.0);
+        let frame = (800.0, 600.0);
+        let mut viewport = MediaViewport::default();
+        viewport.start_pan((400.0, 300.0));
+        viewport.pan_to((900.0, 900.0), image, frame);
+        assert_eq!(
+            viewport.pan,
+            (0.0, 0.0),
+            "a picture at fit is centred and cannot be dragged"
+        );
+        viewport.end_pan();
+
+        viewport.actual(image, frame);
+        viewport.start_pan((400.0, 300.0));
+        viewport.pan_to((900.0, 900.0), image, frame);
+        // 1600 × 900 points in an 800 × 600 frame leaves 400 points each
+        // way on the long side and 150 on the short.
+        assert_eq!(viewport.pan, (400.0, 150.0));
+        viewport.pan_to((-1000.0, -1000.0), image, frame);
+        assert_eq!(viewport.pan, (-400.0, -150.0));
+        viewport.end_pan();
+        assert!(!viewport.is_panning());
+    }
+
+    #[test]
+    fn zooming_at_the_pointer_keeps_the_same_pixel_under_it() {
+        let image = (1600.0, 900.0);
+        let frame = (800.0, 600.0);
+        let mut viewport = MediaViewport::default();
+        let cursor = (600.0, 300.0);
+        let before_scale = viewport.scale(image, frame);
+        let before_pan = viewport.pan;
+        let image_x_before = (cursor.0 - frame.0 * 0.5 - before_pan.0) / before_scale;
+        viewport.zoom_at(2.0, cursor, image, frame);
+        let after_scale = viewport.scale(image, frame);
+        let image_x_after =
+            (cursor.0 - frame.0 * 0.5 - viewport.pan.0) / after_scale;
+        assert!(
+            (image_x_before - image_x_after).abs() < 0.01,
+            "the pointer's picture pixel moved: {image_x_before} -> {image_x_after}"
+        );
     }
 
     #[test]

@@ -87,8 +87,8 @@ pub use measure::{MeasureMode, Measurement, DEFAULT_CELL_FEET, FEET_TO_METRES};
 pub use media::{
     load_media_view, media_view_path, normalize_rotation, rotated_extent, save_media_view,
     MediaDelete, MediaMenu, MediaMove, MediaRow, MediaState, MediaTrashEntry, MediaView,
-    MediaViewer, Presentation, RotatedFit, MEDIA_TRASH_DIR, MEDIA_VIEW_ENV,
-    ROTATION_DETENT_DEGREES,
+    MediaViewer, MediaViewport, MediaZoom, Presentation, RotatedFit, MEDIA_TRASH_DIR,
+    MEDIA_VIEW_ENV, MEDIA_ZOOM_LIMIT, ROTATION_DETENT_DEGREES,
 };
 pub use notes_panel::NotesPanelState;
 pub use paint::Stroke;

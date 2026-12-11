@@ -124,8 +124,12 @@
 //!   under the pointer before the first frame, so a picture can show the
 //!   rail's selected and hovered states side by side.
 //! * `PLANEWEAVER_GPUI_MEDIA_OPEN=name.ext` opens that media item in the
-//!   app's own viewer before the first frame; `PLANEWEAVER_GPUI_MEDIA_CONFIRM`
-//!   opens the delete confirmation that names it. Neither presents anything.
+//!   app's own floating window before the first frame;
+//!   `PLANEWEAVER_GPUI_MEDIA_ZOOM=fit|actual|250` gives a still its scale,
+//!   `PLANEWEAVER_GPUI_MEDIA_PAN=x,y` its pan in points, and
+//!   `PLANEWEAVER_GPUI_MEDIA_MAXIMIZE=1` starts the window maximized;
+//!   `PLANEWEAVER_GPUI_MEDIA_CONFIRM` opens the delete confirmation that
+//!   names it. None of them presents anything.
 //! * `PLANEWEAVER_GPUI_MEDIA_PRESENT=path/under/media` presents that item
 //!   through the Media sheet's own method before the first frame;
 //!   `PLANEWEAVER_GPUI_MEDIA_ANGLE=45` turns it, and
@@ -273,6 +277,41 @@ impl Render for MediaDragPreview {
             .text_size(px(12.0))
             .text_color(cx.theme().foreground)
             .child(self.name.clone())
+    }
+}
+
+/// Where a media list row sits in its list.
+///
+/// GPUI's overflow clip is rectangular, so a list's own rounded corners do
+/// not cut a row's fill. The row that touches an edge must take that edge's
+/// radius itself: the first row the top pair, the last row the bottom pair,
+/// and the one row of a one-row list both. That is what keeps a selection at
+/// the bottom from painting into the panel's rounded corners.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MediaRowEdge {
+    Only,
+    First,
+    Middle,
+    Last,
+}
+
+impl MediaRowEdge {
+    pub(crate) fn top(self) -> bool {
+        matches!(self, Self::Only | Self::First)
+    }
+
+    pub(crate) fn bottom(self) -> bool {
+        matches!(self, Self::Only | Self::Last)
+    }
+}
+
+/// The edge a media list row occupies in a list of `count` rows.
+pub(crate) fn media_row_edge(index: usize, count: usize) -> MediaRowEdge {
+    match (index, count) {
+        (_, 0 | 1) => MediaRowEdge::Only,
+        (0, _) => MediaRowEdge::First,
+        (index, count) if index + 1 >= count => MediaRowEdge::Last,
+        _ => MediaRowEdge::Middle,
     }
 }
 

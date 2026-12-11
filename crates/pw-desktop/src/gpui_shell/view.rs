@@ -75,6 +75,9 @@ pub(crate) struct DmView {
         HashMap<(std::path::PathBuf, u64, Option<std::time::SystemTime>), Option<Arc<RenderImage>>>,
     /// The app's own viewer state, when an item is open in this window.
     pub(crate) media_play: Option<crate::gpui_shell::media_view::MediaPlay>,
+    /// Whether the media window fills the app window. The note window's
+    /// maximize is the same view state; zoom and playback live in the app.
+    pub(crate) media_maximized: bool,
     /// The presentation the DM's own preview is drawing. The players' window
     /// has its own, and both use one type so they cannot disagree about the
     /// angle, the letterbox or the sound.
@@ -876,6 +879,7 @@ impl DmView {
             home_thumbs: HashMap::new(),
             media_thumbs: HashMap::new(),
             media_play: None,
+            media_maximized: std::env::var("PLANEWEAVER_GPUI_MEDIA_MAXIMIZE").is_ok(),
             presentation: PresentationSurface::default(),
             presentation_animating: false,
             presentation_error: None,

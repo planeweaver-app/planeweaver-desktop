@@ -578,15 +578,27 @@ impl DmView {
                     .child(div().w(px(96.0)).child(pw_i18n::t("media.column.kind")))
                     .child(div().w(px(90.0)).child(pw_i18n::t("media.column.date"))),
             );
+        let mut rows_element = div()
+            .id("pw-home-media-rows")
+            .debug_selector(|| "pw-home-media-rows".into())
+            .flex()
+            .flex_col()
+            // The card's own bottom corners, given to the rows' viewport:
+            // GPUI's overflow clip is rectangular, so the last row takes the
+            // radius itself. Together they keep a bottom selection inside.
+            .rounded_b(px(10.0))
+            .overflow_hidden();
         for (index, row, entry) in rows {
-            list = list.child(self.home_media_row(
+            rows_element = rows_element.child(self.home_media_row(
                 *index,
                 row,
                 entry.as_ref(),
                 *index == selected,
+                *index + 1 == rows.len(),
                 cx,
             ));
         }
+        list = list.child(rows_element);
         list.into_any_element()
     }
 
@@ -596,6 +608,7 @@ impl DmView {
         row: &MediaRow,
         entry: Option<&MediaEntry>,
         selected: bool,
+        last: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let is_folder = matches!(row, MediaRow::Folder { .. });
@@ -689,6 +702,7 @@ impl DmView {
             .when(index > 0, |row| {
                 row.border_t_1().border_color(cx.theme().border)
             })
+            .when(last, |row| row.rounded_b(px(10.0)))
             .when(selected, |row| row.bg(cx.theme().muted))
             .when(selected, |row| row.aria_active_descendant())
             .cursor_pointer()

@@ -814,6 +814,12 @@ impl Model {
         if self.ignore_input {
             return;
         }
+        // The media window and the delete confirmation float over the app and
+        // own every press on their pixels: a drag that pans a zoomed picture
+        // must not also begin a stroke on the map below.
+        if self.app.media_viewer_open() || self.app.media_delete_confirm().is_some() {
+            return;
+        }
         // A toast floats over the screen and owns the press it was clicked
         // through: Undo must not also begin a stroke on the map below.
         if self.toasts.items.iter().any(|toast| toast.hovered) {
@@ -918,6 +924,9 @@ impl Model {
         if self.ignore_input {
             return;
         }
+        if self.app.media_viewer_open() || self.app.media_delete_confirm().is_some() {
+            return;
+        }
         self.note_gesture();
         let painted = self.app.painting.is_some();
         let moved_viewport = self.app.dragging_viewport();
@@ -941,6 +950,9 @@ impl Model {
         cx: &mut Context<Self>,
     ) {
         if self.ignore_input {
+            return;
+        }
+        if self.app.media_viewer_open() || self.app.media_delete_confirm().is_some() {
             return;
         }
         if pressed.is_some() || modifiers.alt {
@@ -1038,6 +1050,11 @@ impl Model {
         cx: &mut Context<Self>,
     ) {
         if self.ignore_input {
+            return;
+        }
+        // The media window's wheel zooms its own picture; the map below must
+        // not move with it.
+        if self.app.media_viewer_open() {
             return;
         }
         let (x, y) = (position.x.as_f32(), position.y.as_f32());

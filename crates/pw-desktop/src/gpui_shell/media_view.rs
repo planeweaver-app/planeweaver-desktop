@@ -1,12 +1,21 @@
-//! The app's own media viewer: a still fitted to the window, a GIF at its own
-//! delays, and a video the DM plays without touching the players' window.
+//! The app's own media window: a still fitted or zoomed inside it, a GIF at
+//! its own delays, and a video the DM plays without touching the players'
+//! window.
 //!
-//! Playing here is not presenting. The players' picture stays whatever the
-//! Media sheet last handed it; this layer is the DM's own look at an item.
+//! It is a floating card over the app, with the note window's chrome: a title
+//! bar, a maximize/restore control and a close control. Playing here is not
+//! presenting. The players' picture stays whatever the Media sheet last handed
+//! it; opening the window presents nothing, and closing it stops nothing.
 //! A video decoder is the same trimmed runner the players' window uses, but
-//! its process belongs to this layer: closing the viewer, pressing Stop,
-//! leaving the surface or presenting something else drops it, and the child
-//! is killed before the next frame.
+//! its process belongs to this window: closing it, pressing Stop, leaving the
+//! surface or deleting the item drops it, and the child is killed before the
+//! next frame.
+//!
+//! A still fits its frame by default, reaches 1:1 with one press, zooms with
+//! the wheel or the pair of buttons up to a stated limit, and pans by dragging
+//! when it is larger than the frame. Zoom and pan are view state in
+//! [`pw_app::MediaViewer`], so maximizing the window changes the frame and not
+//! the picture's scale.
 //!
 //! The layer also owns the delete confirmation. It is one panel on both
 //! surfaces (the start screen's Media tab and the editor's Media sheet), so
@@ -123,31 +132,63 @@ fn media_clock(elapsed: Duration) -> String {
     format!("{}:{:02}", seconds / 60, seconds % 60)
 }
 
-/// The viewer's close control. A Button is not Clone, so the helper keeps the
-/// one header control and its call site in step.
-fn viewer_close_button(model: Entity<Model>) -> Button {
-    Button::new("pw-media-viewer-close")
-        .ghost()
-        .h(px(32.0))
-        .icon(
-            Icon::default()
-                .path("icons/close.svg")
-                .w(px(16.0))
-                .h(px(16.0))
-                .text_color(rgb(0xf0f0f0)),
-        )
-        .tooltip(pw_i18n::t("media.viewer.close"))
-        .accessibility_label(pw_i18n::t("media.viewer.close"))
-        .on_click(move |_, _, cx| {
-            model.update(cx, |model, cx| {
-                model.app.media_close_viewer();
-                cx.notify();
-            });
-        })
+/// The media window's width at the design size.
+pub(crate) const MEDIA_WINDOW_WIDTH: f32 = 860.0;
+
+/// The media window's height at the design size.
+pub(crate) const MEDIA_WINDOW_HEIGHT: f32 = 560.0;
+
+/// The window's title bar, the same 40 points the note window uses.
+pub(crate) const MEDIA_WINDOW_TITLE: f32 = 40.0;
+
+/// The window's footer: the controls, 12 points above and below a 32 point
+/// row plus its 1 px top border.
+pub(crate) const MEDIA_WINDOW_FOOTER: f32 = 57.0;
+
+/// The floating media window's rectangle inside an app window.
+///
+/// It is 860 × 560, centred, with at least 48 points of the app window visible
+/// around it on each axis; a smaller window shrinks it rather than letting it
+/// hang off the edge. Maximized it is the app window exactly. The number is
+/// the window's, not the picture's: the picture fits inside what is left
+/// after the title bar and the footer.
+pub(crate) fn media_window_rect(
+    width: f32,
+    height: f32,
+    maximized: bool,
+) -> (f32, f32, f32, f32) {
+    if maximized {
+        return (0.0, 0.0, width, height);
+    }
+    let panel_width = MEDIA_WINDOW_WIDTH.min((width - 96.0).max(360.0));
+    let panel_height = MEDIA_WINDOW_HEIGHT.min((height - 96.0).max(240.0));
+    let left = ((width - panel_width) / 2.0).max(0.0);
+    let top = ((height - panel_height) / 2.0).max(0.0);
+    (left, top, panel_width, panel_height)
+}
+
+/// The picture's frame inside the window: everything but the 1 px border,
+/// the title bar and the footer.
+pub(crate) fn media_window_frame(width: f32, height: f32) -> (f32, f32) {
+    (
+        (width - 2.0).max(1.0),
+        (height - 2.0 - MEDIA_WINDOW_TITLE - MEDIA_WINDOW_FOOTER).max(1.0),
+    )
 }
 
 impl DmView {
-    /// The app's viewer over the surface the DM opened the item on.
+    /// The app's media window: a floating card over the surface the DM opened
+    /// the item on.
+    ///
+    /// The note window is the model: a title bar with the item's name, a
+    /// maximize/restore control and a close control, floating over the app
+    /// rather than taking it over. A still fills the frame, fits it by
+    /// default, and zooms and pans inside it; a video and an animation keep
+    /// the same play, stop and time controls they had in the old layer.
+    ///
+    /// The window is not the players' presentation. Opening it presents
+    /// nothing, closing it stops nothing, and maximizing it changes no
+    /// picture but this one.
     pub(crate) fn media_viewer_layer(
         &mut self,
         window: &mut Window,
@@ -155,30 +196,48 @@ impl DmView {
     ) -> AnyElement {
         let Some(viewer) = self.model.read(cx).app.media_viewer().cloned() else {
             self.media_play = None;
+            self.media_maximized = false;
             return div().into_any_element();
         };
+        let theme = cx.theme().clone();
         let viewport = window.viewport_size();
+        let (left, top, width, height) = media_window_rect(
+            viewport.width.as_f32(),
+            viewport.height.as_f32(),
+            self.media_maximized,
+        );
+        let (frame_width, frame_height) = media_window_frame(width, height);
         let scale = window.scale_factor();
-        let width = (viewport.width.as_f32() * scale).round().max(2.0) as u32;
-        let height = (viewport.height.as_f32() * scale).round().max(2.0) as u32;
+        let decode_width = (frame_width * scale).round().max(2.0) as u32;
+        let decode_height = (frame_height * scale).round().max(2.0) as u32;
 
-        let fresh = !self
-            .media_play
-            .as_ref()
-            .is_some_and(|play| play.matches(&viewer.relative, viewer.generation, width, height));
+        let fresh = !self.media_play.as_ref().is_some_and(|play| {
+            play.matches(
+                &viewer.relative,
+                viewer.generation,
+                decode_width,
+                decode_height,
+            )
+        });
         if fresh {
             self.media_play = Some(MediaPlay::new(
                 &viewer.relative,
                 viewer.generation,
-                width,
-                height,
+                decode_width,
+                decode_height,
             ));
             match viewer.kind {
                 MediaKind::Video => {
                     let play = self.media_play.as_mut().expect("just created");
-                    // The viewer never turns the picture and never makes a
+                    // The window never turns the picture and never makes a
                     // sound: those belong to a presentation.
-                    match VideoPlayer::start(&viewer.path, width, height, 0.0, None) {
+                    match VideoPlayer::start(
+                        &viewer.path,
+                        decode_width,
+                        decode_height,
+                        0.0,
+                        None,
+                    ) {
                         Ok(video) => play.video = Some(video),
                         Err(reason) => {
                             play.error = Some(pw_i18n::t_args(
@@ -278,6 +337,7 @@ impl DmView {
         let image = play.image.clone();
         let animation_frames = image.as_ref().map(|image| image.frame_count()).unwrap_or(0);
         let has_video = viewer.kind == MediaKind::Video;
+        let is_still = viewer.kind == MediaKind::Image;
         let kind_icon = match viewer.kind {
             MediaKind::Image => "icons/image.svg",
             MediaKind::Animation => "icons/image-play.svg",
@@ -289,108 +349,341 @@ impl DmView {
             MediaKind::Video => pw_i18n::t("media.kind.video"),
         };
 
+        // The still's own pixels, when it decoded. `RenderImage::size` is in
+        // the file's pixels and the decode kept the file's scale of one.
+        let image_size = image
+            .as_ref()
+            .map(|image| {
+                let size = image.size(0);
+                (size.width.0 as f32, size.height.0 as f32)
+            })
+            .filter(|(width, height)| *width > 0.0 && *height > 0.0)
+            .unwrap_or((frame_width, frame_height));
+        let frame = (frame_width, frame_height);
+        let zoom = viewer.viewport;
+        let display = zoom.display(image_size, frame);
+        let pan = zoom.clamped_pan(image_size, frame);
+        let percent = zoom.percent(image_size, frame);
+        let zoom_label = if matches!(zoom.zoom, pw_app::MediaZoom::Fit) {
+            pw_i18n::t("media.zoom.fit").to_string()
+        } else {
+            pw_i18n::t_args("media.zoom.percent", &[("percent", &percent.to_string())])
+        };
+
         let mut footer = div()
+            .flex_shrink_0()
             .flex()
             .items_center()
-            .gap(px(10.0))
-            .px(px(20.0))
+            .gap(px(8.0))
+            .px(px(16.0))
             .py(px(12.0))
+            .h(px(MEDIA_WINDOW_FOOTER))
             .border_t_1()
-            .border_color(cx.theme().border);
-        if has_video || viewer.kind == MediaKind::Animation {
-            let control_model = self.model.clone();
-            let control_label = if ended {
-                pw_i18n::t("media.viewer.replay")
-            } else if paused {
-                pw_i18n::t("media.viewer.play")
-            } else {
-                pw_i18n::t("media.viewer.pause")
-            };
-            let control_icon = if paused || ended {
-                "icons/play.svg"
-            } else {
-                "icons/pause.svg"
-            };
+            .border_color(theme.border);
+        if is_still {
+            let out_model = self.model.clone();
+            let out_label = pw_i18n::t("media.zoom.out");
             footer = footer.child(
-                Button::new("pw-media-viewer-play")
-                    .outline()
+                Button::new("pw-media-zoom-out")
+                    .ghost()
                     .h(px(32.0))
-                    .icon(Icon::default().path(control_icon).w(px(15.0)).h(px(15.0)))
-                    .label(control_label)
-                    .accessibility_label(control_label)
+                    .icon(
+                        Icon::default()
+                            .path("icons/zoom-out.svg")
+                            .w(px(15.0))
+                            .h(px(15.0)),
+                    )
+                    .tooltip(out_label)
+                    .accessibility_label(out_label)
                     .on_click(move |_, _, cx| {
-                        control_model.update(cx, |model, cx| {
-                            if ended {
-                                model.app.media_restart_viewer();
-                            } else {
-                                model.app.media_toggle_pause();
-                            }
+                        out_model.update(cx, |model, cx| {
+                            model.app.media_zoom_out(image_size, frame);
                             cx.notify();
                         });
                     }),
             );
-            let stop_model = self.model.clone();
             footer = footer.child(
-                Button::new("pw-media-viewer-stop")
+                div()
+                    .debug_selector(|| "pw-media-zoom-level".into())
+                    .min_w(px(52.0))
+                    .text_center()
+                    .text_size(px(12.0))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(theme.foreground)
+                    .child(zoom_label),
+            );
+            let in_model = self.model.clone();
+            let in_label = pw_i18n::t("media.zoom.in");
+            footer = footer.child(
+                Button::new("pw-media-zoom-in")
+                    .ghost()
+                    .h(px(32.0))
+                    .icon(
+                        Icon::default()
+                            .path("icons/zoom-in.svg")
+                            .w(px(15.0))
+                            .h(px(15.0)),
+                    )
+                    .tooltip(in_label)
+                    .accessibility_label(in_label)
+                    .on_click(move |_, _, cx| {
+                        in_model.update(cx, |model, cx| {
+                            model.app.media_zoom_in(image_size, frame);
+                            cx.notify();
+                        });
+                    }),
+            );
+            footer = footer.child(
+                div()
+                    .w(px(1.0))
+                    .h(px(20.0))
+                    .bg(theme.border)
+                    .flex_shrink_0(),
+            );
+            let actual_model = self.model.clone();
+            let actual_label = pw_i18n::t("media.zoom.actual");
+            footer = footer.child(
+                Button::new("pw-media-zoom-actual")
+                    .ghost()
+                    .h(px(32.0))
+                    .label("1:1")
+                    .tooltip(actual_label)
+                    .accessibility_label(actual_label)
+                    .on_click(move |_, _, cx| {
+                        actual_model.update(cx, |model, cx| {
+                            model.app.media_zoom_actual(image_size, frame);
+                            cx.notify();
+                        });
+                    }),
+            );
+            let fit_model = self.model.clone();
+            let fit_label = pw_i18n::t("media.zoom.fit");
+            let fit_tooltip = pw_i18n::t("media.zoom.fit.tooltip");
+            footer = footer.child(
+                Button::new("pw-media-zoom-fit")
                     .outline()
                     .h(px(32.0))
                     .icon(
                         Icon::default()
-                            .path("icons/square.svg")
+                            .path("icons/expand.svg")
                             .w(px(14.0))
                             .h(px(14.0)),
                     )
-                    .label(pw_i18n::t("media.viewer.stop"))
-                    .tooltip(pw_i18n::t("media.viewer.stop.tooltip"))
-                    .accessibility_label(pw_i18n::t("media.viewer.stop"))
+                    .label(fit_label)
+                    .tooltip(fit_tooltip)
+                    .accessibility_label(fit_label)
                     .on_click(move |_, _, cx| {
-                        stop_model.update(cx, |model, cx| {
-                            model.app.media_close_viewer();
+                        fit_model.update(cx, |model, cx| {
+                            model.app.media_zoom_fit();
                             cx.notify();
                         });
                     }),
             );
-        }
-        if has_video {
-            footer = footer.child(
-                div()
-                    .debug_selector(|| "pw-media-viewer-time".into())
-                    .text_size(px(12.0))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(rgb(0xb8b8b8))
-                    .child(pw_i18n::t_args(
-                        "media.viewer.time",
-                        &[("time", &media_clock(elapsed))],
-                    )),
-            );
+        } else {
+            if has_video || viewer.kind == MediaKind::Animation {
+                let control_model = self.model.clone();
+                let control_label = if ended {
+                    pw_i18n::t("media.viewer.replay")
+                } else if paused {
+                    pw_i18n::t("media.viewer.play")
+                } else {
+                    pw_i18n::t("media.viewer.pause")
+                };
+                let control_icon = if paused || ended {
+                    "icons/play.svg"
+                } else {
+                    "icons/pause.svg"
+                };
+                footer = footer.child(
+                    Button::new("pw-media-viewer-play")
+                        .outline()
+                        .h(px(32.0))
+                        .icon(
+                            Icon::default()
+                                .path(control_icon)
+                                .w(px(15.0))
+                                .h(px(15.0)),
+                        )
+                        .label(control_label)
+                        .accessibility_label(control_label)
+                        .on_click(move |_, _, cx| {
+                            control_model.update(cx, |model, cx| {
+                                if ended {
+                                    model.app.media_restart_viewer();
+                                } else {
+                                    model.app.media_toggle_pause();
+                                }
+                                cx.notify();
+                            });
+                        }),
+                );
+                let stop_model = self.model.clone();
+                footer = footer.child(
+                    Button::new("pw-media-viewer-stop")
+                        .outline()
+                        .h(px(32.0))
+                        .icon(
+                            Icon::default()
+                                .path("icons/square.svg")
+                                .w(px(14.0))
+                                .h(px(14.0)),
+                        )
+                        .label(pw_i18n::t("media.viewer.stop"))
+                        .tooltip(pw_i18n::t("media.viewer.stop.tooltip"))
+                        .accessibility_label(pw_i18n::t("media.viewer.stop"))
+                        .on_click(move |_, _, cx| {
+                            stop_model.update(cx, |model, cx| {
+                                model.app.media_close_viewer();
+                                cx.notify();
+                            });
+                        }),
+                );
+            }
+            if has_video {
+                footer = footer.child(
+                    div()
+                        .debug_selector(|| "pw-media-viewer-time".into())
+                        .text_size(px(12.0))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(theme.muted_foreground)
+                        .child(pw_i18n::t_args(
+                            "media.viewer.time",
+                            &[("time", &media_clock(elapsed))],
+                        )),
+                );
+            }
         }
         footer = footer.child(div().flex_1());
 
         let mut body = div()
-            .flex_1()
-            .min_h_0()
-            .flex()
-            .items_center()
-            .justify_center()
-            .p(px(20.0));
+            .flex_shrink_0()
+            .relative()
+            .w_full()
+            .h(px(frame_height))
+            .overflow_hidden()
+            .bg(rgb(0x0b0b0d));
         if let Some(error) = error {
             body = body.child(
                 div()
-                    .max_w(px(560.0))
-                    .text_size(px(14.0))
-                    .text_color(rgb(0xff9a9a))
-                    .child(error),
+                    .size_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .p(px(20.0))
+                    .child(
+                        div()
+                            .max_w(px(560.0))
+                            .text_size(px(14.0))
+                            .text_color(rgb(0xff9a9a))
+                            .child(error),
+                    ),
             );
         } else if let Some(image) = image {
-            body = body.child(
-                img(ImageSource::Render(image))
-                    .id("pw-media-viewer-image")
-                    .object_fit(ObjectFit::Contain)
-                    .size_full(),
-            );
+            if is_still {
+                // The picture's own rectangle, moved by the pan. The frame
+                // clips it, so a zoomed picture never paints over the title
+                // bar, the footer or the app behind the window.
+                let picture_left = (frame_width - display.0) * 0.5 + pan.0;
+                let picture_top = (frame_height - display.1) * 0.5 + pan.1;
+                let wheel_model = self.model.clone();
+                let down_model = self.model.clone();
+                let move_model = self.model.clone();
+                let up_model = self.model.clone();
+                let content_origin = (left + 1.0, top + 1.0 + MEDIA_WINDOW_TITLE);
+                body = body.child(
+                    div()
+                        .size_full()
+                        .relative()
+                        .overflow_hidden()
+                        .on_scroll(move |event, _, cx| {
+                            let steps = match event.delta {
+                                ScrollDelta::Lines(point) => point.y,
+                                ScrollDelta::Pixels(point) => point.y.as_f32() / 50.0,
+                            };
+                            if steps == 0.0 {
+                                return;
+                            }
+                            let cursor = (
+                                event.position.x.as_f32() - content_origin.0,
+                                event.position.y.as_f32() - content_origin.1,
+                            );
+                            wheel_model.update(cx, |model, cx| {
+                                model.app.media_zoom_wheel(
+                                    steps,
+                                    cursor,
+                                    image_size,
+                                    (frame_width, frame_height),
+                                );
+                                cx.notify();
+                            });
+                            cx.stop_propagation();
+                        })
+                        .on_mouse_down(MouseButton::Left, move |event, _, cx| {
+                            let at = (
+                                event.position.x.as_f32() - content_origin.0,
+                                event.position.y.as_f32() - content_origin.1,
+                            );
+                            down_model.update(cx, |model, cx| {
+                                model.app.media_pan_start(at);
+                                cx.notify();
+                            });
+                            cx.stop_propagation();
+                        })
+                        .on_mouse_move(move |event, _, cx| {
+                            if event.pressed_button != Some(MouseButton::Left) {
+                                return;
+                            }
+                            let at = (
+                                event.position.x.as_f32() - content_origin.0,
+                                event.position.y.as_f32() - content_origin.1,
+                            );
+                            move_model.update(cx, |model, cx| {
+                                model.app.media_pan_to(
+                                    at,
+                                    image_size,
+                                    (frame_width, frame_height),
+                                );
+                                cx.notify();
+                            });
+                            cx.stop_propagation();
+                        })
+                        .on_mouse_up(MouseButton::Left, move |_, _, cx| {
+                            up_model.update(cx, |model, cx| {
+                                model.app.media_pan_end();
+                                cx.notify();
+                            });
+                            cx.stop_propagation();
+                        })
+                        .child(
+                            div()
+                                .absolute()
+                                .left(px(picture_left))
+                                .top(px(picture_top))
+                                .w(px(display.0))
+                                .h(px(display.1))
+                                .child(
+                                    img(ImageSource::Render(image))
+                                        .id("pw-media-viewer-image")
+                                        .size_full()
+                                        .object_fit(ObjectFit::Contain),
+                                ),
+                        ),
+                );
+            } else {
+                body = body.child(
+                    img(ImageSource::Render(image))
+                        .id("pw-media-viewer-image")
+                        .object_fit(ObjectFit::Contain)
+                        .size_full(),
+                );
+            }
         } else {
             body = body.child(
                 div()
+                    .size_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
                     .text_size(px(13.0))
                     .text_color(rgb(0xb8b8b8))
                     .child(pw_i18n::t("media.viewer.loading")),
@@ -398,7 +691,7 @@ impl DmView {
         }
 
         // Keep the picture moving only while it is moving: a paused video or
-        // a still asks for no further frame, so an idle viewer costs nothing.
+        // a still asks for no further frame, so an idle window costs nothing.
         let animating = !paused && (animation_frames > 1 || (has_video && !ended));
         if animating {
             window.request_animation_frame();
@@ -420,61 +713,110 @@ impl DmView {
                 cx.notify();
             });
         }
-        let mut panel = div()
-            .id("pw-media-viewer")
-            .debug_selector(|| "pw-media-viewer".into())
-            .absolute()
-            .left(px(0.0))
-            .top(px(0.0))
-            .w_full()
-            .h_full()
-            .bg(rgb(0x0b0b0d))
-            .occlude()
+
+        let view_entity = cx.entity();
+        let maximize_icon = if self.media_maximized {
+            "icons/minimize-2.svg"
+        } else {
+            "icons/maximize-2.svg"
+        };
+        let maximize_label = if self.media_maximized {
+            pw_i18n::t("media.window.restore")
+        } else {
+            pw_i18n::t("media.window.maximize")
+        };
+        let close_label = pw_i18n::t("media.viewer.close");
+        let title_bar = div()
+            .h(px(MEDIA_WINDOW_TITLE))
+            .flex_shrink_0()
             .flex()
-            .flex_col()
-            .text_color(rgb(0xf5f5f5))
+            .items_center()
+            .gap(px(9.0))
+            .px(px(12.0))
+            .border_b_1()
+            .border_color(theme.border)
+            .child(
+                Icon::default()
+                    .path(kind_icon)
+                    .w(px(15.0))
+                    .h(px(15.0))
+                    .text_color(theme.muted_foreground),
+            )
             .child(
                 div()
+                    .flex_1()
+                    .min_w_0()
                     .flex()
-                    .items_center()
-                    .gap(px(9.0))
-                    .px(px(20.0))
-                    .py(px(12.0))
+                    .flex_col()
+                    .gap(px(1.0))
                     .child(
-                        Icon::default()
-                            .path(kind_icon)
-                            .w(px(16.0))
-                            .h(px(16.0))
-                            .text_color(rgb(0xc8c8c8)),
+                        div()
+                            .text_size(px(13.0))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(theme.foreground)
+                            .truncate()
+                            .child(viewer.name.clone()),
                     )
                     .child(
                         div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .gap(px(1.0))
-                            .child(
-                                div()
-                                    .text_size(px(14.0))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .truncate()
-                                    .child(viewer.name.clone()),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(11.0))
-                                    .text_color(rgb(0xa8a8a8))
-                                    .child(kind_word),
-                            ),
-                    )
-                    .child(viewer_close_button(self.model.clone())),
+                            .text_size(px(10.0))
+                            .text_color(theme.muted_foreground)
+                            .child(kind_word),
+                    ),
             )
-            .child(body);
-        if has_video || viewer.kind == MediaKind::Animation {
-            panel = panel.child(footer);
-        }
-        panel.into_any_element()
+            .child(
+                Button::new("pw-media-window-maximize")
+                    .ghost()
+                    .w(px(28.0))
+                    .h(px(28.0))
+                    .icon(Icon::default().path(maximize_icon).w(px(14.0)).h(px(14.0)))
+                    .tooltip(maximize_label)
+                    .accessibility_label(maximize_label)
+                    .on_click(move |_, _, cx| {
+                        view_entity.update(cx, |view, cx| {
+                            view.media_maximized = !view.media_maximized;
+                            cx.notify();
+                        });
+                    }),
+            )
+            .child({
+                let close_model = self.model.clone();
+                Button::new("pw-media-window-close")
+                    .ghost()
+                    .w(px(28.0))
+                    .h(px(28.0))
+                    .icon(Icon::default().path("icons/x.svg").w(px(15.0)).h(px(15.0)))
+                    .tooltip(close_label)
+                    .accessibility_label(close_label)
+                    .on_click(move |_, _, cx| {
+                        close_model.update(cx, |model, cx| {
+                            model.app.media_close_viewer();
+                            cx.notify();
+                        });
+                    })
+            });
+
+        div()
+            .id("pw-media-window")
+            .debug_selector(|| "pw-media-window".into())
+            .absolute()
+            .left(px(left))
+            .top(px(top))
+            .w(px(width))
+            .h(px(height))
+            .occlude()
+            .flex()
+            .flex_col()
+            .rounded(px(12.0))
+            .bg(theme.popover)
+            .border_1()
+            .border_color(theme.border)
+            .shadow_lg()
+            .text_color(theme.foreground)
+            .child(title_bar)
+            .child(body)
+            .child(footer)
+            .into_any_element()
     }
 
     /// The delete confirmation that names the item before anything moves.
@@ -607,5 +949,38 @@ impl DmView {
             )
             .occlude();
         modal_frame(scrim, panel)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[::core::prelude::v1::test]
+    fn the_media_window_fits_both_sizes_and_maximizes_to_the_app() {
+        let (left, top, width, height) = media_window_rect(1280.0, 720.0, false);
+        assert_eq!((left, top, width, height), (210.0, 80.0, 860.0, 560.0));
+        assert_eq!(media_window_frame(width, height), (858.0, 461.0));
+
+        let (left, top, width, height) = media_window_rect(1000.0, 620.0, false);
+        assert_eq!((left, top, width, height), (70.0, 48.0, 860.0, 524.0));
+        assert_eq!(media_window_frame(width, height), (858.0, 425.0));
+
+        assert_eq!(
+            media_window_rect(1280.0, 720.0, true),
+            (0.0, 0.0, 1280.0, 720.0)
+        );
+        assert_eq!(
+            media_window_rect(1000.0, 620.0, true),
+            (0.0, 0.0, 1000.0, 620.0)
+        );
+
+        // A window below the design size shrinks rather than hanging off the
+        // edge, and the picture's frame stays positive at the minimum.
+        let (left, top, width, height) = media_window_rect(800.0, 500.0, false);
+        assert!(width <= 800.0 - 96.0 + 0.5 && height <= 500.0 - 96.0 + 0.5);
+        assert!(left + width <= 800.0 && top + height <= 500.0);
+        let (frame_width, frame_height) = media_window_frame(width, height);
+        assert!(frame_width > 0.0 && frame_height > 0.0);
     }
 }
