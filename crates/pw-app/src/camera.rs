@@ -20,7 +20,7 @@ pub enum ViewportGrab {
 
 /// How close to a quarter turn the grip snaps: within this many degrees the
 /// view lands exactly on 0/90/180/270; outside it the angle is free.
-const ROTATION_DETENT_DEGREES: f32 = 6.0;
+pub const ROTATION_DETENT_DEGREES: f32 = 6.0;
 
 /// A drag of the players' viewport, from the press to the release.
 #[derive(Debug, Clone, Copy)]
@@ -41,7 +41,7 @@ pub(crate) struct ViewportDrag {
 /// The result is still free: only a value within [`ROTATION_DETENT_DEGREES`]
 /// of a quarter is pulled onto it. A drag that lands at 45 degrees stays at
 /// 45; one that lands at 88 becomes 90.
-fn with_rotation_detent(rotation: f32) -> f32 {
+pub fn with_rotation_detent(rotation: f32) -> f32 {
     if !rotation.is_finite() {
         return 0.0;
     }

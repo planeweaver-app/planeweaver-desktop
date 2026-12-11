@@ -216,9 +216,26 @@ impl Render for DmView {
         model.update(cx, |model, _| model.hint_width = hint_width);
 
         let accent = super::chrome::token_color_from_hsla(cx.theme().primary);
-        let Some(timing) = self.frame(model.read(cx), width, height, accent) else {
+        let Some(timing) = self.frame(model.read(cx), width, height, accent, window) else {
             return div().size_full().bg(rgb(0x101010)).into_any_element();
         };
+        // A presentation that the preview could not draw is reported where
+        // the Media sheet can say so, and the map comes back rather than a
+        // black window.
+        if let Some((name, reason)) = self.presentation_error.take() {
+            let message = pw_i18n::t_args(
+                "media.error.decoder_failed",
+                &[("name", &name), ("reason", &reason)],
+            );
+            model.update(cx, |model, cx| {
+                model.app.media.error = Some(message);
+                model.app.stop_presentation();
+                cx.notify();
+            });
+        }
+        if self.presentation_animating {
+            window.request_animation_frame();
+        }
 
         // Keep the last few images alive for GPUI's cached scene; release
         // the rest.

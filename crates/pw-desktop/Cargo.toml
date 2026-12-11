@@ -70,6 +70,15 @@ winresource = "0.1"
 # Attach the GUI-subsystem process to the console it was started from and
 # reopen CONOUT$/CONIN$. windows-sys is already in the dependency graph; the
 # features below are only compiled for a Windows target.
+# A presented video's sound goes out through PipeWire, the same session the
+# screen cast already talks to, so this adds no new runtime library to the
+# AppImage: the binary already links libpipewire for capture.
+[target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
+# `v0_3_49` exposes `pw_buffer::requested`, the frame count the graph asks
+# for; filling the buffer's whole capacity instead would add a buffer of
+# latency to the sound.
+pipewire = { version = "0.10", features = ["v0_3_50"] }
+
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",

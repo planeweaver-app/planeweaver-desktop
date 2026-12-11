@@ -6250,6 +6250,7 @@ dependencies = [
  "image",
  "libc",
  "markdown",
+ "pipewire",
  "planeweaver-backend-client",
  "planeweaver-core",
  "planeweaver-extension-api",

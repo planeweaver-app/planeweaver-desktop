@@ -124,6 +124,17 @@
 //! * `PLANEWEAVER_GPUI_MEDIA_OPEN=name.ext` opens that media item in the
 //!   app's own viewer before the first frame; `PLANEWEAVER_GPUI_MEDIA_CONFIRM`
 //!   opens the delete confirmation that names it. Neither presents anything.
+//! * `PLANEWEAVER_GPUI_MEDIA_PRESENT=path/under/media` presents that item
+//!   through the Media sheet's own method before the first frame;
+//!   `PLANEWEAVER_GPUI_MEDIA_ANGLE=45` turns it, and
+//!   `PLANEWEAVER_GPUI_MEDIA_SOUND=on` unmutes its sound, so a picture of a
+//!   rotated presentation and the sound control are pictures of the product's
+//!   own state.
+//!   `PLANEWEAVER_GPUI_PLAYER_VIEW=1` shows the DM's own preview of them.
+//! * `PLANEWEAVER_GPUI_AV_TRACE=path.csv` writes one line per presented video
+//!   frame — the moment of the file, the offset from the sound, and whether
+//!   the sound stream had to pad or drop anything. It is the drift
+//!   measurement; see `docs/media.md`.
 //! * `PLANEWEAVER_GPUI_THEME=light` starts on the light theme; the product
 //!   default is dark.
 //! * `PLANEWEAVER_DUMP_SIZE=WxH` with `--dump` sets the size of the
@@ -665,6 +676,7 @@ pub fn run(args: Args) -> Result<(), String> {
     Ok(())
 }
 
+mod audio;
 mod chrome;
 mod dialog;
 mod dump;
@@ -679,12 +691,20 @@ mod placement;
 mod platform;
 mod player;
 mod prepare;
+mod presentation;
 mod render;
 mod share;
 mod toast;
 mod trace;
 mod video;
 mod view;
+
+// The presentation surface is drawn by two windows — the players' and the
+// DM's own preview — so its shape is named once, here, and both reach it
+// through `use super::*` like every other shell type.
+pub(crate) use presentation::{
+    black_frame, decode_presentation, Drawn, PresentationSurface, Sound,
+};
 
 #[cfg(test)]
 mod tests;

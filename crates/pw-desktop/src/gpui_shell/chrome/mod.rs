@@ -596,6 +596,7 @@ mod settings;
 mod share;
 mod tokens;
 
+pub(crate) use media::angle_text;
 pub(crate) use menu::ContextMenu;
 pub(crate) use navigation::apply_view_segment_press;
 pub(crate) use settings::{

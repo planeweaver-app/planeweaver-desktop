@@ -713,6 +713,22 @@ pub(crate) fn prepare_app(args: Args) -> crate::App {
             app.media.error = Some(error);
         }
     }
+    // The presentation proof: the angle the players see, and whether the
+    // sound starts on. Both go through the same methods the panel's controls
+    // call, so a picture of this state is a picture of that control.
+    if let Ok(angle) = std::env::var("PLANEWEAVER_GPUI_MEDIA_ANGLE") {
+        if let Ok(angle) = angle.trim().parse::<f32>() {
+            app.rotate_presentation(angle);
+        }
+    }
+    if std::env::var("PLANEWEAVER_GPUI_MEDIA_SOUND").as_deref() == Ok("on") {
+        app.set_presentation_muted(false);
+    }
+    // The DM's own preview, for the same picture: the model adopts the flag
+    // with the document's own revision, so the first frame does not leave it.
+    if std::env::var("PLANEWEAVER_GPUI_PLAYER_VIEW").as_deref() == Ok("1") {
+        app.player_view = true;
+    }
 
     // The picker proof's receivers: the same array `--discover --json`
     // prints, so a picture can show the network destinations without making

@@ -19,15 +19,18 @@ pub const HEIGHT: u32 = 720;
 ///
 /// `published` changes when the document's player-facing state changes;
 /// `transient` changes for a ping, a shared measurement or the measure-share
-/// option; `presentation` changes when a picture is shown or stopped, which
-/// is a different picture from the map and not a document edit. Keeping them
-/// separate is what lets the players' window stay idle while the DM pans
-/// their own camera, yet animate a transient mark.
+/// option; `presentation` changes when a picture is shown or stopped, or is
+/// turned, which is a different picture from the map and not a document
+/// edit; `sound` changes when the presented video is muted or unmuted, which
+/// the running decoder applies in place. Keeping them separate is what lets
+/// the players' window stay idle while the DM pans their own camera, yet
+/// animate a transient mark, and what lets a mute not restart the decoder.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PlayersFrameKey {
     pub published: u64,
     pub transient: u64,
     pub presentation: u64,
+    pub sound: u64,
 }
 
 /// The application: the document, the camera, and the window that shows it.
@@ -221,6 +224,14 @@ pub struct App {
     /// A counter that moves exactly when [`App::presentation`] changes, so
     /// the players' window redraws for a picture and stays idle otherwise.
     pub(crate) presentation_revision: u64,
+    /// Whether the presented video's sound is muted. See
+    /// [`App::presentation_muted`]. Muted is the default: nothing in this
+    /// application has ever made a sound.
+    pub(crate) media_sound_muted: bool,
+    /// A counter that moves when the sound is muted or unmuted, so the
+    /// players' window applies the change on its next frame without starting
+    /// the decoder again.
+    pub(crate) sound_revision: u64,
     /// Which sections the settings panel shows.
     pub settings_scope: SettingsScope,
     /// The library roots the global Settings sheet is editing.
@@ -522,6 +533,8 @@ impl App {
             notes_panel: NotesPanelState::default(),
             presentation: None,
             presentation_revision: 0,
+            media_sound_muted: true,
+            sound_revision: 0,
             settings_scope: SettingsScope::Document,
             settings_roots: Vec::new(),
             settings_notice: None,

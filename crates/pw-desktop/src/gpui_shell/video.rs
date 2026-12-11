@@ -1,36 +1,110 @@
 //! The players' window's video decoder process.
 //!
 //! Video is decoded outside the UI process: a trimmed FFmpeg front end
-//! (`packaging/ffmpeg-runner.c`) is started with the players' window size,
-//! reads one file, and writes BGRA frames to its standard output, paced by
-//! the frames' own timestamps. A bounded queue of three frames sits between
-//! it and GPUI: the decoder blocks when the window is behind, and the window
-//! never waits for a decode. Audio is never opened.
+//! (`packaging/ffmpeg-runner.c`) is started with the players' window size and
+//! the presentation's angle, reads one file, and writes BGRA frames to its
+//! standard output, paced by the frames' own timestamps. A bounded queue of
+//! three frames sits between it and GPUI: the decoder blocks when the window
+//! is behind, and the window never waits for a decode.
+//!
+//! # Two pipes
+//!
+//! Standard output carries the pictures. Each one is preceded by a 16-byte
+//! header — a magic, a sequence number and the frame's own timestamp — so the
+//! window can say which moment of the file it is showing, which is the only
+//! way A/V drift can be measured instead of claimed. File descriptor 3
+//! carries the sound, in the same process and on the same timeline: its
+//! preamble names the rate, the channel count and the first sample's media
+//! time, then the samples follow as `s16` little-endian. Both streams are
+//! paced from one monotonic clock inside the runner, so the picture and the
+//! sound cannot drift apart by scheduling; what is left is the device's own
+//! clock, and [`VideoPlayer::sync_drift_ms`] measures that.
 //!
 //! The decoder is found relative to the AppDir first (`PLANEWEAVER_FFMPEG`,
 //! then beside the executable and in `../lib/planeweaver`), with a system
-//! `ffmpeg` as a developer fallback. A missing or failed decoder is a
-//! sentence for the Media sheet, never a black projector.
+//! `ffmpeg` as a developer fallback. The fallback speaks the plain FFmpeg
+//! command line, so it applies the angle through its own filter and plays
+//! picture only — it is a developer path, not a shipped one.
 //!
-//! Nothing here touches the document: a presentation is view state, and the
-//! process is killed when the presentation stops, the window closes or the
-//! application exits.
+//! A missing or failed decoder is a sentence for the Media sheet, never a
+//! black projector. Nothing here touches the document: a presentation is
+//! view state, and the process is killed when the presentation stops, the
+//! window closes or the application exits.
 
 use super::*;
+use crate::gpui_shell::audio::AudioOut;
+use std::collections::VecDeque;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::mpsc::{sync_channel, Receiver, SyncSender};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
-/// How many decoded frames may wait for the window. With the decoder paced
-/// by its own timestamps, three frames is enough to ride out a slow paint
-/// without letting a fast decoder run ahead into memory.
-const QUEUE_FRAMES: usize = 3;
+/// One frame, at most, waits for the window.
+///
+/// The reader takes what the decoder writes as fast as it writes it and keeps
+/// only the newest frame: a window that paints slower than the file drops
+/// frames instead of holding the decoder back. That matters beyond the
+/// picture — the decoder writes the sound from the same loop, so a window
+/// that stalled the frames would starve the speaker too.
+struct FrameSlot {
+    latest: Mutex<Option<(Instant, DecodedFrame)>>,
+    /// Frames the window never saw because a newer one had arrived.
+    dropped: AtomicU64,
+    /// The decoder closed its output.
+    closed: AtomicBool,
+}
+
+impl FrameSlot {
+    fn new() -> Self {
+        Self {
+            latest: Mutex::new(None),
+            dropped: AtomicU64::new(0),
+            closed: AtomicBool::new(false),
+        }
+    }
+
+    fn put(&self, arrived: Instant, frame: DecodedFrame) {
+        let Ok(mut slot) = self.latest.lock() else {
+            return;
+        };
+        if slot.replace((arrived, frame)).is_some() {
+            self.dropped.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    fn take(&self) -> Option<(Instant, DecodedFrame)> {
+        self.latest.lock().ok().and_then(|mut slot| slot.take())
+    }
+}
+
+/// The header before each frame on the runner's standard output.
+///
+/// A magic, a sequence number and the frame's media time in seconds. It is
+/// what lets the window compare the picture it is showing with the sound it
+/// is hearing; a full FFmpeg CLI cannot write it, and that path reports no
+/// timestamps rather than a guess.
+const FRAME_HEADER_BYTES: usize = 16;
+const FRAME_MAGIC: &[u8; 4] = b"PWFV";
+
+/// How far a frame may be held back to meet the sound, at most.
+///
+/// A device that reports a second of latency is misbehaving; holding the
+/// picture that long would be worse than playing it early.
+const MAX_HOLD: Duration = Duration::from_millis(400);
+
+/// One decoded frame, with the moment of the file it shows.
+pub(crate) struct DecodedFrame {
+    /// The frame's media time in seconds, when the decoder reported one.
+    pub(crate) pts: Option<f64>,
+    pub(crate) bytes: Vec<u8>,
+}
 
 /// Which argument grammar the found decoder speaks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum DecoderKind {
-    /// Planeweaver's trimmed runner: `WIDTH HEIGHT FILE`.
+    /// Planeweaver's trimmed runner: `WIDTH HEIGHT FILE [--rotate DEG] [--audio]`.
     Runner,
     /// A full `ffmpeg` CLI, for a developer run without the bundled binary.
     Cli,
@@ -114,11 +188,30 @@ fn find_in_path(name: &str) -> Option<PathBuf> {
 /// A running decoder process for one presentation.
 pub(crate) struct VideoPlayer {
     child: Child,
-    frames: Receiver<Vec<u8>>,
-    revision: u64,
+    frames: Arc<FrameSlot>,
     width: u32,
     height: u32,
-    latest: Option<Vec<u8>>,
+    /// The angle the decoder was told to turn the picture by.
+    rotation: f32,
+    /// Frames that have arrived but are not old enough to show yet, so the
+    /// picture waits for the device instead of running ahead of it.
+    pending: VecDeque<(Instant, DecodedFrame)>,
+    latest: Option<DecodedFrame>,
+    /// The sound, when this window owns it.
+    audio: Option<AudioOut>,
+    /// The smoothed hold the picture waits out, in seconds.
+    hold_seconds: Option<f64>,
+    /// What the closed loop has been told to add to that hold, in seconds.
+    ///
+    /// The formula (`ring + reported device delay`) is a model, and the
+    /// stream's own report does not describe every buffer between itself and
+    /// the speaker. Rather than bake a constant into the model, the window
+    /// steers the picture onto the position the sound *reports being at*,
+    /// which is the same number the trace measures. The loop is slow (eight
+    /// percent of the error per frame) so it cannot chase a graph cycle's
+    /// wobble, and it is clamped so a bad reading cannot park the picture far
+    /// from the file.
+    hold_correction: f64,
     stderr_path: PathBuf,
     finished: bool,
 }
@@ -134,12 +227,19 @@ pub(crate) enum VideoState {
 }
 
 impl VideoPlayer {
-    /// Start decoding `path` at the players' window size.
+    /// Start decoding `path` at the players' window size, turned by
+    /// `degrees` clockwise.
+    ///
+    /// `audio` is `Some(muted)` when this window owns the presentation's
+    /// sound and `None` when another window does. A decoder that fails to
+    /// start its audio still plays the picture: the sound is reported and
+    /// lost, never the video.
     pub(crate) fn start(
         path: &Path,
         width: u32,
         height: u32,
-        revision: u64,
+        degrees: f32,
+        audio: Option<bool>,
     ) -> Result<Self, String> {
         let (binary, kind) = locate_decoder()?;
         let width = width.max(2);
@@ -147,6 +247,12 @@ impl VideoPlayer {
         let frame_size = (width as usize)
             .saturating_mul(height as usize)
             .saturating_mul(4);
+        let degrees = pw_app::normalize_rotation(degrees);
+        let header = if kind == DecoderKind::Runner {
+            FRAME_HEADER_BYTES
+        } else {
+            0
+        };
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let stderr_path = std::env::temp_dir().join(format!(
             "planeweaver-video-{}-{}.log",
@@ -161,23 +267,48 @@ impl VideoPlayer {
         })?;
 
         let mut command = Command::new(&binary);
+        // The child writes its sound to file descriptor 3. Only the runner
+        // speaks that protocol, and only a platform with a backend asks for
+        // it; the developer fallback plays picture only.
+        let want_audio = audio.is_some() && kind == DecoderKind::Runner && AudioOut::available();
+        let audio_pipe = want_audio
+            .then(std::io::pipe)
+            .transpose()
+            .map_err(|error| error.to_string())?;
         match kind {
             DecoderKind::Runner => {
                 command
                     .arg(width.to_string())
                     .arg(height.to_string())
                     .arg(path);
+                if degrees != 0.0 {
+                    command.arg("--rotate").arg(format!("{degrees:.4}"));
+                }
+                if audio_pipe.is_some() {
+                    command.arg("--audio");
+                }
             }
             DecoderKind::Cli => {
                 command
                     .args(["-v", "error", "-nostdin", "-re", "-i"])
                     .arg(path)
-                    .args(["-map", "0:v:0", "-an", "-sn", "-dn"])
-                    .arg("-vf")
-                    .arg(format!(
+                    .args(["-map", "0:v:0", "-an", "-sn", "-dn"]);
+                let filter = if degrees == 0.0 {
+                    format!(
                         "scale={width}:{height}:force_original_aspect_ratio=decrease,\
                          pad={width}:{height}:(ow-iw)/2:(oh-ih)/2"
-                    ))
+                    )
+                } else {
+                    let radians = degrees * std::f32::consts::PI / 180.0;
+                    format!(
+                        "rotate={radians}:ow=rotw({radians}):oh=roth({radians}):c=black,\
+                         scale={width}:{height}:force_original_aspect_ratio=decrease,\
+                         pad={width}:{height}:(ow-iw)/2:(oh-ih)/2"
+                    )
+                };
+                command
+                    .arg("-vf")
+                    .arg(filter)
                     .args(["-pix_fmt", "bgra", "-f", "rawvideo", "-"]);
             }
         }
@@ -187,22 +318,47 @@ impl VideoPlayer {
             .stderr(Stdio::from(stderr));
         #[cfg(target_os = "linux")]
         {
+            use std::os::unix::io::AsRawFd;
             use std::os::unix::process::CommandExt;
-            // The decoder must not outlive a killed application.
-            unsafe {
-                command.pre_exec(|| {
-                    libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL);
-                    Ok(())
-                });
+            if let Some((read, write)) = audio_pipe.as_ref() {
+                let read = read.as_raw_fd();
+                let write = write.as_raw_fd();
+                // The decoder must not outlive a killed application, and the
+                // reader end belongs to this process: the child must not keep
+                // a copy, or the pipe would never report its end.
+                unsafe {
+                    command.pre_exec(move || {
+                        libc::dup2(write, 3);
+                        libc::close(read);
+                        libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL);
+                        Ok(())
+                    });
+                }
+            } else {
+                unsafe {
+                    command.pre_exec(|| {
+                        libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL);
+                        Ok(())
+                    });
+                }
             }
         }
-        let mut child = command.spawn().map_err(|error| {
-            let _ = std::fs::remove_file(&stderr_path);
-            pw_i18n::t_args(
-                "media.error.decoder_start",
-                &[("reason", &error.to_string())],
-            )
-        })?;
+        let mut child = match command.spawn() {
+            Ok(child) => child,
+            Err(error) => {
+                let _ = std::fs::remove_file(&stderr_path);
+                return Err(pw_i18n::t_args(
+                    "media.error.decoder_start",
+                    &[("reason", &error.to_string())],
+                ));
+            }
+        };
+        // The write end is the child's now (as descriptor 3); holding it
+        // here would keep the audio pipe open after the decoder exits.
+        let audio_read = audio_pipe.map(|(read, write)| {
+            drop(write);
+            read
+        });
         let stdout = child.stdout.take().ok_or_else(|| {
             let _ = child.kill();
             pw_i18n::t_args(
@@ -210,24 +366,43 @@ impl VideoPlayer {
                 &[("reason", "the decoder's output was not available")],
             )
         })?;
-        let (sender, frames) = sync_channel(QUEUE_FRAMES);
-        std::thread::spawn(move || pump_frames(stdout, frame_size, sender));
+        let frames = Arc::new(FrameSlot::new());
+        let reader_slot = Arc::clone(&frames);
+        std::thread::spawn(move || pump_frames(stdout, frame_size, header, reader_slot));
 
+        let audio = match audio_read {
+            None => None,
+            Some(read) => match AudioOut::start(read) {
+                Ok(Some(out)) => {
+                    out.set_muted(audio.unwrap_or(true));
+                    Some(out)
+                }
+                Ok(None) => None,
+                Err(reason) => {
+                    eprintln!("planeweaver: the presentation's sound: {reason}");
+                    None
+                }
+            },
+        };
         Ok(Self {
             child,
             frames,
-            revision,
             width,
             height,
+            rotation: degrees,
+            pending: VecDeque::new(),
             latest: None,
+            audio,
+            hold_seconds: None,
+            hold_correction: 0.0,
             stderr_path,
             finished: false,
         })
     }
 
-    /// The presentation revision this decoder belongs to.
-    pub(crate) fn revision(&self) -> u64 {
-        self.revision
+    /// The angle this decoder was started with.
+    pub(crate) fn rotation(&self) -> f32 {
+        self.rotation
     }
 
     /// The size every frame is packed at.
@@ -240,13 +415,111 @@ impl VideoPlayer {
         self.child.id()
     }
 
-    /// Drain what has arrived and report where the decoder is.
+    /// Mute or unmute the sound in place, without restarting anything.
+    pub(crate) fn set_muted(&mut self, muted: bool) {
+        if let Some(audio) = self.audio.as_ref() {
+            audio.set_muted(muted);
+        }
+    }
+
+    /// Where the sound is, if this window owns it.
+    fn sound_position(&self) -> Option<crate::gpui_shell::audio::SoundPosition> {
+        self.audio.as_ref().and_then(AudioOut::position)
+    }
+
+    /// How far the picture is ahead of the sound, in milliseconds, for the
+    /// frame about to be shown.
     ///
-    /// The newest frame wins: a window painting slower than the video skips
-    /// the frames in between instead of falling further behind.
+    /// Positive means the picture is early. It is measured against the
+    /// device's own reported position, minus the delay from the stream to
+    /// the speaker, so it is the offset a person in the room would hear and
+    /// see, not a difference between two counters.
+    pub(crate) fn sync_drift_ms(&mut self, frame: Option<&DecodedFrame>) -> Option<f64> {
+        let position = self.sound_position()?;
+        let pts = frame?.pts?;
+        // A stream that had to pad silence or drop sound is not where the
+        // file says it is, so its offset would be a guess dressed as a
+        // measurement. No number is reported for such a run.
+        let audio = self.audio.as_ref()?;
+        if audio.underflows() > 0 || audio.overflows() > 0 {
+            return None;
+        }
+        let heard = position.media_seconds
+            + Instant::now()
+                .saturating_duration_since(position.captured)
+                .as_secs_f64();
+        let drift = (pts - heard) * 1000.0;
+        // The picture waits on a model; the sound reports where it really is.
+        // Steer the wait by that error, slowly, so the two meet and stay met
+        // whatever the file's frame interval is.
+        self.hold_correction = (self.hold_correction + (drift / 1000.0) * 0.08).clamp(-0.5, 0.5);
+        Some(drift)
+    }
+
+    /// The two parts of the hold, for the trace: the ring's depth and the
+    /// stream's own reported delay, in seconds.
+    pub(crate) fn hold_parts(&self) -> (f64, f64) {
+        let queued = self
+            .audio
+            .as_ref()
+            .map(AudioOut::queued_seconds)
+            .unwrap_or(0.0);
+        let latency = self
+            .sound_position()
+            .map(|position| position.latency_seconds)
+            .unwrap_or(0.0);
+        (queued, latency)
+    }
+
+    /// The hold this decoder settled on, in seconds, as it is applied: the
+    /// smoothed model plus whatever the closed loop has added.
+    pub(crate) fn hold_seconds(&self) -> f64 {
+        (self.hold_seconds.unwrap_or(0.0) + self.hold_correction).clamp(0.0, MAX_HOLD.as_secs_f64())
+    }
+
+    /// Frames the device asked for and did not get, and frames dropped
+    /// because the ring was full. Both are zero in a run whose drift figure
+    /// can be trusted.
+    pub(crate) fn audio_trouble(&self) -> (u64, u64) {
+        match self.audio.as_ref() {
+            Some(audio) => (audio.underflows(), audio.overflows()),
+            None => (0, 0),
+        }
+    }
+
+    /// How long a frame is held back so it meets the sound.
+    ///
+    /// Two things stand between the samples the runner writes and the speaker
+    /// the room hears: the ring this window keeps, and the report from the
+    /// stream to the device. The picture waits for both, so it shows a moment
+    /// of the file when the sound for that moment is heard. The ring's depth
+    /// is smoothed because it wobbles by a few milliseconds per graph cycle,
+    /// and a picture that jumped with it would judder.
+    fn hold(&mut self) -> Duration {
+        let queued = self.audio.as_ref().map(AudioOut::queued_seconds);
+        let Some(position) = self.sound_position() else {
+            return Duration::ZERO;
+        };
+        if !position.latency_seconds.is_finite() {
+            return Duration::ZERO;
+        }
+        let queued = queued.unwrap_or(0.0);
+        let sample = queued + position.latency_seconds;
+        // One pole, about a fifth of a second of frames: slow enough that a
+        // graph cycle's wobble never reaches the picture, fast enough that a
+        // real change is followed.
+        self.hold_seconds = Some(match self.hold_seconds {
+            None => sample,
+            Some(previous) => previous + (sample - previous) * 0.15,
+        });
+        let seconds = self.hold_seconds.unwrap_or(sample) + self.hold_correction;
+        Duration::from_secs_f64(seconds.clamp(0.0, MAX_HOLD.as_secs_f64()))
+    }
+
+    /// Drain what has arrived and report where the decoder is.
     pub(crate) fn poll(&mut self) -> VideoState {
-        while let Ok(frame) = self.frames.try_recv() {
-            self.latest = Some(frame);
+        if let Some((arrived, frame)) = self.frames.take() {
+            self.pending.push_back((arrived, frame));
         }
         if self.finished {
             return VideoState::Ended;
@@ -276,7 +549,7 @@ impl VideoPlayer {
                     };
                     return VideoState::Failed(reason);
                 }
-                if self.latest.is_some() {
+                if self.latest.is_some() || !self.pending.is_empty() {
                     VideoState::Ended
                 } else {
                     self.finished = true;
@@ -288,8 +561,29 @@ impl VideoPlayer {
         }
     }
 
-    /// The newest complete frame, if one has not been drawn yet.
-    pub(crate) fn take_latest(&mut self) -> Option<Vec<u8>> {
+    /// Frames the window never saw because a newer one had arrived.
+    pub(crate) fn dropped_frames(&self) -> u64 {
+        self.frames.dropped.load(Ordering::Relaxed)
+    }
+
+    /// The newest frame that is old enough to be shown, if any.
+    ///
+    /// A window painting slower than the video skips the frames in between
+    /// instead of falling further behind: every frame that has come due is
+    /// dropped except the last.
+    pub(crate) fn take_due(&mut self) -> Option<DecodedFrame> {
+        let hold = self.hold();
+        let now = Instant::now();
+        let mut due = None;
+        while let Some((arrived, _)) = self.pending.front() {
+            if now.saturating_duration_since(*arrived) < hold {
+                break;
+            }
+            due = self.pending.pop_front().map(|(_, frame)| frame);
+        }
+        if due.is_some() {
+            self.latest = due;
+        }
         self.latest.take()
     }
 }
@@ -303,23 +597,48 @@ impl Drop for VideoPlayer {
 }
 
 /// Read whole frames from the decoder until it closes its output.
+///
+/// This never waits for the window: it keeps reading so the decoder is never
+/// blocked on a slow paint, and keeps the newest frame for the window to
+/// take.
 fn pump_frames(
     mut stdout: std::process::ChildStdout,
     frame_size: usize,
-    sender: SyncSender<Vec<u8>>,
+    header_bytes: usize,
+    slot: Arc<FrameSlot>,
 ) {
     let mut frame = vec![0u8; frame_size];
+    let mut header = [0u8; FRAME_HEADER_BYTES];
     loop {
-        match stdout.read_exact(&mut frame) {
-            Ok(()) => {
-                // A full queue blocks here, which is the backpressure the
-                // decoder needs to stay in step with the window.
-                if sender.send(frame.clone()).is_err() {
-                    return;
-                }
+        let pts = if header_bytes > 0 {
+            if stdout.read_exact(&mut header).is_err() {
+                return;
             }
-            Err(error) if error.kind() == std::io::ErrorKind::UnexpectedEof => return,
-            Err(_) => return,
+            if &header[0..4] != FRAME_MAGIC {
+                return;
+            }
+            Some(f64::from_le_bytes(
+                header[8..16].try_into().unwrap_or([0; 8]),
+            ))
+        } else {
+            None
+        };
+        match stdout.read_exact(&mut frame) {
+            Ok(()) => slot.put(
+                Instant::now(),
+                DecodedFrame {
+                    pts,
+                    bytes: frame.clone(),
+                },
+            ),
+            Err(error) if error.kind() == std::io::ErrorKind::UnexpectedEof => {
+                slot.closed.store(true, Ordering::Relaxed);
+                return;
+            }
+            Err(_) => {
+                slot.closed.store(true, Ordering::Relaxed);
+                return;
+            }
         }
     }
 }

@@ -25,6 +25,7 @@ impl App {
             published: self.players_revision,
             transient: self.transient_revision,
             presentation: self.presentation_revision,
+            sound: self.sound_revision,
         }
     }
 

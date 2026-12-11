@@ -223,16 +223,10 @@ struct PlayerView {
     /// Whether the cached image has a ping ring in it. The frame after the
     /// last ping expires must be drawn once more to erase it.
     rendered_pings: bool,
-    /// The presented picture and the revision it was decoded for. A new
-    /// presentation decodes once; the same one is drawn from this table,
-    /// animation frames included.
-    presented: Option<(u64, Option<Arc<RenderImage>>)>,
-    /// The running video decoder, when the presentation is a video.
-    video: Option<crate::gpui_shell::video::VideoPlayer>,
-    /// The newest decoded video frame, and the two before it so the atlas
-    /// tile is not freed while a scene may still name it.
-    video_image: Option<Arc<RenderImage>>,
-    video_recent: VecDeque<Arc<RenderImage>>,
+    /// The presentation this window is drawing, and the decoders it owns.
+    /// It is the same type the DM's preview draws, so the two windows cannot
+    /// disagree about the angle, the letterbox or the sound.
+    presentation: PresentationSurface,
     /// The players' window's own frame trace, when a run asked for one.
     trace: Option<PlayerTrace>,
     _observed: Subscription,
@@ -256,7 +250,7 @@ impl PlayerTrace {
         use std::io::Write as _;
         let _ = writeln!(
             out,
-            "frame,stamp,width,height,work_ms,interval_ms,present_ms,drawn"
+            "frame,stamp,width,height,work_ms,interval_ms,present_ms,drawn,drift_ms"
         );
         Some(Self {
             out,
@@ -269,11 +263,11 @@ impl PlayerTrace {
     fn row(
         &mut self,
         stamp: u64,
-        width: u32,
-        height: u32,
+        size: (u32, u32),
         work: Duration,
         present: Instant,
         drawn: bool,
+        drift: Option<f64>,
     ) {
         use std::io::Write as _;
         self.frames += 1;
@@ -282,17 +276,20 @@ impl PlayerTrace {
             .map(|previous| present.saturating_duration_since(previous));
         let _ = writeln!(
             self.out,
-            "{},{},{},{},{:.3},{},{:.3},{}",
+            "{},{},{},{},{:.3},{},{:.3},{},{}",
             self.frames,
             stamp,
-            width,
-            height,
+            size.0,
+            size.1,
             work.as_secs_f64() * 1000.0,
             interval
                 .map(|value| format!("{:.3}", value.as_secs_f64() * 1000.0))
                 .unwrap_or_else(|| "-1".to_string()),
             present.saturating_duration_since(self.start).as_secs_f64() * 1000.0,
             u8::from(drawn),
+            drift
+                .map(|value| format!("{value:.3}"))
+                .unwrap_or_else(|| "-".to_string()),
         );
         self.previous = Some(present);
     }
@@ -332,10 +329,7 @@ impl PlayerView {
             rendered: None,
             map_epoch,
             rendered_pings: false,
-            presented: None,
-            video: None,
-            video_image: None,
-            video_recent: VecDeque::new(),
+            presentation: PresentationSurface::default(),
             trace: PlayerTrace::from_env(),
             _observed: observed,
         }
@@ -343,30 +337,6 @@ impl PlayerView {
 }
 
 impl PlayerView {
-    /// Keep the newest frame, and at most two previous ones, dropping the
-    /// atlas tiles GPUI can no longer be drawing.
-    fn set_video_image(&mut self, image: Arc<RenderImage>, window: &mut Window) {
-        if let Some(previous) = self.video_image.replace(image) {
-            self.video_recent.push_back(previous);
-        }
-        while self.video_recent.len() > IMAGE_KEEP {
-            if let Some(old) = self.video_recent.pop_front() {
-                let _ = window.drop_image(old);
-            }
-        }
-    }
-
-    /// Kill the decoder and release its frames.
-    fn stop_video(&mut self, window: &mut Window) {
-        self.video = None;
-        if let Some(image) = self.video_image.take() {
-            let _ = window.drop_image(image);
-        }
-        while let Some(image) = self.video_recent.pop_front() {
-            let _ = window.drop_image(image);
-        }
-    }
-
     /// Put the decoder's sentence in the Media sheet and return to the map,
     /// so a file that cannot play is never a black projector.
     fn report_video_failure(&mut self, name: &str, reason: &str, cx: &mut Context<Self>) {
@@ -384,8 +354,8 @@ impl PlayerView {
 
 impl Drop for PlayerView {
     fn drop(&mut self) {
-        // Dropping the decoder kills its process; no window call is safe here.
-        self.video = None;
+        // Dropping the decoder kills its process; GPUI's own tiles go with
+        // the window, and no window call is safe here.
     }
 }
 
@@ -422,121 +392,61 @@ impl Render for PlayerView {
         // draws the cached frames, and GPUI advances a GIF's frames itself.
         let presentation = self.model.read(cx).app.presented_frame().cloned();
         if let Some(presentation) = presentation {
-            let revision = self.model.read(cx).app.presentation_revision();
-            if presentation.kind == pw_store::media::MediaKind::Video {
-                self.presented = None;
-                // A new presentation, or the window's size, starts a new
-                // decoder; the old process is killed before the new one
-                // exists, so two videos never overlap.
-                let same = self
-                    .video
-                    .as_ref()
-                    .is_some_and(|video| video.revision() == revision)
-                    && self
-                        .video
-                        .as_ref()
-                        .is_some_and(|video| video.dimensions() == (width, height));
-                if !same {
-                    self.stop_video(window);
-                    match crate::gpui_shell::video::VideoPlayer::start(
-                        &presentation.path,
-                        width,
-                        height,
-                        revision,
-                    ) {
-                        Ok(video) => self.video = Some(video),
-                        Err(reason) => {
-                            self.report_video_failure(&presentation.name, &reason, cx);
-                        }
-                    }
-                }
-                let mut ended = false;
-                let state = self.video.as_mut().map(|video| video.poll());
-                let frame = self.video.as_mut().and_then(|video| {
-                    let dimensions = video.dimensions();
-                    video.take_latest().map(|bytes| (bytes, dimensions))
-                });
-                match state {
-                    Some(crate::gpui_shell::video::VideoState::Running) | None => {}
-                    Some(crate::gpui_shell::video::VideoState::Ended) => ended = true,
-                    Some(crate::gpui_shell::video::VideoState::Failed(reason)) => {
-                        ended = true;
-                        let name = presentation.name.clone();
-                        self.stop_video(window);
-                        self.report_video_failure(&name, &reason, cx);
-                    }
-                }
-                if let Some((bytes, (frame_width, frame_height))) = frame {
-                    if let Some(buffer) = ImageBuffer::<ImageRgba<u8>, Vec<u8>>::from_raw(
-                        frame_width,
-                        frame_height,
-                        bytes,
-                    ) {
-                        let image = Arc::new(RenderImage::new(vec![Frame::new(buffer)]));
-                        self.set_video_image(image, window);
-                    }
-                }
-                let mut root = div().size_full().relative().bg(rgb(0x000000));
-                if let Some(image) = self.video_image.clone() {
+            let (revision, muted) = {
+                let app = &self.model.read(cx).app;
+                (app.presentation_revision(), app.presentation_muted())
+            };
+            // The players' window is the presentation's window: when it
+            // exists it owns the sound, and the DM's preview is silent.
+            let drawn = self.presentation.draw(
+                &presentation,
+                revision,
+                (width, height),
+                Sound {
+                    muted,
+                    with_audio: true,
+                },
+                window,
+            );
+            let mut root = div().size_full().relative().bg(rgb(0x000000));
+            let mut animated = false;
+            match drawn {
+                Drawn::Image {
+                    image,
+                    animated: more,
+                } => {
+                    animated = more;
                     root = root.child(
                         img(ImageSource::Render(image))
+                            .id("pw-player-presentation")
                             .object_fit(ObjectFit::Fill)
                             .size_full(),
                     );
                 }
-                if !ended && self.video.is_some() {
-                    window.request_animation_frame();
+                Drawn::Waiting { running } => animated = running,
+                Drawn::Failed(reason) => {
+                    let name = presentation.name.clone();
+                    self.presentation.release(window);
+                    self.report_video_failure(&name, &reason, cx);
                 }
-                if let Some(trace) = self.trace.as_mut() {
-                    trace.row(
-                        revision,
-                        width,
-                        height,
-                        started.elapsed(),
-                        Instant::now(),
-                        true,
-                    );
-                }
-                return root.into_any_element();
             }
-            self.stop_video(window);
-            if self.presented.as_ref().map(|(shown, _)| *shown) != Some(revision) {
-                let image = decode_presentation(&presentation.path, presentation.kind);
-                if image.is_none() {
-                    eprintln!(
-                        "planeweaver: the presented picture {} could not be decoded",
-                        presentation.path.display()
-                    );
-                }
-                self.presented = Some((revision, image));
-            }
-            let mut root = div().size_full().relative().bg(rgb(0x000000));
-            if let Some((_, Some(image))) = self.presented.as_ref() {
-                let frames = image.frame_count();
-                root = root.child(
-                    img(ImageSource::Render(image.clone()))
-                        .id("pw-player-presentation")
-                        .object_fit(ObjectFit::Contain)
-                        .size_full(),
-                );
-                if frames > 1 {
-                    window.request_animation_frame();
-                }
+            if animated {
+                window.request_animation_frame();
             }
             if let Some(trace) = self.trace.as_mut() {
+                let drift = self.presentation.drift_ms();
                 trace.row(
                     revision,
-                    width,
-                    height,
+                    (width, height),
                     started.elapsed(),
                     Instant::now(),
                     true,
+                    drift,
                 );
             }
             return root.into_any_element();
         }
-        self.presented = None;
-        self.stop_video(window);
+        self.presentation.release(window);
 
         let now = Instant::now();
         let pings = self.model.read(cx).app.pings(now);
@@ -623,11 +533,11 @@ impl Render for PlayerView {
         if let Some(trace) = self.trace.as_mut() {
             trace.row(
                 frame_key.published ^ frame_key.transient,
-                width,
-                height,
+                (width, height),
                 started.elapsed(),
                 Instant::now(),
                 drew,
+                self.presentation.drift_ms(),
             );
         }
 
@@ -648,139 +558,5 @@ impl Render for PlayerView {
         // No focus, no listeners, no chrome: the players' window takes no
         // keyboard and no pointer.
         root.into_any_element()
-    }
-}
-
-/// Decode a presented still or animated GIF into the BGRA frames GPUI draws.
-///
-/// A GIF keeps its frame delays, so gpui's image element animates it at the
-/// pace the file asks for; a still is one frame. The bytes are swapped to
-/// BGRA because that is the order the atlas expects, exactly as the map
-/// library's previews are.
-pub(crate) fn decode_presentation(
-    path: &std::path::Path,
-    kind: pw_store::media::MediaKind,
-) -> Option<Arc<RenderImage>> {
-    use pw_store::media::MediaKind;
-
-    /// Swap an animation's frames to BGRA, keeping their own delays.
-    fn animation_frames(
-        frames: impl Iterator<Item = image::ImageResult<image::Frame>>,
-    ) -> Option<Arc<RenderImage>> {
-        let frames = frames
-            .flatten()
-            .map(|mut frame| {
-                for pixel in frame.buffer_mut().pixels_mut() {
-                    let [red, green, blue, alpha] = pixel.0;
-                    pixel.0 = [blue, green, red, alpha];
-                }
-                frame
-            })
-            .collect::<Vec<_>>();
-        (!frames.is_empty()).then(|| Arc::new(RenderImage::new(frames)))
-    }
-
-    if kind == MediaKind::Animation {
-        let file = std::fs::File::open(path).ok()?;
-        let decoder = image::codecs::gif::GifDecoder::new(std::io::BufReader::new(file)).ok()?;
-        return animation_frames(image::AnimationDecoder::into_frames(decoder));
-    }
-    // A WebP may animate, and an animated one is imported unchanged like a
-    // GIF. The scan cannot tell without decoding, so the presentation asks
-    // the decoder; a still WebP falls through to the single-frame path.
-    if path
-        .extension()
-        .is_some_and(|extension| extension.eq_ignore_ascii_case("webp"))
-    {
-        let file = std::fs::File::open(path).ok()?;
-        if let Ok(decoder) = image::codecs::webp::WebPDecoder::new(std::io::BufReader::new(file)) {
-            if decoder.has_animation() {
-                return animation_frames(image::AnimationDecoder::into_frames(decoder));
-            }
-        }
-    }
-    let image = image::open(path).ok()?.to_rgba8();
-    let (width, height) = image.dimensions();
-    let mut bgra = image.into_raw();
-    for pixel in bgra.as_chunks_mut::<4>().0 {
-        pixel.swap(0, 2);
-    }
-    let buffer = ImageBuffer::<ImageRgba<u8>, Vec<u8>>::from_raw(width, height, bgra)?;
-    Some(Arc::new(RenderImage::new(vec![Frame::new(buffer)])))
-}
-
-#[cfg(test)]
-mod presentation_tests {
-    use super::decode_presentation;
-    use pw_store::media::MediaKind;
-    use std::path::PathBuf;
-
-    /// A directory that cleans itself up.
-    struct TempDir(PathBuf);
-
-    impl TempDir {
-        fn new(name: &str) -> Self {
-            let path = std::env::temp_dir().join(format!(
-                "planeweaver-presentation-{}-{name}",
-                std::process::id()
-            ));
-            let _ = std::fs::remove_dir_all(&path);
-            std::fs::create_dir_all(&path).unwrap();
-            Self(path)
-        }
-    }
-
-    impl Drop for TempDir {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
-
-    #[test]
-    fn an_animated_gif_keeps_its_frames_and_a_still_is_one_frame() {
-        let directory = TempDir::new("frames");
-        let gif = directory.0.join("trap.gif");
-        let file = std::fs::File::create(&gif).unwrap();
-        let mut encoder = image::codecs::gif::GifEncoder::new(file);
-        for index in 0..3 {
-            let image = image::RgbaImage::from_pixel(6, 4, image::Rgba([index * 40, 20, 200, 255]));
-            encoder
-                .encode_frame(image::Frame::from_parts(
-                    image,
-                    0,
-                    0,
-                    image::Delay::from_numer_denom_ms(80, 1),
-                ))
-                .unwrap();
-        }
-        drop(encoder);
-        let frames = decode_presentation(&gif, MediaKind::Animation).expect("the gif");
-        assert_eq!(frames.frame_count(), 3, "the animation is not flattened");
-        assert!(
-            std::time::Duration::from(frames.delay(0)).as_millis() >= 70,
-            "the frame's own delay survives"
-        );
-
-        let still = directory.0.join("altar.png");
-        image::RgbaImage::from_pixel(2, 2, image::Rgba([200, 10, 30, 255]))
-            .save(&still)
-            .unwrap();
-        let frames = decode_presentation(&still, MediaKind::Image).expect("the still");
-        assert_eq!(frames.frame_count(), 1);
-        let pixel = &frames.as_bytes(0).unwrap()[0..4];
-        assert_eq!(
-            pixel,
-            &[30, 10, 200, 255],
-            "a still arrives in the BGRA order the atlas expects"
-        );
-    }
-
-    #[test]
-    fn a_file_that_is_not_a_picture_is_none() {
-        let directory = TempDir::new("broken");
-        let broken = directory.0.join("broken.png");
-        std::fs::write(&broken, b"not a picture").unwrap();
-        assert!(decode_presentation(&broken, MediaKind::Image).is_none());
-        assert!(decode_presentation(&broken, MediaKind::Animation).is_none());
     }
 }

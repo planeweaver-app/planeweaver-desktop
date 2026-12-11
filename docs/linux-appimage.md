@@ -116,19 +116,23 @@ Deliberately **not** bundled:
 
 The players' window plays video by starting `planeweaver-ffmpeg`, a separate
 process linked statically against a deliberately trimmed FFmpeg 7.1.1
-(LGPL 2.1, no GPL components, H.264/HEVC/VP8/VP9, MP4/MOV and Matroska/WebM,
-no audio). It is not linked into the application and it is not on `PATH`; the
-`AppRun` exports its absolute AppDir path as `PLANEWEAVER_FFMPEG`. The
-players' window stays silent even when the file has an audio track.
+(LGPL 2.1, no GPL components; H.264/HEVC/VP8/VP9 with AAC/Opus/Vorbis/MP3;
+MP4/MOV and Matroska/WebM). It is not linked into the application and it is
+not on `PATH`; the `AppRun` exports its absolute AppDir path as
+`PLANEWEAVER_FFMPEG`. A presented video's sound is decoded there as well and
+played by the application through PipeWire, which the package already links
+for capture, so the sound adds no library to this bundle.
 
 The build is `tools/dev/build-ffmpeg.sh`; it downloads the pinned source
 archive, verifies its sha256, builds the libraries and writes the runner,
 `COPYING.LGPLv2.1` and `SOURCE.txt`. `appimage-release.sh` calls it before
 repacking, so a release built from a clean checkout carries all four.
 
-The decoder adds 987,136 bytes to this AppImage (28,744,184 bytes with it,
-27,757,048 without it, same application code). `docs/media-video.md` has the
-measurements, coverage and gaps.
+The AppImage measures **28,862,968 bytes** with this decoder. The same tree
+with the previous, picture-only decoder gives **28,568,056 bytes**, so the
+sound costs **294,912 bytes (0.28 MiB)** in the bundle, and with no decoder at
+all **27,580,920 bytes**. `docs/media.md` has the measurements, the coverage
+and the gaps.
 
 The cast sender is an ordinary host binary that shares the AppImage's glibc
 floor; it does not bring its own loader. `AppRun` exports the AppImage's

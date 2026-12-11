@@ -176,7 +176,9 @@ impl DmView {
             match viewer.kind {
                 MediaKind::Video => {
                     let play = self.media_play.as_mut().expect("just created");
-                    match VideoPlayer::start(&viewer.path, width, height, viewer.generation) {
+                    // The viewer never turns the picture and never makes a
+                    // sound: those belong to a presentation.
+                    match VideoPlayer::start(&viewer.path, width, height, 0.0, None) {
                         Ok(video) => play.video = Some(video),
                         Err(reason) => {
                             play.error = Some(pw_i18n::t_args(
@@ -188,7 +190,7 @@ impl DmView {
                     }
                 }
                 MediaKind::Image | MediaKind::Animation => {
-                    let image = decode_presentation(&viewer.path, viewer.kind);
+                    let image = decode_presentation(&viewer.path, viewer.kind, (0, 0), 0.0);
                     let play = self.media_play.as_mut().expect("just created");
                     if image.is_none() {
                         play.error = Some(pw_i18n::t_args(
@@ -223,11 +225,11 @@ impl DmView {
                     }
                 }
                 let dimensions = video.dimensions();
-                if let Some(bytes) = video.take_latest() {
+                if let Some(decoded) = video.take_due() {
                     frame = ImageBuffer::<ImageRgba<u8>, Vec<u8>>::from_raw(
                         dimensions.0,
                         dimensions.1,
-                        bytes,
+                        decoded.bytes,
                     )
                     .map(|buffer| Arc::new(RenderImage::new(vec![Frame::new(buffer)])));
                 }

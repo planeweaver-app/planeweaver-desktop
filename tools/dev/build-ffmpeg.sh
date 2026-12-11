@@ -132,8 +132,9 @@ fi
 mkdir -p "$build_subdir"
 cd "$build_subdir"
 # The exact build: only the file protocol, MP4/MOV and Matroska/WebM
-# demuxers, H.264/HEVC/VP8/VP9 decoders and their parsers, and swscale.
-# No encoders, no audio, no filters, no network, no GPL components.
+# demuxers; H.264/HEVC/VP8/VP9 for the picture and AAC/Opus/Vorbis/MP3 for the
+# sound; their parsers; swscale for the picture and swresample for the sound.
+# No encoders, no filters, no network, no GPL components.
 "$source_dir/configure" \
     --prefix="$vendor/install-$target" \
     --disable-everything \
@@ -147,10 +148,10 @@ cd "$build_subdir"
     --disable-programs \
     --enable-protocol=file \
     --enable-demuxer=mov,matroska \
-    --enable-decoder=h264,hevc,vp8,vp9 \
-    --enable-parser=h264,hevc,vp8,vp9 \
+    --enable-decoder=h264,hevc,vp8,vp9,aac,opus,vorbis,mp3 \
+    --enable-parser=h264,hevc,vp8,vp9,aac,mpegaudio,vorbis \
     --enable-bsf=vp9_superframe \
-    --enable-swscale --disable-avfilter \
+    --enable-swscale --enable-swresample --disable-avfilter \
     "${configure_target[@]}" \
     > configure.log 2>&1 || {
         tail -20 configure.log >&2
@@ -165,6 +166,7 @@ make -j"${CARGO_BUILD_JOBS:-4}" > build.log 2>&1 || {
     -o "$decoder" "$root/packaging/ffmpeg-runner.c" \
     "$build_subdir/libavformat/libavformat.a" \
     "$build_subdir/libavcodec/libavcodec.a" \
+    "$build_subdir/libswresample/libswresample.a" \
     "$build_subdir/libswscale/libswscale.a" \
     "$build_subdir/libavutil/libavutil.a" \
     "${link_libs[@]}"
@@ -180,16 +182,17 @@ This is Planeweaver's trimmed decoder, built from the official source:
   $tarball_url
   sha256 $tarball_sha256
 
-Configure line (no GPL components, no encoders, no audio, no network):
+Configure line (no GPL components, no encoders, no filters, no network):
 
   --disable-everything --disable-autodetect --disable-network
   --disable-doc --disable-htmlpages --disable-manpages --disable-podpages
   --disable-txtpages --disable-debug --disable-shared --enable-static
   --enable-small --disable-x86asm --disable-programs
   --enable-protocol=file --enable-demuxer=mov,matroska
-  --enable-decoder=h264,hevc,vp8,vp9
-  --enable-parser=h264,hevc,vp8,vp9 --enable-bsf=vp9_superframe
-  --enable-swscale --disable-avfilter
+  --enable-decoder=h264,hevc,vp8,vp9,aac,opus,vorbis,mp3
+  --enable-parser=h264,hevc,vp8,vp9,aac,mpegaudio,vorbis
+  --enable-bsf=vp9_superframe
+  --enable-swscale --enable-swresample --disable-avfilter
 
 The decoder front end is Planeweaver's own source:
 

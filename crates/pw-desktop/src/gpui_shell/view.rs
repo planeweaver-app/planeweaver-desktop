@@ -50,6 +50,17 @@ pub(crate) struct DmView {
         HashMap<(std::path::PathBuf, u64, Option<std::time::SystemTime>), Option<Arc<RenderImage>>>,
     /// The app's own viewer state, when an item is open in this window.
     pub(crate) media_play: Option<crate::gpui_shell::media_view::MediaPlay>,
+    /// The presentation the DM's own preview is drawing. The players' window
+    /// has its own, and both use one type so they cannot disagree about the
+    /// angle, the letterbox or the sound.
+    pub(crate) presentation: PresentationSurface,
+    /// Whether the preview's decoder asked for another frame on the last
+    /// draw, which is how a video keeps presenting while it plays.
+    pub(crate) presentation_animating: bool,
+    /// A presentation the DM's preview could not draw: the item's name and
+    /// the sentence, for the Media sheet. It is taken by the render, which
+    /// is where the model can be changed.
+    pub(crate) presentation_error: Option<(String, String)>,
     /// Campaign icons decoded once, keyed by their file path and the file's
     /// modification time. A replaced icon is decoded again; a file that will
     /// not decode is `None`, so the fallback is not retried every frame.
@@ -84,6 +95,11 @@ pub(crate) struct DmView {
     /// The Media tab's and panel's two fields.
     pub(crate) media_folder_input: Entity<InputState>,
     pub(crate) media_move_input: Entity<InputState>,
+    /// The presentation's free angle, beside the four quarter turns.
+    pub(crate) media_rotation_input: Entity<InputState>,
+    /// The presentation revision the angle field was last filled for, so a
+    /// chip press refills it and typing is not overwritten.
+    pub(crate) media_rotation_shown: Option<u64>,
     /// Whether each Media field was showing on the last frame.
     pub(crate) media_folder_shown: bool,
     pub(crate) media_move_shown: bool,
@@ -359,6 +375,9 @@ impl DmView {
         let media_move_input = cx.new(|cx| {
             InputState::new(window, cx)
                 .placeholder(pw_i18n::t("home.media.folder.path_placeholder"))
+        });
+        let media_rotation_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(pw_i18n::t("media.present.rotate.placeholder"))
         });
         let character_field_input = cx.new(|cx| InputState::new(window, cx));
         let character_amount_input = cx.new(|cx| InputState::new(window, cx).placeholder("0"));
@@ -778,6 +797,24 @@ impl DmView {
                 _ => {}
             },
         ));
+        let rotation_model = model.clone();
+        subs.push(cx.subscribe(
+            &media_rotation_input,
+            move |_this, state, event: &InputEvent, cx| {
+                if !matches!(event, InputEvent::Change | InputEvent::PressEnter { .. }) {
+                    return;
+                }
+                let text = state.read(cx).value().to_string();
+                let Ok(degrees) = text.trim().trim_end_matches('°').trim().parse::<f32>() else {
+                    return;
+                };
+                rotation_model.update(cx, |model, cx| {
+                    if model.app.rotate_presentation(degrees) {
+                        cx.notify();
+                    }
+                });
+            },
+        ));
         let observed = cx.observe(&model, |_, _, cx| cx.notify());
         let map_epoch = model.read(cx).map_epoch;
         let renderer = Renderer::new(device, queue, wgpu::TextureFormat::Rgba8Unorm)
@@ -810,6 +847,9 @@ impl DmView {
             home_thumbs: HashMap::new(),
             media_thumbs: HashMap::new(),
             media_play: None,
+            presentation: PresentationSurface::default(),
+            presentation_animating: false,
+            presentation_error: None,
             campaign_icons: HashMap::new(),
             campaign_icon_presets: HashMap::new(),
             home_campaign_name_input,
@@ -822,6 +862,8 @@ impl DmView {
             note_move_input,
             media_folder_input,
             media_move_input,
+            media_rotation_input,
+            media_rotation_shown: None,
             note_folder_shown: false,
             media_folder_shown: false,
             media_move_shown: false,
@@ -1120,6 +1162,36 @@ impl DmView {
             // reopening it fills them from the selection.
             self.property_token = None;
         }
+        // The presentation's angle field follows the picture, not the other
+        // way round: a quarter-turn chip, a reset or a new item refills it,
+        // and typing into it is what moves the picture.
+        if panel == Some(Panel::Media) {
+            let shown = {
+                let app = &self.model.read(cx).app;
+                app.presenting().map(|presentation| {
+                    (app.presentation_revision(), presentation.rotation_degrees())
+                })
+            };
+            let should_sync = match &shown {
+                Some((revision, _)) => self.media_rotation_shown != Some(*revision),
+                None => true,
+            };
+            if let Some((revision, angle)) = shown {
+                if should_sync {
+                    self.set_input_value(
+                        &self.media_rotation_input.clone(),
+                        &angle_text(angle),
+                        window,
+                        cx,
+                    );
+                }
+                self.media_rotation_shown = Some(revision);
+            } else {
+                self.media_rotation_shown = None;
+            }
+        } else {
+            self.media_rotation_shown = None;
+        }
     }
 
     /// Focus the Notes panel's open field once per opening, and give the
@@ -1272,9 +1344,56 @@ impl DmView {
         width: u32,
         height: u32,
         accent: TokenColor,
+        window: &mut Window,
     ) -> Option<FrameTiming> {
         let started = Instant::now();
         let preview = model.app.player_view;
+        // The DM's own preview draws what the players' window draws. When
+        // something is being presented that is the presentation, not the
+        // map, so turning it shows the same angle in both windows.
+        if preview {
+            if let Some(presentation) = model.app.presented_frame().cloned() {
+                let revision = model.app.presentation_revision();
+                let muted = model.app.presentation_muted();
+                // The players' window owns the sound when it exists; the
+                // preview owns it only when it is the only presenting
+                // surface, because both are on this one machine.
+                let with_audio = !model.app.player_window;
+                let drawn = self.presentation.draw(
+                    &presentation,
+                    revision,
+                    (width, height),
+                    Sound { muted, with_audio },
+                    window,
+                );
+                self.presentation_animating = false;
+                let image = match drawn {
+                    Drawn::Image { image, animated } => {
+                        self.presentation_animating = animated;
+                        Some(image)
+                    }
+                    Drawn::Waiting { running } => {
+                        self.presentation_animating = running;
+                        None
+                    }
+                    Drawn::Failed(reason) => {
+                        self.presentation.release(window);
+                        self.presentation_error = Some((presentation.name.clone(), reason));
+                        None
+                    }
+                };
+                return Some(FrameTiming {
+                    image: image.unwrap_or_else(|| black_frame(width, height)),
+                    build: started.elapsed(),
+                    readback: Duration::ZERO,
+                    swizzle: Duration::ZERO,
+                    total: started.elapsed(),
+                    cost: FrameCost::default(),
+                });
+            }
+            self.presentation.release(window);
+            self.presentation_animating = false;
+        }
         let (projection, source) = if preview {
             let camera = model.app.player_camera(width as f32, height as f32);
             (

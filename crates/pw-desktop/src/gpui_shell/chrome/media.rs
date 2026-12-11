@@ -6,6 +6,7 @@
 //! the map until the DM comes back. Closing the sheet stops the presentation,
 //! which is why the way back is also in the sheet's own foot.
 
+use super::panel::*;
 use super::*;
 
 use pw_store::media::{MediaEntry, MediaKind};
@@ -107,15 +108,16 @@ impl DmView {
             if let Some(error) = &error {
                 body = body.child(panel_status(StatusTone::Error, error.clone(), cx));
             }
-            if video_pending {
-                body = body.child(panel_hint(pw_i18n::t("media.video.silent"), cx));
+            if video_pending && presenting.is_none() {
+                let key = if crate::gpui_shell::audio::AudioOut::available() {
+                    "media.video.sound_hint"
+                } else {
+                    "media.video.silent_platform"
+                };
+                body = body.child(panel_hint(pw_i18n::t(key), cx));
             }
             if let Some(shown) = &presenting {
-                body = body.child(panel_status(
-                    StatusTone::Success,
-                    pw_i18n::t_args("media.present.status", &[("name", &shown.name)]),
-                    cx,
-                ));
+                body = body.child(self.media_presentation(shown, model, cx));
             }
             // The item's own actions stay above the list, so Delete and Open
             // are reachable at 1000 × 620 without scrolling the sheet.
@@ -223,6 +225,152 @@ impl DmView {
             pw_i18n::t("panel.media.title"),
             body,
             footer,
+            cx,
+        )
+    }
+
+    /// The presented item, and the two controls that change how the players
+    /// see it.
+    ///
+    /// The angle and the sound are the presentation's, not the file's: they
+    /// are view state that `stop` throws away, and the media on disk is never
+    /// touched. Both are drawn here, beside the row that shows the item, so
+    /// a DM setting the angle does not have to hunt for the control.
+    fn media_presentation(
+        &self,
+        shown: &crate::Presentation,
+        model: &Entity<Model>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let angle = shown.rotation_degrees();
+        let status = panel_status(
+            StatusTone::Success,
+            pw_i18n::t_args("media.present.status", &[("name", &shown.name)]),
+            cx,
+        );
+
+        let mut turns = div().flex().gap(px(4.0));
+        for (index, degrees) in [0.0_f32, 90.0, 180.0, 270.0].into_iter().enumerate() {
+            let picked = (angle - degrees).abs() < 0.5;
+            let turn_model = model.clone();
+            let rotation_input = self.media_rotation_input.clone();
+            let mut button = Button::new(("pw-media-turn", index))
+                .h(px(30.0))
+                .flex_1()
+                .label(format!("{degrees:.0}°"))
+                .tooltip(pw_i18n::t_args(
+                    "media.present.rotate.quarter.tooltip",
+                    &[("degrees", &format!("{degrees:.0}"))],
+                ))
+                .accessibility_label(pw_i18n::t_args(
+                    "media.present.rotate.quarter",
+                    &[("degrees", &format!("{degrees:.0}"))],
+                ))
+                .on_click(move |_, window, cx| {
+                    rotation_input.update(cx, |state, cx| {
+                        state.set_value(format!("{degrees:.0}"), window, cx)
+                    });
+                    turn_model.update(cx, |model, cx| {
+                        model.app.rotate_presentation(degrees);
+                        cx.notify();
+                    });
+                });
+            button = if picked {
+                button.primary()
+            } else {
+                button.ghost()
+            };
+            turns = turns.child(button);
+        }
+
+        let reset_model = model.clone();
+        let reset_input = self.media_rotation_input.clone();
+        let reset = Button::new("pw-media-turn-reset")
+            .ghost()
+            .h(px(30.0))
+            .icon(
+                Icon::default()
+                    .path("icons/rotate-ccw.svg")
+                    .w(px(14.0))
+                    .h(px(14.0)),
+            )
+            .label(pw_i18n::t("media.present.rotate.reset"))
+            .tooltip(pw_i18n::t("media.present.rotate.reset.tooltip"))
+            .accessibility_label(pw_i18n::t("media.present.rotate.reset"))
+            .on_click(move |_, window, cx| {
+                reset_input.update(cx, |state, cx| state.set_value("0", window, cx));
+                reset_model.update(cx, |model, cx| {
+                    model.app.reset_presentation_rotation();
+                    cx.notify();
+                });
+            });
+
+        let free = div()
+            .flex()
+            .items_center()
+            .gap(px(6.0))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(Input::new(&self.media_rotation_input).into_any_element()),
+            )
+            .child(reset);
+
+        let mut controls = div()
+            .flex()
+            .flex_col()
+            .gap(px(PANEL_SECTION_GAP))
+            .child(panel_field(
+                pw_i18n::t("media.present.rotate"),
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.0))
+                    .child(turns)
+                    .child(free)
+                    .into_any_element(),
+                Some(pw_i18n::t("media.present.rotate.hint").to_string()),
+                cx,
+            ));
+
+        if shown.kind == MediaKind::Video {
+            let muted = model.read(cx).app.presentation_muted();
+            let available = crate::gpui_shell::audio::AudioOut::available();
+            let sound_model = model.clone();
+            let sound = Checkbox::new("pw-media-sound")
+                .label(pw_i18n::t("media.present.sound"))
+                .checked(!muted)
+                .disabled(!available)
+                .on_change(move |checked, _, cx| {
+                    let checked = *checked;
+                    sound_model.update(cx, |model, cx| {
+                        model.app.set_presentation_muted(!checked);
+                        cx.notify();
+                    });
+                });
+            let hint = if available {
+                pw_i18n::t("media.present.sound.hint").to_string()
+            } else {
+                pw_i18n::t("media.video.silent_platform").to_string()
+            };
+            controls = controls.child(panel_field(
+                pw_i18n::t("media.present.sound.title"),
+                sound.into_any_element(),
+                Some(hint),
+                cx,
+            ));
+        }
+
+        panel_section(
+            pw_i18n::t("media.section.presentation"),
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(PANEL_SECTION_GAP))
+                .child(status)
+                .child(controls)
+                .into_any_element(),
             cx,
         )
     }
@@ -714,6 +862,14 @@ impl DmView {
             )
             .into_any_element()
     }
+}
+
+/// The presentation's angle as the field shows it: degrees, with a decimal
+/// only when the angle has one. A quarter turn reads `90`, not `90.0`, so a
+/// DM can tell the detent from a free angle at a glance.
+pub(crate) fn angle_text(degrees: f32) -> String {
+    let text = format!("{degrees:.1}");
+    text.trim_end_matches('0').trim_end_matches('.').to_string()
 }
 
 /// The one-word kind a media row carries.

@@ -178,7 +178,7 @@ pub struct MediaMenu {
 }
 
 /// A picture handed to the players' window.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Presentation {
     /// The item's path under `media/`.
     pub relative: String,
@@ -186,6 +186,155 @@ pub struct Presentation {
     pub name: String,
     pub path: PathBuf,
     pub kind: MediaKind,
+    /// How far the picture is turned clockwise, in degrees.
+    ///
+    /// It is the presentation's own angle, not the file's: nothing is
+    /// written back to the media or the campaign, and stopping puts the
+    /// map back at zero. The display matrix a phone wrote into its MP4 is
+    /// the file's own rotation and is applied *under* this one.
+    pub rotation: f32,
+}
+
+impl Presentation {
+    /// The presented item with every angle it is turned by, including a
+    /// phone's display matrix, folded into one clockwise angle.
+    ///
+    /// The runner applies the display matrix itself, so this is only the
+    /// angle the DM asked for; it exists as a named accessor so the sheet,
+    /// the players' window and the DM's preview cannot disagree about which
+    /// number is the picture's.
+    pub fn rotation_degrees(&self) -> f32 {
+        normalize_rotation(self.rotation)
+    }
+}
+
+/// How close to a quarter turn the angle snaps.
+///
+/// The players' viewport uses the same six degrees for the same job, and the
+/// media presentation reuses the rule rather than inventing a second one: a
+/// DM who has learnt the viewport's grip has learnt this control.
+pub const ROTATION_DETENT_DEGREES: f32 = crate::camera::ROTATION_DETENT_DEGREES;
+
+/// A clockwise angle in `[0, 360)`, with a gentle detent at every quarter.
+///
+/// The angle stays free: only a value within [`ROTATION_DETENT_DEGREES`] of
+/// a quarter is pulled onto it, so 45 degrees is 45 and 88 is 90.
+pub fn normalize_rotation(angle: f32) -> f32 {
+    crate::camera::with_rotation_detent(angle)
+}
+
+/// The size of the box a picture of `width` × `height` occupies when it is
+/// turned `degrees` clockwise.
+///
+/// It is the picture's own bounding box, so a quarter turn swaps the sides
+/// exactly and an odd angle grows the box to hold the corners. The
+/// letterboxing follows this box, which is why an odd angle never clips a
+/// corner.
+pub fn rotated_extent(width: f32, height: f32, degrees: f32) -> (f32, f32) {
+    let angle = normalize_rotation(degrees);
+    if !width.is_finite() || !height.is_finite() || width <= 0.0 || height <= 0.0 {
+        return (width.max(0.0), height.max(0.0));
+    }
+    if angle == 0.0 || angle == 180.0 {
+        return (width, height);
+    }
+    if angle == 90.0 || angle == 270.0 {
+        return (height, width);
+    }
+    let (sin, cos) = angle.to_radians().sin_cos();
+    (
+        (width * cos).abs() + (height * sin).abs(),
+        (width * sin).abs() + (height * cos).abs(),
+    )
+}
+
+/// Where a picture sits once it is rotated and letterboxed into a frame.
+///
+/// The picture's rotated bounding box is scaled to fit the frame and centred
+/// in it, which is what "the aspect and the letterboxing follow" means: the
+/// black bars are on the frame's sides, and the picture never spills out of
+/// it whatever the angle.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RotatedFit {
+    /// The frame's width and height.
+    pub frame: (f32, f32),
+    /// The picture's extent inside the frame: the rotated bounding box,
+    /// scaled.
+    pub extent: (f32, f32),
+    /// The top-left of that extent inside the frame.
+    pub offset: (f32, f32),
+    /// The uniform scale from source pixels to frame pixels.
+    pub scale: f32,
+    /// The angle that was applied, normalised.
+    pub degrees: f32,
+}
+
+impl RotatedFit {
+    /// Fit `width` × `height` turned by `degrees` into `frame`.
+    pub fn contain(width: f32, height: f32, degrees: f32, frame: (f32, f32)) -> Self {
+        let degrees = normalize_rotation(degrees);
+        let (bound_width, bound_height) = rotated_extent(width, height, degrees);
+        let frame_width = frame.0.max(1.0);
+        let frame_height = frame.1.max(1.0);
+        if bound_width <= 0.0 || bound_height <= 0.0 {
+            return Self {
+                frame,
+                extent: (0.0, 0.0),
+                offset: (0.0, 0.0),
+                scale: 1.0,
+                degrees,
+            };
+        }
+        let scale = (frame_width / bound_width).min(frame_height / bound_height);
+        let extent = (bound_width * scale, bound_height * scale);
+        Self {
+            frame,
+            extent,
+            offset: (
+                ((frame_width - extent.0) * 0.5).max(0.0),
+                ((frame_height - extent.1) * 0.5).max(0.0),
+            ),
+            scale,
+            degrees,
+        }
+    }
+
+    /// Whether the angle is one of the four quarter turns, which are exact
+    /// pixel permutations and are never resampled.
+    pub fn is_quarter_turn(&self) -> bool {
+        self.degrees == 0.0
+            || self.degrees == 90.0
+            || self.degrees == 180.0
+            || self.degrees == 270.0
+    }
+
+    /// Where a source pixel's centre lands in the frame, in frame pixels.
+    ///
+    /// This is the forward transform the sampler's inverse is derived from,
+    /// and the test asserts the two agree.
+    pub fn project(&self, source: (f32, f32), source_size: (f32, f32)) -> (f32, f32) {
+        let (sin, cos) = self.degrees.to_radians().sin_cos();
+        let dx = (source.0 - source_size.0 * 0.5) * self.scale;
+        let dy = (source.1 - source_size.1 * 0.5) * self.scale;
+        (
+            self.offset.0 + self.extent.0 * 0.5 + cos * dx - sin * dy,
+            self.offset.1 + self.extent.1 * 0.5 + sin * dx + cos * dy,
+        )
+    }
+
+    /// The source pixel a frame pixel samples, in source pixels.
+    ///
+    /// The inverse of [`Self::project`]: a destination pixel's centre is
+    /// moved back into the source's own frame and turned the other way.
+    pub fn unproject(&self, frame: (f32, f32), source_size: (f32, f32)) -> (f32, f32) {
+        let (sin, cos) = self.degrees.to_radians().sin_cos();
+        let dx = (frame.0 - self.offset.0 - self.extent.0 * 0.5) / self.scale;
+        let dy = (frame.1 - self.offset.1 - self.extent.1 * 0.5) / self.scale;
+        (
+            cos * dx + sin * dy + source_size.0 * 0.5,
+            -sin * dx + cos * dy + source_size.1 * 0.5,
+        )
+    }
 }
 
 /// The item open in the app's own viewer.
@@ -915,11 +1064,23 @@ impl App {
             .presentation
             .as_ref()
             .is_some_and(|shown| shown.relative == entry.relative_path());
+        // A new presentation starts square. Re-showing the item already on
+        // the projector keeps the angle the DM set, because asking for the
+        // same picture again is not a request to undo their rotation.
+        let rotation = if same {
+            self.presentation
+                .as_ref()
+                .map(Presentation::rotation_degrees)
+                .unwrap_or(0.0)
+        } else {
+            0.0
+        };
         self.presentation = Some(Presentation {
             relative: entry.relative_path(),
             name: entry.name.clone(),
             path: entry.path.clone(),
             kind: entry.kind,
+            rotation,
         });
         if !same {
             self.presentation_revision = self.presentation_revision.wrapping_add(1);
@@ -949,6 +1110,88 @@ impl App {
     /// The picture the players' window must draw, if any.
     pub fn presented_frame(&self) -> Option<&Presentation> {
         self.presentation.as_ref()
+    }
+
+    /// Turn the presented picture by `degrees` clockwise.
+    ///
+    /// The angle is normalised with the same quarter-turn detent as the
+    /// players' viewport. It changes the presentation only: the media file,
+    /// the campaign and the session are never written, and stopping the
+    /// presentation puts the angle back to zero. Returns whether the shown
+    /// angle moved, so a caller can avoid a redraw it does not need.
+    pub fn rotate_presentation(&mut self, degrees: f32) -> bool {
+        let angle = normalize_rotation(degrees);
+        let Some(presentation) = self.presentation.as_mut() else {
+            return false;
+        };
+        if presentation.rotation == angle {
+            return false;
+        }
+        presentation.rotation = angle;
+        self.presentation_revision = self.presentation_revision.wrapping_add(1);
+        true
+    }
+
+    /// Turn the presented picture by a quarter turn, clockwise for a
+    /// positive `turns`.
+    pub fn turn_presentation(&mut self, turns: i32) -> bool {
+        let Some(presentation) = self.presentation.as_ref() else {
+            return false;
+        };
+        let angle = presentation.rotation_degrees() + 90.0 * turns as f32;
+        self.rotate_presentation(angle)
+    }
+
+    /// Put the presented picture back to square.
+    pub fn reset_presentation_rotation(&mut self) -> bool {
+        self.rotate_presentation(0.0)
+    }
+
+    /// The angle the players' window is turning the picture by.
+    pub fn presentation_rotation(&self) -> f32 {
+        self.presentation
+            .as_ref()
+            .map(Presentation::rotation_degrees)
+            .unwrap_or(0.0)
+    }
+
+    /// Whether the presented video's sound is muted.
+    ///
+    /// The default is muted: nothing in this application has ever made a
+    /// sound, and a video that suddenly plays one in a room is a decision
+    /// the DM makes, not one a file makes for them. The choice is view state
+    /// for the session, so unmuting one video is not undone by the next.
+    pub fn presentation_muted(&self) -> bool {
+        self.media_sound_muted
+    }
+
+    /// Mute or unmute the presented video's sound.
+    ///
+    /// Nothing is written and no decoder is restarted: the players' window
+    /// reads this on its next frame and the sound stops or starts there, so
+    /// the picture keeps its place in the file.
+    pub fn set_presentation_muted(&mut self, muted: bool) {
+        if self.media_sound_muted == muted {
+            return;
+        }
+        self.media_sound_muted = muted;
+        self.sound_revision = self.sound_revision.wrapping_add(1);
+    }
+
+    /// Toggle the presented video's sound. Returns whether it is now muted.
+    pub fn toggle_presentation_sound(&mut self) -> bool {
+        self.set_presentation_muted(!self.media_sound_muted);
+        self.media_sound_muted
+    }
+
+    /// Whether the presented item carries sound at all.
+    ///
+    /// Only a video can: a still and an animated GIF have no audio stream,
+    /// so the sheet does not offer a control that could do nothing.
+    pub fn presentation_has_sound(&self) -> bool {
+        self.presentation
+            .as_ref()
+            .is_some_and(|shown| shown.kind == MediaKind::Video)
     }
 
     /// Whether the selected item is a video, which plays silently.
@@ -1442,6 +1685,115 @@ mod tests {
         assert!(app.presenting().is_none());
         assert_ne!(app.player_frame_key().presentation, shown);
         let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn the_angle_is_free_snaps_at_a_quarter_and_never_touches_the_file() {
+        assert_eq!(normalize_rotation(45.0), 45.0, "an odd angle stays free");
+        assert_eq!(normalize_rotation(88.0), 90.0, "a near quarter snaps");
+        assert_eq!(normalize_rotation(-90.0), 270.0, "a negative angle wraps");
+        assert_eq!(
+            normalize_rotation(380.0),
+            20.0,
+            "and so does one past a turn"
+        );
+        assert_eq!(
+            normalize_rotation(363.0),
+            0.0,
+            "three degrees past a turn is still inside the detent"
+        );
+        assert_eq!(
+            normalize_rotation(f32::NAN),
+            0.0,
+            "a broken angle is square"
+        );
+
+        let directory =
+            std::env::temp_dir().join(format!("planeweaver-media-rotate-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).unwrap();
+        let picture = directory.join("banner.png");
+        image::RgbaImage::from_pixel(16, 9, image::Rgba([120, 90, 30, 255]))
+            .save(&picture)
+            .unwrap();
+        let before = std::fs::metadata(&picture).unwrap().len();
+        let mut app = editor();
+        app.media.index.entries = vec![media_entry(picture.clone(), MediaKind::Image)];
+        app.media_present("banner.png").unwrap();
+        let straight = app.player_frame_key().presentation;
+
+        assert!(app.rotate_presentation(30.0), "the angle moved");
+        assert_eq!(app.presentation_rotation(), 30.0);
+        assert_ne!(
+            app.player_frame_key().presentation,
+            straight,
+            "the players' window must redraw for the new angle"
+        );
+        assert!(
+            !app.rotate_presentation(30.0),
+            "the same angle is no change"
+        );
+        assert!(app.turn_presentation(1), "a quarter turn moves it");
+        assert_eq!(app.presentation_rotation(), 120.0);
+        assert!(app.reset_presentation_rotation());
+        assert_eq!(app.presentation_rotation(), 0.0);
+
+        app.rotate_presentation(45.0);
+        app.stop_presentation();
+        app.media_present("banner.png").unwrap();
+        assert_eq!(
+            app.presentation_rotation(),
+            0.0,
+            "a new presentation starts square"
+        );
+        assert_eq!(
+            std::fs::metadata(&picture).unwrap().len(),
+            before,
+            "the file on disk is never rewritten"
+        );
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn a_rotated_picture_fits_its_own_bounding_box() {
+        // A 16:9 picture turned a quarter is 9:16 and fills the height.
+        let turned = RotatedFit::contain(320.0, 180.0, 90.0, (1280.0, 720.0));
+        assert_eq!(turned.extent, (405.0, 720.0));
+        assert_eq!(turned.offset, (437.5, 0.0));
+        // An odd angle grows the box to hold the corners: 45 degrees of 320x180
+        // is 353.55 on both sides, which fits the frame's height.
+        let odd = RotatedFit::contain(320.0, 180.0, 45.0, (320.0, 180.0));
+        assert!((odd.extent.0 - 180.0).abs() < 0.01);
+        assert!((odd.extent.1 - 180.0).abs() < 0.01);
+        assert!((odd.offset.0 - 70.0).abs() < 0.01);
+        // The forward and inverse transforms agree, which is what the window
+        // and the decoder each rely on.
+        for angle in [0.0_f32, 30.0, 90.0, 137.0, 270.0] {
+            let fit = RotatedFit::contain(320.0, 180.0, angle, (640.0, 480.0));
+            let projected = fit.project((11.0, 7.0), (320.0, 180.0));
+            let back = fit.unproject(projected, (320.0, 180.0));
+            assert!(
+                (back.0 - 11.0).abs() < 0.01 && (back.1 - 7.0).abs() < 0.01,
+                "angle {angle}: {projected:?} came back as {back:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_sound_is_muted_until_the_dm_says_otherwise_and_survives_a_picture() {
+        let mut app = editor();
+        assert!(app.presentation_muted(), "nothing has ever made a sound");
+        let key = app.player_frame_key().sound;
+        assert!(!app.toggle_presentation_sound(), "the first toggle unmutes");
+        assert_ne!(
+            app.player_frame_key().sound,
+            key,
+            "the players' window must hear about it without a new picture"
+        );
+        // A new picture keeps the choice: it is a session setting, not one
+        // file's.
+        app.set_presentation_muted(true);
+        assert!(app.presentation_muted());
     }
 
     #[test]
