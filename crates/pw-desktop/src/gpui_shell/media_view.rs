@@ -144,28 +144,38 @@ pub(crate) const MEDIA_WINDOW_TITLE: f32 = 40.0;
 /// The size the app's own content occupies, which is where the card's
 /// coordinates are measured from.
 ///
-/// The viewport is the window's surface. On Wayland that surface carries the
-/// 20-point client-side shadow band GPUI reserves on each side, so the root
-/// element is laid out 40 points smaller than the viewport and the card's
-/// coordinates are relative to the root. Measuring against the viewport put
-/// the card 20 points low and 20 points right (the home heading then showed
-/// above its title bar), and maximized it made the card 40 points too tall,
-/// pushing the footer off the bottom edge: the home heading was never
-/// painting over the card, the card was simply not where it claimed to be.
+/// The viewport is the window's surface. On Wayland a client-decorated window
+/// carries the 20-point shadow band on each edge that is not tiled, and
+/// gpui-component zeroes that side's padding when the compositor has tiled it.
+/// The band is therefore per side: a floating window has all four, a column
+/// tiled against both screens has none horizontally, and a maximized window
+/// has none at all, where the surface is the content.
+///
+/// Subtracting one inset from every side is right for a floating window and
+/// wrong for a tiled one: a maximized 1040 × 660 surface is 1040 × 660 of
+/// content, not 1000 × 620, so the card came out forty points small and its
+/// bottom-right frame sat off the surface. The crate's per-side number is the
+/// padding the window wrapper actually applies, so it is the one measured here.
 pub(crate) fn media_content_size(window: &Window) -> (f32, f32) {
     let viewport = window.viewport_size();
-    let inset = window
-        .client_inset()
-        .map(|inset| inset.as_f32())
-        .unwrap_or(0.0);
-    media_content_from_surface(viewport.width.as_f32(), viewport.height.as_f32(), inset)
+    media_content_from_surface(
+        viewport.width.as_f32(),
+        viewport.height.as_f32(),
+        gpui_kit::component::window_paddings(window),
+    )
 }
 
-/// The content size of a window surface, with its client-side decoration
-/// band removed from every edge.
-pub(crate) fn media_content_from_surface(width: f32, height: f32, inset: f32) -> (f32, f32) {
-    let edge = (inset * 2.0).max(0.0);
-    ((width - edge).max(1.0), (height - edge).max(1.0))
+/// The content size of a window surface, with each edge's own decoration band
+/// removed. A tiled edge carries no band.
+pub(crate) fn media_content_from_surface(
+    width: f32,
+    height: f32,
+    pad: Edges<Pixels>,
+) -> (f32, f32) {
+    (
+        (width - pad.left.as_f32() - pad.right.as_f32()).max(1.0),
+        (height - pad.top.as_f32() - pad.bottom.as_f32()).max(1.0),
+    )
 }
 
 /// The window's footer: the controls, 12 points above and below a 32 point
@@ -226,6 +236,10 @@ impl DmView {
         let (content_width, content_height) = media_content_size(window);
         let (left, top, width, height) =
             media_window_rect(content_width, content_height, self.media_maximized);
+        // The card's coordinates are relative to the root, which is laid out
+        // inside the decoration padding; the pointer arrives in surface
+        // coordinates. This is the offset between the two.
+        let pad = gpui_kit::component::window_paddings(window);
         let (frame_width, frame_height) = media_window_frame(width, height);
         let scale = window.scale_factor();
         let decode_width = (frame_width * scale).round().max(2.0) as u32;
@@ -595,7 +609,10 @@ impl DmView {
                 let down_model = self.model.clone();
                 let move_model = self.model.clone();
                 let up_model = self.model.clone();
-                let content_origin = (left + 1.0, top + 1.0 + MEDIA_WINDOW_TITLE);
+                let content_origin = (
+                    pad.left.as_f32() + left + 1.0,
+                    pad.top.as_f32() + top + 1.0 + MEDIA_WINDOW_TITLE,
+                );
                 body = body.child(
                     div()
                         .size_full()
@@ -990,23 +1007,52 @@ mod tests {
 
     #[::core::prelude::v1::test]
     fn the_card_is_measured_inside_the_decorations_band() {
-        // gpui-fast's Wayland window reserves a 20-point shadow band on every
+        let band = Edges {
+            top: px(20.0),
+            right: px(20.0),
+            bottom: px(20.0),
+            left: px(20.0),
+        };
+        // A floating Wayland window reserves a 20-point shadow band on every
         // edge: a 1000x620 content window reports a 1040x660 surface. The
         // card is a child of the content, so that band is not its space.
         assert_eq!(
-            media_content_from_surface(1040.0, 660.0, 20.0),
+            media_content_from_surface(1040.0, 660.0, band),
             (1000.0, 620.0)
         );
         assert_eq!(
-            media_content_from_surface(1320.0, 760.0, 20.0),
+            media_content_from_surface(1320.0, 760.0, band),
             (1280.0, 720.0)
         );
-        // No band (server-side decorations, other platforms) changes nothing.
+
+        // Tiled on every edge, as a maximized or fullscreen window is: the
+        // wrapper draws no band and the surface is the content. A uniform
+        // 20-point subtraction would answer 1000x620 here and leave the card
+        // forty points short; this is the case that fix is for.
         assert_eq!(
-            media_content_from_surface(1000.0, 620.0, 0.0),
+            media_content_from_surface(1040.0, 660.0, Edges::all(px(0.0))),
+            (1040.0, 660.0)
+        );
+
+        // Tiled on the two sides only, as a column flush with both screen
+        // edges is: the top and bottom band remain.
+        let sides_tiled = Edges {
+            top: px(20.0),
+            right: px(0.0),
+            bottom: px(20.0),
+            left: px(0.0),
+        };
+        assert_eq!(
+            media_content_from_surface(1040.0, 660.0, sides_tiled),
+            (1040.0, 620.0)
+        );
+
+        // Server-side decorations carry no client band at all: unchanged.
+        assert_eq!(
+            media_content_from_surface(1000.0, 620.0, Edges::all(px(0.0))),
             (1000.0, 620.0)
         );
         // Never a negative box, even if a platform reports an absurd band.
-        assert_eq!(media_content_from_surface(30.0, 30.0, 20.0), (1.0, 1.0));
+        assert_eq!(media_content_from_surface(30.0, 30.0, band), (1.0, 1.0));
     }
 }
