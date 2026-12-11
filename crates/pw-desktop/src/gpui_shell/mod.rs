@@ -107,6 +107,12 @@
 //!   vertex instead of the default cell centre.
 //! * `PLANEWEAVER_GPUI_TOKEN_SELECT=Scout` selects the saved token with that
 //!   label before the first frame, for the token panel's screenshot.
+//! * `PLANEWEAVER_GPUI_SERVER_DECORATIONS=1` asks for server-side window
+//!   decorations, so a window capture is the window without a client shadow
+//!   margin. Off by default.
+//! * `PLANEWEAVER_GPUI_LIBRARY_MENU=Name.png` opens that map card's menu in
+//!   the Maps sheet before the first frame, at the sheet's card column, so a
+//!   capture shows the right-click menu without a pointer.
 //! * `PLANEWEAVER_GPUI_PANEL_SCROLL=600` starts the Maps or Tokens sheet at
 //!   that scroll position, so a picture can show what is below the fold.
 //! * `PLANEWEAVER_PLAYER_OUTPUT=NAME` names the output the players' window
@@ -518,8 +524,15 @@ pub fn run(args: Args) -> Result<(), String> {
                 model.update(cx, |model, cx| model.open_share(cx));
             }
             let bounds = Bounds::centered(None, size(px(dims.0 as f32), px(dims.1 as f32)), cx);
+            // A proof run can ask for server-side decorations: the client
+            // shadow a compositor does not draw itself widens the surface by
+            // 20 px a side, and a window capture then carries that margin.
+            let window_decorations = std::env::var("PLANEWEAVER_GPUI_SERVER_DECORATIONS")
+                .is_ok_and(|value| value != "0")
+                .then_some(WindowDecorations::Server);
             let options = WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
+                window_decorations,
                 titlebar: Some(TitlebarOptions {
                     title: Some(tagged("Planeweaver").into()),
                     appears_transparent: false,

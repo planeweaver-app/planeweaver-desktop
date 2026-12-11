@@ -681,6 +681,37 @@ pub(crate) fn prepare_app(args: Args) -> crate::App {
         }
     }
 
+    // The Maps sheet's card-menu proof: open one map's menu before the first
+    // frame, at the card column of the window the run is sized for, so a
+    // capture shows the menu a right-click draws without a pointer.
+    if let Ok(name) = std::env::var("PLANEWEAVER_GPUI_LIBRARY_MENU") {
+        let target = app.library_campaign.as_ref().and_then(|campaign| {
+            campaign
+                .maps
+                .iter()
+                .find(|map| {
+                    map.name == name
+                        || map
+                            .path
+                            .file_name()
+                            .is_some_and(|file| file == std::ffi::OsStr::new(&name))
+                })
+                .map(|map| map.path.clone())
+        });
+        if let Some(path) = target {
+            if let Some(campaign) = app.library_campaign.as_ref() {
+                if let Some(index) = campaign.maps.iter().position(|map| map.path == path) {
+                    app.library_selection = index;
+                }
+            }
+            let (width, _) = std::env::var("PLANEWEAVER_GPUI_SIZE")
+                .ok()
+                .and_then(|value| parse_size(&value))
+                .unwrap_or((DM_WIDTH, DM_HEIGHT));
+            app.library_open_menu_at(&path, (width as f32 - 360.0, 220.0));
+        }
+    }
+
     // The media proof: walk into a folder and put the highlight on a row,
     // through the same methods the pointer and the arrows call.
     if let Ok(folder) = std::env::var("PLANEWEAVER_GPUI_MEDIA_FOLDER") {
