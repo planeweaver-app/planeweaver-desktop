@@ -445,6 +445,17 @@ pub(crate) fn prepare_app(args: Args) -> crate::App {
             app.set_tool(tool);
         }
     }
+    // The Measure card's proof selects a mode before the first frame, so a
+    // picture can show every tile and the held one without driving a drag.
+    if let Ok(value) = std::env::var("PLANEWEAVER_GPUI_MEASURE_MODE") {
+        match value.as_str() {
+            "line" => app.set_measure_mode(MeasureMode::Line),
+            "circle" => app.set_measure_mode(MeasureMode::Circle),
+            "cone" => app.set_measure_mode(MeasureMode::Cone),
+            "square" => app.set_measure_mode(MeasureMode::Square),
+            _ => {}
+        }
+    }
 
     // The ping proof: a ping already partway through its life, so an
     // offscreen capture shows the ring without waiting for a click or a
@@ -469,12 +480,13 @@ pub(crate) fn prepare_app(args: Args) -> crate::App {
 
     // The shared-measure proof: a measurement drawn through the real tool
     // path, with the option on, so the players' picture carries the same
-    // line, circle or cone the DM sees.
+    // line, circle, cone or square the DM sees.
     if let Ok(value) = std::env::var("PLANEWEAVER_GPUI_SHARE_MEASURE") {
         let parts: Vec<&str> = value.split(',').map(str::trim).collect();
         let mode = match parts.first().copied() {
             Some("circle") => MeasureMode::Circle,
             Some("cone") => MeasureMode::Cone,
+            Some("square") => MeasureMode::Square,
             _ => MeasureMode::Line,
         };
         let numbers: Vec<f32> = parts

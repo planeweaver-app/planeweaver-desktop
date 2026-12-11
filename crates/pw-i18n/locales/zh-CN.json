@@ -29,6 +29,7 @@
     "chrome.measure.cone": "锥形",
     "chrome.measure.line": "直线",
     "chrome.measure.share.button": "显示给玩家",
+    "chrome.measure.square": "正方形",
     "chrome.measure.share.label": "向玩家显示测量",
     "chrome.measure.share.tooltip": "在玩家窗口中显示测量",
     "chrome.nav.maps": "地图",

@@ -29,6 +29,7 @@
     "chrome.measure.cone": "Cono",
     "chrome.measure.line": "Línea",
     "chrome.measure.share.button": "Mostrar a jugadores",
+    "chrome.measure.square": "Cuadrado",
     "chrome.measure.share.label": "Mostrar la medición a los jugadores",
     "chrome.measure.share.tooltip": "Mostrar la medición en la ventana de los jugadores",
     "chrome.nav.maps": "Mapas",

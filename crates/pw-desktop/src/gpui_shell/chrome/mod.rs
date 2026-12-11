@@ -78,12 +78,12 @@ pub(crate) const HINT_MAX_WIDTH: f32 = 360.0;
 
 /// The brush's preview row, shape pair and whole-map button.
 const BRUSH_HEIGHT: f32 = RAIL_PAD * 2.0 + 44.0 + 8.0 + 32.0 + 8.0 + 32.0;
-/// A mode tile in the Measure card. Line, Circle and Cone are the same
-/// height; only the first two share a row.
+/// A mode tile in the Measure card. Line, Circle, Cone and Square are all
+/// the same 44-point tile, laid out as a 2x2 grid.
 const MEASURE_TILE_HEIGHT: f32 = 44.0;
-/// The Measure tool's Line/Circle row, its full-width Cone row and its
-/// show-to-players toggle. The card is exactly its three rows, their gaps
-/// and its own padding, so the card's reserved height cannot clip a row.
+/// The Measure tool's two mode rows and its show-to-players toggle. The
+/// card is exactly its three rows, their gaps and its own padding, so the
+/// card's reserved height cannot clip a row.
 const MEASURE_HEIGHT: f32 =
     RAIL_PAD * 2.0 + MEASURE_TILE_HEIGHT + 8.0 + MEASURE_TILE_HEIGHT + 8.0 + 32.0;
 

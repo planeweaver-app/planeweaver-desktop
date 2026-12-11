@@ -1,4 +1,5 @@
-//! The DM's ruler: the Measure tool's line or circle and its distance.
+//! The DM's ruler: the Measure tool's line, circle, cone or square and its
+//! distance.
 //!
 //! The overlay is drawn by the shell, but the measurement itself lives in
 //! [`crate::App`], so the players' window and the document never see it. The
@@ -50,6 +51,7 @@ impl DmView {
         let mode = measurement.mode;
         let circle = mode == crate::MeasureMode::Circle;
         let cone = mode == crate::MeasureMode::Cone;
+        let square = mode == crate::MeasureMode::Square;
         let text = if circle {
             format!("r {distance}")
         } else {
@@ -97,6 +99,20 @@ impl DmView {
                 })
                 .collect();
         }
+        // A square's four corners, projected the same way: the shape stays
+        // under the map's zoom, pan and rotation instead of the screen's.
+        let square_points: Vec<(f32, f32)> = if square {
+            measurement
+                .square_corners()
+                .into_iter()
+                .map(|point| {
+                    let screen = projection.map_to_screen(point);
+                    (screen.x / scale, screen.y / scale)
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
 
         let label_height = 24.0;
         let (logical_width, logical_height) = model.last_logical;
@@ -109,6 +125,23 @@ impl DmView {
             let anchor_x = sx + (ex - sx) * 0.45;
             let anchor_y = sy + (ey - sy) * 0.45;
             (anchor_x + 10.0, anchor_y - label_height * 0.5)
+        } else if square {
+            let min_x = square_points
+                .iter()
+                .map(|(x, _)| *x)
+                .fold(f32::INFINITY, f32::min);
+            let max_x = square_points
+                .iter()
+                .map(|(x, _)| *x)
+                .fold(f32::NEG_INFINITY, f32::max);
+            let min_y = square_points
+                .iter()
+                .map(|(_, y)| *y)
+                .fold(f32::INFINITY, f32::min);
+            (
+                (min_x + max_x) * 0.5 - label_width * 0.5,
+                min_y - label_height - 6.0,
+            )
         } else {
             ((sx + ex) * 0.5 + 10.0, (sy + ey) * 0.5 - label_height * 0.5)
         };
@@ -129,6 +162,14 @@ impl DmView {
                         paint_line(window, sx, sy, right.0, right.1, width, color);
                         paint_polyline(window, &arc, width, color);
                     }
+                } else if square && square_points.len() == 4 {
+                    for (width, color) in [(5.0, halo), (2.0, light)] {
+                        for index in 0..square_points.len() {
+                            let from = square_points[index];
+                            let to = square_points[(index + 1) % square_points.len()];
+                            paint_line(window, from.0, from.1, to.0, to.1, width, color);
+                        }
+                    }
                 } else {
                     paint_line(window, sx, sy, ex, ey, 5.0, halo);
                     paint_line(window, sx, sy, ex, ey, 2.0, light);
@@ -144,6 +185,8 @@ impl DmView {
                     dots
                 } else if circle {
                     vec![(sx, sy)]
+                } else if square {
+                    square_points.clone()
                 } else {
                     vec![(sx, sy), (ex, ey)]
                 };

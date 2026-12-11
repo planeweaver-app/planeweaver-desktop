@@ -67,7 +67,8 @@
 //!   smaller resolution that map would recommend. It is scaffolding, not a
 //!   map feature.
 //! * `PLANEWEAVER_GPUI_STEPS` runs driver steps (`tool NAME`, `brush RADIUS
-//!   circle|square`, a one-segment paint, `measure line|circle|cone`, undo, save)
+//!   circle|square`, a one-segment paint, `measure line|circle|cone|square`,
+//!   undo, save)
 //!   through the same [`App`] methods the pointer and keys call, then quits.
 //!   `PLANEWEAVER_GPUI_STEPS_KEEP=1` leaves the window open on that state,
 //!   which is how a screenshot of a driven state is taken.
@@ -113,7 +114,8 @@
 //!   frame before the first frame, through [`crate::App::commit_player_view`].
 //! * `PLANEWEAVER_GPUI_TOOL=select|reveal|shroud|token|viewport|measure`
 //!   holds one tool at startup, so a screenshot can show its rectangle or
-//!   its brush controls.
+//!   its brush controls. `PLANEWEAVER_GPUI_MEASURE_MODE=line|circle|cone|square`
+//!   picks the Measure card's held tile.
 //! * `PLANEWEAVER_GPUI_RAIL=open` expands the tool dock before the first
 //!   frame, for its screenshot; the product default is collapsed.
 //! * `PLANEWEAVER_GPUI_HOME_HOVER=N` marks the Nth campaign row as the one

@@ -86,6 +86,51 @@ fn the_line_reports_its_length_and_the_circle_its_radius() {
 }
 
 #[test]
+fn a_square_anchors_at_the_start_and_measures_its_longer_side() {
+    let mut app = app();
+    app.set_tool(Tool::Measure);
+    app.set_measure_mode(MeasureMode::Square);
+    app.cursor = Some(Point::new(350.0, 350.0));
+    app.begin_tool();
+    // Three 70-pixel cells right and two down: the side is the longer one.
+    app.update_measure(Point::new(560.0, 490.0));
+    app.end_measure();
+
+    let square = app.measurement().expect("a square");
+    assert_eq!(square.mode, MeasureMode::Square);
+    assert_eq!(
+        square.square_corners(),
+        [
+            Point::new(350.0, 350.0),
+            Point::new(560.0, 350.0),
+            Point::new(560.0, 560.0),
+            Point::new(350.0, 560.0),
+        ]
+    );
+    assert_eq!(
+        app.measurement_text().as_deref(),
+        Some("15.0 ft"),
+        "the label is the side, like the line's length"
+    );
+    assert!(
+        (app.measurement_distance().expect("a side") - 15.0).abs() < 1e-4,
+        "three cells is 15 ft"
+    );
+
+    app.set_measure_unit(MeasureUnit::Metres);
+    assert_eq!(app.measurement_text().as_deref(), Some("4.57 m"));
+
+    // Switching to another mode re-reads the same drag and keeps the ends.
+    app.set_measure_mode(MeasureMode::Line);
+    assert_eq!(app.measurement_text().as_deref(), Some("5.49 m"));
+    app.set_measure_mode(MeasureMode::Square);
+    assert_eq!(
+        app.measurement().map(|measurement| measurement.end),
+        Some(Point::new(560.0, 490.0))
+    );
+}
+
+#[test]
 fn a_cone_starts_at_the_first_click_and_labels_feet_and_squares() {
     use pw_core::brush::BrushMode;
 

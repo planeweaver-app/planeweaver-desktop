@@ -362,28 +362,45 @@ fn the_settings_footer_holds_apply_and_reset() {
 }
 
 #[test]
-fn the_measure_card_holds_line_circle_and_its_own_cone_row() {
-    // The measured layout is 216 points: 2*6 card padding and a 6 point gap.
-    // Line and Circle share the first row (99 each) and Cone takes the full
-    // 204 beneath them. A mode tile spends 15 icon + 8 gap + 2*10 padding =
-    // 43 before its word; the cone's label is the button's 14 point text.
-    row(
-        "measure Line/Circle row",
-        216.0,
+fn the_measure_card_holds_two_rows_of_equal_mode_tiles() {
+    // The card is 216 points: 2*6 padding and a 6-point gap leave 198 for
+    // two 99-point tiles. A mode tile spends 15 icon + 8 gap + 2*10 padding
+    // = 43 before its word, leaving 56 for each label. Four labels are
+    // checked one at a time, because a sum that fits the card can still
+    // clip the tile that holds the longest word.
+    for (what, key) in [
+        ("measure Line tile", "chrome.measure.line"),
+        ("measure Circle tile", "chrome.measure.circle"),
+        ("measure Cone tile", "chrome.measure.cone"),
+        ("measure Square tile", "chrome.measure.square"),
+    ] {
+        line(what, 56.0, 11.0, REGULAR, |language| {
+            vec![t_for(language, key).to_string()]
+        });
+    }
+
+    // The two-tile row is what makes this fit. The pre-Square card gave
+    // Cone the whole 204-point row and measured only its own label, so a
+    // second label could be added without the test noticing. The same pair
+    // against that old 161-point reservation does not fit, which is why the
+    // check above measures the card's own row and both labels.
+    let (old_need, language, text) = row_width(
+        |language| {
+            vec![
+                t_for(language, "chrome.measure.cone").to_string(),
+                t_for(language, "chrome.measure.square").to_string(),
+            ]
+        },
         11.0,
         REGULAR,
         43.0,
         18.0,
-        |language| {
-            vec![
-                t_for(language, "chrome.measure.line").to_string(),
-                t_for(language, "chrome.measure.circle").to_string(),
-            ]
-        },
     );
-    line("measure Cone row", 161.0, 14.0, REGULAR, |language| {
-        vec![t_for(language, "chrome.measure.cone").to_string()]
-    });
+    assert!(
+        old_need > 161.0,
+        "the pre-fix single-label reservation now fits both labels, so this test \
+         is no longer proving anything ({language}: {text:?} needs {old_need:.1})"
+    );
 }
 
 #[test]
@@ -582,6 +599,7 @@ fn every_fit_case_names_a_real_key() {
         "chrome.measure.line",
         "chrome.measure.circle",
         "chrome.measure.cone",
+        "chrome.measure.square",
         "chrome.measure.share.button",
         "chrome.brush.shape.circle",
         "chrome.brush.shape.square",

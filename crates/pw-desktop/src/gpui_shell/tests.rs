@@ -366,16 +366,23 @@ fn the_compact_tool_card_anchors_to_the_selected_tools_row() {
 }
 
 #[test]
-fn the_measure_card_reserves_a_row_for_line_and_circle_and_a_full_row_for_cone() {
-    // 12 px padding, a 44 px Line/Circle row, 8 px; a 44 px full-width Cone
-    // row (the same height as its neighbours), 8 px; and the 32 px
-    // Show-to-players toggle. Nothing is left over and nothing is clipped.
+fn the_measure_card_reserves_two_mode_rows_and_the_share_toggle() {
+    // 12 px padding, a 44 px Line/Circle row, 8 px; a 44 px Cone/Square row,
+    // 8 px; and the 32 px Show-to-players toggle. Square shares Cone's row
+    // rather than adding a third, so the reservation stays 148 and nothing
+    // is clipped. A third row would need 200, which is what this pins
+    // against.
+    let rows: f32 = 148.0;
+    assert!(
+        (rows - (12.0 + 44.0 + 8.0 + 44.0 + 8.0 + 32.0)).abs() < 1e-4,
+        "the reservation and the drawn rows disagree"
+    );
     for state in [state(Tool::Measure), collapsed(Tool::Measure)] {
         for (width, height) in [(1280.0, 720.0), (1000.0, 620.0)] {
             let layout = chrome_layout(width, height, state);
             let card = layout.rail_controls.expect("the Measure card");
             assert!(
-                (card.height - 148.0).abs() < 1e-4,
+                (card.height - rows).abs() < 1e-4,
                 "the Measure card is {} high at {width}x{height}",
                 card.height
             );
@@ -637,13 +644,14 @@ fn the_round_trip_steps_are_read() {
     assert!(matches!(steps[1], Step::Undo));
     assert!(matches!(steps[2], Step::Save));
 
-    // The palette's own steps: a tool by name, a brush, and both ruler
-    // modes, so a headless run can drive exactly what the rail offers.
+    // The palette's own steps: a tool by name, a brush, and every ruler
+    // mode, so a headless run can drive exactly what the rail offers.
     let steps = parse_steps(
         "tool measure; brush 8 square; measure line 0.2,0.5 0.3,0.5; \
-         measure circle 0.5,0.5 0.6,0.5",
+         measure circle 0.5,0.5 0.6,0.5; measure cone 0.2,0.2 0.4,0.2; \
+         measure square 0.2,0.2 0.4,0.3",
     );
-    assert_eq!(steps.len(), 4);
+    assert_eq!(steps.len(), 6);
     assert!(matches!(steps[0], Step::Tool(Tool::Measure)));
     assert!(matches!(
         steps[1],
@@ -656,6 +664,14 @@ fn the_round_trip_steps_are_read() {
     assert!(matches!(
         steps[3],
         Step::Measure(crate::MeasureMode::Circle, 0.5, 0.5, 0.6, 0.5)
+    ));
+    assert!(matches!(
+        steps[4],
+        Step::Measure(crate::MeasureMode::Cone, 0.2, 0.2, 0.4, 0.2)
+    ));
+    assert!(matches!(
+        steps[5],
+        Step::Measure(crate::MeasureMode::Square, 0.2, 0.2, 0.4, 0.3)
     ));
 }
 

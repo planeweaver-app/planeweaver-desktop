@@ -387,105 +387,89 @@ impl DmView {
             return div().into_any_element();
         };
 
-        let mut modes = div()
+        // Four modes share the card's 204 px as a 2x2 grid. Each is the same
+        // 44-point tile: an icon beside its word, both legible at the half
+        // width. The held one is the primary, as everywhere else.
+        let mode_button =
+            |index: usize, candidate: MeasureMode, label: &'static str, icon: &'static str| {
+                let selected = mode == candidate;
+                let model_for_click = model.clone();
+                let button = Button::new(("pw-measure-mode", index))
+                    .w_full()
+                    .h(px(MEASURE_TILE_HEIGHT))
+                    .flex_1()
+                    .selected(selected)
+                    .icon(
+                        Icon::default()
+                            .path(icon)
+                            .w(px(15.0))
+                            .h(px(15.0))
+                            .text_color(if selected {
+                                cx.theme().primary_foreground
+                            } else {
+                                cx.theme().muted_foreground
+                            }),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(11.0))
+                            .line_height(relative(1.0))
+                            .child(label),
+                    )
+                    .on_click(move |_, _, cx| {
+                        model_for_click.update(cx, |model, cx| {
+                            model.app.set_measure_mode(candidate);
+                            cx.notify();
+                        });
+                    });
+                if selected {
+                    button.primary()
+                } else {
+                    button.outline()
+                }
+            };
+
+        let modes = div()
             .w_full()
             .flex()
             .gap(px(6.0))
-            .debug_selector(|| "pw-measure-modes".into());
-        for (index, candidate, label, icon) in [
-            (
-                0usize,
+            .debug_selector(|| "pw-measure-modes".into())
+            .child(mode_button(
+                0,
                 MeasureMode::Line,
                 pw_i18n::t("chrome.measure.line"),
                 "icons/ruler.svg",
-            ),
-            (
+            ))
+            .child(mode_button(
                 1,
                 MeasureMode::Circle,
                 pw_i18n::t("chrome.measure.circle"),
                 "icons/circle-dashed.svg",
-            ),
-        ] {
-            let selected = mode == candidate;
-            let model_for_click = model.clone();
-            // Three modes share the card's 216 px, so each is a small
-            // vertical tile: an icon over its word, both legible at a third
-            // of the row. The held one is the primary, as everywhere else.
-            let mut button = Button::new(("pw-measure-mode", index))
-                .w_full()
-                .h(px(MEASURE_TILE_HEIGHT))
-                .flex_1()
-                .selected(selected)
-                .icon(
-                    Icon::default()
-                        .path(icon)
-                        .w(px(15.0))
-                        .h(px(15.0))
-                        .text_color(if selected {
-                            cx.theme().primary_foreground
-                        } else {
-                            cx.theme().muted_foreground
-                        }),
-                )
-                .child(
-                    div()
-                        .text_size(px(11.0))
-                        .line_height(relative(1.0))
-                        .child(label),
-                )
-                .on_click(move |_, _, cx| {
-                    model_for_click.update(cx, |model, cx| {
-                        model.app.set_measure_mode(candidate);
-                        cx.notify();
-                    });
-                });
-            button = if selected {
-                button.primary()
-            } else {
-                button.outline()
-            };
-            modes = modes.child(button);
-        }
-
-        // Cone is its own row: three words plus their icons do not fit one
-        // 216 px card, and a clipped mode name is worse than a second line.
-        // It is as tall as the Line and Circle tiles, so the row reads as
-        // the third member of one family rather than a short footer. The
-        // full width leaves room for the longest label in any language.
-        let cone_selected = mode == MeasureMode::Cone;
-        let cone_model = model.clone();
-        let mut cone_button = Button::new(("pw-measure-mode", 2usize))
+            ));
+        // Cone and Square share the second row, the same two half-width
+        // tiles. A shorter label does not make a wider tile: the pair stays
+        // even so the card reads as four members of one family.
+        let measures = div()
             .w_full()
-            .h(px(MEASURE_TILE_HEIGHT))
-            .selected(cone_selected)
-            .debug_selector(|| "pw-measure-cone".into())
-            .icon(
-                Icon::default()
-                    .path("icons/cone.svg")
-                    .w(px(15.0))
-                    .h(px(15.0))
-                    .text_color(if cone_selected {
-                        cx.theme().primary_foreground
-                    } else {
-                        cx.theme().muted_foreground
-                    }),
-            )
-            .child(chrome_text(pw_i18n::t("chrome.measure.cone")))
-            .on_click(move |_, _, cx| {
-                cone_model.update(cx, |model, cx| {
-                    model.app.set_measure_mode(MeasureMode::Cone);
-                    cx.notify();
-                });
-            });
-        cone_button = if cone_selected {
-            cone_button.primary()
-        } else {
-            cone_button.outline()
-        };
+            .flex()
+            .gap(px(6.0))
+            .debug_selector(|| "pw-measure-modes-second".into())
+            .child(mode_button(
+                2,
+                MeasureMode::Cone,
+                pw_i18n::t("chrome.measure.cone"),
+                "icons/cone.svg",
+            ))
+            .child(mode_button(
+                3,
+                MeasureMode::Square,
+                pw_i18n::t("chrome.measure.square"),
+                "icons/square.svg",
+            ));
 
         // The option the original does not have: the DM may show the same
-        // line or circle on the players' window. It is a view option, not a
-        // document setting, so it is a toggle in the Measure deck.
+        // mark on the players' window. It is a view option, not a document
+        // setting, so it is a toggle in the Measure deck.
         let share_model = model.clone();
         let mut share_button = Button::new("pw-measure-share")
             .w_full()
@@ -527,7 +511,7 @@ impl DmView {
             .border_color(cx.theme().border)
             .shadow_md()
             .child(modes)
-            .child(cone_button)
+            .child(measures)
             .child(share_button)
             .into_any_element()
     }

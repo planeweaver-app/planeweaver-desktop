@@ -175,11 +175,10 @@ tests.
   icon, its title and its number key. The tool in hand is filled teal; the
   rest are ghost rows on the same white card. Under Reveal and Shroud the
   **brush card** appears: a true-scale disc, the radius, `−`/`+` steps, a
-  Circle/Square pair and a whole-map action. Under Measure the card is the
-  Line/Circle pair, **Cone** on its own full-width row at the same height,
-  and a **Show to players** toggle. With Select, Token or
-  the viewport in hand the card is not there and its pixels belong to the
-  map.
+  Circle/Square pair and a whole-map action. Under Measure the card is a
+  2x2 grid of equal tiles - **Line/Circle** over **Cone/Square** - and a
+  **Show to players** toggle. With Select, Token or the viewport in hand the
+  card is not there and its pixels belong to the map.
 * The top-right **status pill** is one combined fact, not two: the published
   picture leads and the disk qualifies it. `Live` (success, radio),
   `Live · unsaved` (warning), `Stale` (warning), `Stale · unsaved` (warning),
@@ -443,7 +442,7 @@ bare X11 session, with `DISPLAY`.
 | `3` | the shroud brush |
 | `4` | put a token down |
 | `5` | the players' viewport tool: move, resize and rotate the frame |
-| `6` | Measure: drag a line, or a circle from its centre for a radius |
+| `6` | Measure: drag a line, a circle from its centre, a 53-degree cone, or an axis-aligned square |
 | `7` | Ping: click the map to mark a spot for the DM and the players |
 | left click/drag | select or drag a token, pan, reveal the fog, edit the frame, measure, or ping |
 | right drag | shroud it again (or edit the frame, like the left button); with Select it opens the token menu |
@@ -483,21 +482,28 @@ is one undoable fog edit; on a map that is already fully revealed (under
 Reveal) or fully hidden (under Shroud) it changes nothing at all, so there is
 no revision, no timestamp, no publish, no save and no undo entry.
 
-The **Measure** tool drags a straight line, or (in circle mode) from the
-centre out for a radius. Its Line/Circle pair sits under the rail, both
-states visible with the one in hand filled, the same segmented choice as the
+The **Measure** tool drags a straight line, a circle from its centre out for
+a radius, a 53-degree cone from its apex, or an axis-aligned square from its
+first corner. Its four modes are a 2x2 grid of equal tiles under the rail,
+all visible with the one in hand filled, the same segmented choice as the
 brush's shape. Settings chooses feet or metres; the choice is saved
 with the map's settings. One grid square is 5 ft (1.524 m), because a map
 does not carry a physical cell size in this version. The reading is local
 view state: it is never in the document and never saved, and it is gone when
 the tool changes. It belongs to the DM by default; the card's **Show to
-players** toggle draws the same line or circle **and its distance** on the
-players' window while the option is on; off is the original's behaviour and
-the window shows neither mark nor number. The number is the DM's own text in
-the map's unit (feet or metres), 16 px light glyphs on an eight-direction
-dark halo, sitting above the line's midpoint or the circle's centre. The mark
-is drawn with the same halo under a light line, the token labels' own
-treatment, so it reads over a dark map as well as a bright one.
+players** toggle draws the same mark **and its distance** on the players'
+window while the option is on; off is the original's behaviour and the window
+shows neither mark nor number. The number is the DM's own text in the map's
+unit (feet or metres), 16 px light glyphs on an eight-direction dark halo,
+sitting above the line's midpoint, the circle's centre, the cone's axis or
+the square's top edge. The mark is drawn with the same halo under a light
+line, the token labels' own treatment, so it reads over a dark map as well
+as a bright one.
+
+A **square** takes the drag's longer dimension as its side and keeps the
+first corner as its anchor, so a 3-cell by 2-cell drag is a 15 ft square and
+the pointer lies on its edge, not its corner. Its label is the side, the
+same number a line of that length reads; the area is not a second number.
 
 The **Ping** tool is the original's Mark tool: a click publishes a transient
 ring at that spot, shown on the DM's map and on the players' window. The ring

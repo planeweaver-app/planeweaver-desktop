@@ -346,6 +346,7 @@ pub(crate) fn parse_steps(value: &str) -> Vec<Step> {
                         Some("line") => Some(MeasureMode::Line),
                         Some("circle") => Some(MeasureMode::Circle),
                         Some("cone") => Some(MeasureMode::Cone),
+                        Some("square") => Some(MeasureMode::Square),
                         _ => None,
                     };
                     let numbers = numbers(rest);
@@ -354,7 +355,9 @@ pub(crate) fn parse_steps(value: &str) -> Vec<Step> {
                             mode, numbers[0], numbers[1], numbers[2], numbers[3],
                         )),
                         (None, _) => {
-                            eprintln!("planeweaver: the measure step `{part}` needs line or circle")
+                            eprintln!(
+                                "planeweaver: the measure step `{part}` needs line, circle, cone or square"
+                            )
                         }
                         _ => eprintln!("planeweaver: the step `{part}` needs four fractions"),
                     }

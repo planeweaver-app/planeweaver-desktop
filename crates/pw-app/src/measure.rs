@@ -78,8 +78,8 @@ impl App {
         self.measure_mode
     }
 
-    /// Choose line or circle. An existing measurement keeps its ends and is
-    /// read in the new mode.
+    /// Choose a measurement mode. An existing measurement keeps its ends
+    /// and is read in the new mode.
     pub fn set_measure_mode(&mut self, mode: MeasureMode) {
         self.measure_mode = mode;
         if let Some(measurement) = self.measurement.as_mut() {
@@ -142,7 +142,7 @@ impl App {
     /// It exists only while the Measure tool is in hand, exactly like the
     /// DM's own overlay, so a tool change cannot leave a ruler on the
     /// players' map. It is drawn from the same [`Measurement`] the DM sees,
-    /// so both windows draw the same line or circle.
+    /// so both windows draw the same mark.
     pub fn shared_measurement(&self) -> Option<Measurement> {
         if !self.measure_shared || self.tool != Tool::Measure {
             return None;
@@ -150,8 +150,8 @@ impl App {
         self.measurement
     }
 
-    /// The measured distance in the map's unit: the line's length, or the
-    /// circle's radius.
+    /// The measured distance in the map's unit: the line's length, the
+    /// circle's radius, the cone's length or the square's side.
     pub fn measurement_distance(&self) -> Option<f32> {
         let measurement = self.measurement?;
         Some(measurement.distance(
