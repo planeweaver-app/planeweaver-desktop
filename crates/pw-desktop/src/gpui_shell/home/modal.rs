@@ -505,7 +505,10 @@ impl DmView {
                     "modal.delete_character.path",
                     &[("file", &format!("characters/{id}.json"))],
                 ),
-                pw_i18n::t("modal.delete_character.warning").to_string(),
+                pw_i18n::t_args(
+                    "modal.delete_character.warning",
+                    &[("portrait", &format!("characters/avatars/{id}.*"))],
+                ),
             ),
         };
         let mut panel = div()
@@ -598,6 +601,8 @@ impl DmView {
         let delete_ready = ready;
         let label = if is_campaign {
             pw_i18n::t("modal.delete_campaign.button")
+        } else if is_character {
+            pw_i18n::t("modal.delete_character.button")
         } else if is_note {
             pw_i18n::t("modal.delete_note.button")
         } else {

@@ -3723,7 +3723,11 @@ impl DmView {
                                 .h(px(13.0))
                                 .text_color(cx.theme().danger),
                         )
-                        .tooltip(pw_i18n::t("home.categories.delete.tooltip"))
+                        .tooltip(pw_i18n::t("home.character.categories.delete.tooltip"))
+                        .accessibility_label(pw_i18n::t_args(
+                            "home.character.categories.delete.label",
+                            &[("category", folder)],
+                        ))
                         .on_click(move |_, _, cx| {
                             cx.stop_propagation();
                             let folder = folder_owned.clone();

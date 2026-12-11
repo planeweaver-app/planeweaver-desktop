@@ -1324,6 +1324,14 @@ impl App {
             }
             return false;
         }
+        // The character document screen is in front: Escape returns to the
+        // Characters tab, exactly like Back. Letting the key fall through
+        // would close the campaign under a sheet that is still holding one
+        // of its characters.
+        if self.home_character_open() && code == Key::Escape {
+            self.home_close_character();
+            return false;
+        }
         let Some((focus, campaign_open, has_maps, section, action, note_open)) =
             self.home.as_ref().map(|home| {
                 (

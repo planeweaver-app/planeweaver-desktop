@@ -183,6 +183,15 @@ pub(crate) fn prepare_app(args: Args) -> crate::App {
                 app.home_set_section(crate::HomeSection::Notes);
                 app.home_open_delete_note_confirm(0);
             }
+            // A character's delete confirmation, for its picture.
+            Ok(value) if value.starts_with("confirm-character") => {
+                let index = hook_index(value);
+                app.home_open_campaign(index);
+                app.home_set_section(crate::HomeSection::Characters);
+                if let Some(home) = app.home_mut() {
+                    home.open_delete_character_confirm(0);
+                }
+            }
             // A character's or a note's context menu, at a stable anchor.
             Ok(value) if value.starts_with("menu-character") => {
                 let index = hook_index(value);

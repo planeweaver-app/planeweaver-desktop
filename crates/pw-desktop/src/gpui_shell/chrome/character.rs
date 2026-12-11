@@ -386,8 +386,13 @@ impl DmView {
                         .path(block_icon(block))
                         .w(px(14.0))
                         .h(px(14.0))
+                        // The selected row is filled with the primary, so
+                        // the icon takes the button's own foreground. Using
+                        // the primary colour here painted the icon the same
+                        // shade as the fill: the Common block, selected on
+                        // open, was the row whose icon disappeared.
                         .text_color(if selected {
-                            theme.primary
+                            theme.button_primary_foreground
                         } else {
                             theme.muted_foreground
                         }),

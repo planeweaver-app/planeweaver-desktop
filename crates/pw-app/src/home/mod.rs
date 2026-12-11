@@ -585,6 +585,10 @@ impl HomeState {
         self.ordered_folders.clear();
         let Some(index) = self.opened_index() else {
             self.selection = 0;
+            // A sheet belongs to the campaign that owns its file. Without
+            // that campaign it is a view of nothing, and its edits would
+            // write the character into whichever campaign opened next.
+            self.open_character = None;
             return;
         };
         let map_count = self.index.campaigns[index].maps.len();
@@ -612,6 +616,18 @@ impl HomeState {
         let character_scan = CharacterStore::from_campaign(&campaign).scan();
         self.characters = character_scan.characters;
         self.character_folders = character_scan.folders;
+        // The open sheet is one character in this list. A scan that no
+        // longer finds it (the file was deleted outside this screen, or the
+        // list was rebuilt after the deletion) closes the sheet instead of
+        // leaving a view whose file is gone.
+        if self.open_character.as_ref().is_some_and(|open| {
+            !self
+                .characters
+                .iter()
+                .any(|entry| entry.character.id == open.character.id)
+        }) {
+            self.open_character = None;
+        }
         let note_index = NoteStore::from_campaign(&campaign).index();
         self.notes = note_index.notes.clone();
         self.note_index = Some(note_index);
@@ -680,6 +696,9 @@ impl HomeState {
         if changed {
             self.section = HomeSection::Maps;
             self.selection = 0;
+            // A copied campaign can reuse a character's id. The sheet still
+            // belongs to the campaign that was open when it was opened.
+            self.open_character = None;
         }
         self.rebuild_opened(None);
         self.focus = if self.rows.is_empty() || self.section != HomeSection::Maps {
@@ -712,6 +731,7 @@ impl HomeState {
         self.rows.clear();
         self.characters.clear();
         self.notes.clear();
+        self.open_character = None;
         self.open_note = None;
         self.note_index = None;
         self.note_selection = 0;

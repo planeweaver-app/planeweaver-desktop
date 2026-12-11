@@ -80,7 +80,9 @@
 //!   system dialog's typed fallback, the import dialog, or the Open map
 //!   dialog. `picker` is accepted as the old name for `path`. `open`,
 //!   `open:1` and `open:1:notes` open a campaign (by list position and
-//!   section) for the start screen's proof pictures.
+//!   section) for the start screen's proof pictures. `confirm-character:3`
+//!   opens the first character's delete confirmation, and
+//!   `character:3:0` opens its document screen.
 //!   `PLANEWEAVER_GPUI_HOME_MAP=Hall.png` then opens that campaign's map
 //!   through the same home path the map card uses, so the editor keeps the
 //!   campaign and its Notes and Media sheets have a tree to show.

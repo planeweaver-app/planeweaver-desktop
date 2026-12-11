@@ -291,6 +291,18 @@ impl HomeState {
         self.confirm = None;
         self.menu = None;
         self.menu_at = None;
+        // The document screen draws whatever `open_character` holds. It is
+        // this character's sheet, not a copy that outlives it: keeping it
+        // after the file is gone leaves a view whose next edit would write
+        // the character back, and whose portrait and blocks refer to a file
+        // the campaign no longer has.
+        if self
+            .open_character
+            .as_ref()
+            .is_some_and(|open| open.character.id == id)
+        {
+            self.open_character = None;
+        }
         self.rebuild_opened(None);
         let message = pw_i18n::t_args("home.character.deleted", &[("name", &name)]);
         self.notice = Some(message.clone());
@@ -789,6 +801,98 @@ mod tests {
             assert!(home.confirm.is_none());
         }
         assert!(!path.is_file());
+    }
+
+    #[test]
+    fn deleting_the_character_whose_portrait_is_shown_closes_its_sheet() {
+        let (mut app, temp) = home_with_character("delete-portrait-open");
+        open(&mut app);
+        let id = app.home().unwrap().characters()[0].character.id;
+        let source = temp.path().join("rowan.png");
+        png_at(&source);
+        {
+            let home = app.home_mut().unwrap();
+            home.character_set_avatar(&source).unwrap();
+            assert!(home.open_delete_character_confirm(0));
+            home.delete_confirmed_character().unwrap();
+        }
+        // The sheet was a view of the deleted character: it must not survive
+        // the file, or its next edit would write the character back.
+        assert!(app.home().unwrap().character().is_none());
+        assert!(!app.home_character_open());
+        assert!(app.home().unwrap().characters().is_empty());
+        assert!(!temp
+            .path()
+            .join("Tomb/characters")
+            .join(format!("{id}.json"))
+            .is_file());
+        // A placed token may still draw the portrait, so the image stays.
+        assert!(temp
+            .path()
+            .join("Tomb/characters/avatars")
+            .join(format!("{id}.png"))
+            .is_file());
+    }
+
+    #[test]
+    fn deleting_the_character_with_the_selected_notes_block_closes_its_sheet() {
+        let (mut app, _temp) = home_with_character("delete-selected-block");
+        open(&mut app);
+        {
+            let home = app.home_mut().unwrap();
+            home.character_add_notes_block();
+            home.set_character_block(1);
+            assert_eq!(home.character_block(), 1);
+            assert!(home.open_delete_character_confirm(0));
+            home.delete_confirmed_character().unwrap();
+        }
+        assert!(app.home().unwrap().character().is_none());
+        assert_eq!(app.home().unwrap().character_block(), 0);
+        assert!(app.home().unwrap().characters().is_empty());
+    }
+
+    #[test]
+    fn deleting_a_character_placed_on_the_map_keeps_the_token_and_closes_its_sheet() {
+        let (mut app, _temp) = home_with_character("delete-placed-token");
+        open(&mut app);
+        let character = app.home().unwrap().characters()[0].character.id;
+        let token_id = app.home_place_character_token().unwrap();
+        assert_eq!(
+            app.document
+                .tokens
+                .iter()
+                .find(|token| token.id == token_id)
+                .and_then(|token| token.character),
+            Some(character)
+        );
+        {
+            let home = app.home_mut().unwrap();
+            assert!(home.open_delete_character_confirm(0));
+            home.delete_confirmed_character().unwrap();
+        }
+        assert!(app.home().unwrap().character().is_none());
+        assert!(!app.home_character_open());
+        // The token is the map's, not the character's: it keeps its id and
+        // label, and its portrait is why the avatar file stays.
+        let kept = app
+            .document
+            .tokens
+            .iter()
+            .find(|candidate| candidate.id == token_id)
+            .expect("the placed token stays on the map");
+        assert_eq!(kept.character, Some(character));
+        assert!(app.home_place_character_token().is_err());
+    }
+
+    #[test]
+    fn closing_the_campaign_closes_the_character_sheet() {
+        let (mut app, _temp) = home_with_character("delete-campaign-close");
+        open(&mut app);
+        assert!(app.home_character_open());
+        app.home_close_campaign();
+        // Escape on the sheet must return to the list; it must never close
+        // the campaign under a sheet that still holds one of its characters.
+        assert!(app.home().unwrap().character().is_none());
     }
 
     #[test]
