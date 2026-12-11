@@ -187,6 +187,9 @@ impl NoteSurface {
                 self.reader_key = Some(key);
             }
         }
+        if view.session.mode == NoteMode::Reader {
+            self.details_open = false;
+        }
         let card = match view.session.mode {
             NoteMode::Reader => self.reader(view, ops, cx),
             NoteMode::Editor => self.editor(view, ops, window, cx),
@@ -443,25 +446,51 @@ impl NoteSurface {
             .min_h_0()
             .child(div().size_full().px(px(16.0)).py(px(8.0)).child(body));
         if details_open {
-            body_area = body_area.child(
-                div()
-                    .absolute()
-                    .top(px(6.0))
-                    .right(px(16.0))
-                    .w(px(340.0))
-                    .rounded(px(10.0))
-                    .bg(theme.popover)
-                    .border_1()
-                    .border_color(theme.border)
-                    .shadow_md()
-                    .child(self.details(view, ops, cx)),
-            );
+            let close_view = cx.entity();
+            body_area = body_area
+                .child(div().absolute().inset_0().occlude().on_mouse_down(
+                    MouseButton::Left,
+                    move |_, _, cx| {
+                        close_view.update(cx, |surface, cx| {
+                            surface.details_open = false;
+                            cx.notify();
+                        });
+                        cx.stop_propagation();
+                    },
+                ))
+                .child(
+                    div()
+                        .absolute()
+                        .top(px(6.0))
+                        .right(px(16.0))
+                        .w(px(340.0))
+                        .rounded(px(10.0))
+                        .bg(theme.popover)
+                        .border_1()
+                        .border_color(theme.border)
+                        .shadow_md()
+                        .child(self.details(view, ops, cx)),
+                );
         }
         children.push(body_area.into_any_element());
         let view_entity = cx.entity();
         div()
             .size_full()
             .on_key_down(move |event, window, cx| {
+                if event.keystroke.key.eq_ignore_ascii_case("escape") {
+                    let mut closed = false;
+                    view_entity.update(cx, |surface, cx| {
+                        if surface.details_open {
+                            surface.details_open = false;
+                            closed = true;
+                            cx.notify();
+                        }
+                    });
+                    if closed {
+                        cx.stop_propagation();
+                    }
+                    return;
+                }
                 let modified =
                     event.keystroke.modifiers.control || event.keystroke.modifiers.platform;
                 if !modified {
@@ -510,7 +539,9 @@ impl NoteSurface {
             let label = pw_i18n::t(key);
             let mut button = Button::new(format!("pw-note-mode-{key}"))
                 .h(px(28.0))
-                .selected(held)
+                .tab_stop(!held)
+                .toggled(held)
+                .when(held, |button| button.bg(theme.muted))
                 .icon(
                     Icon::default()
                         .path(icon)
