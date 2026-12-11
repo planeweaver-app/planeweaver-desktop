@@ -477,8 +477,12 @@ impl Render for NoteWindowView {
         let ops = self.note_ops(cx);
         let surface = self.surface.clone();
         let outline_open = surface.read(cx).outline_open();
-        let outline = if outline_open && !headings.is_empty() {
-            surface.update(cx, |surface, cx| surface.outline(&headings, cx))
+        let title = self.session.note.title.clone();
+        let has_outline = surface.read(cx).has_outline(&title, &headings);
+        let outline = if outline_open && has_outline {
+            surface
+                .update(cx, |surface, cx| surface.outline(&title, &headings, cx))
+                .unwrap_or_else(|| div().into_any_element())
         } else {
             div().into_any_element()
         };
@@ -546,7 +550,7 @@ impl Render for NoteWindowView {
                     .on_click(move |_, _, cx| {
                         surface.update(cx, |surface, cx| surface.toggle_outline(cx));
                     });
-                if headings.is_empty() {
+                if !has_outline {
                     toggle = toggle.disabled(true);
                 }
                 toggle

@@ -61,6 +61,8 @@ impl DmView {
             .map(HomeState::note_headings)
             .unwrap_or_default();
         let outline_open = surface.read(cx).outline_open();
+        let title = open.note.title.clone();
+        let has_outline = surface.read(cx).has_outline(&title, &headings);
         let campaign = self
             .model
             .read(cx)
@@ -202,7 +204,7 @@ impl DmView {
                     .on_click(move |_, _, cx| {
                         surface.update(cx, |surface, cx| surface.toggle_outline(cx));
                     });
-                if headings.is_empty() {
+                if !has_outline {
                     toggle = toggle.disabled(true);
                 }
                 toggle
@@ -233,8 +235,10 @@ impl DmView {
                     .accessibility_label(close_label)
                     .on_click(move |_, _, cx| (close_ops)(cx))
             });
-        let outline = if outline_open && !headings.is_empty() {
-            surface.update(cx, |surface, cx| surface.outline(&headings, cx))
+        let outline = if outline_open && has_outline {
+            surface
+                .update(cx, |surface, cx| surface.outline(&title, &headings, cx))
+                .unwrap_or_else(|| div().into_any_element())
         } else {
             div().into_any_element()
         };

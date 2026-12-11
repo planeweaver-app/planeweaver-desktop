@@ -87,9 +87,6 @@ pub(crate) struct NoteSurface {
     /// waiting for the typing to stop.
     highlighted_body: String,
     highlight_pending: bool,
-    /// The note's title as of the last frame, for the reader's source and the
-    /// contents column: a leading heading that repeats it is not drawn again.
-    title: String,
 }
 
 /// One toolbar command. Each is one atomic edit through the textarea.
@@ -126,7 +123,6 @@ impl NoteSurface {
             body: String::new(),
             highlighted_body: String::new(),
             highlight_pending: false,
-            title: String::new(),
         }
     }
 
@@ -177,7 +173,6 @@ impl NoteSurface {
         if self.body != view.session.note.body {
             self.body = view.session.note.body.clone();
         }
-        self.title = view.session.note.title.clone();
         // Markdown highlighting is a decoration pass, never an edit: the
         // body is read, the ranges are set on the field, and the text, caret,
         // selection, undo and IME stay exactly as the person left them.
@@ -490,9 +485,9 @@ impl NoteSurface {
 
     /// The Read/Edit switch: one pair, in one place, in both modes.
     ///
-    /// The held segment is the theme's primary key — the same shape the DM/players
-    /// switch and the fog presets use — so the current mode is visible without
-    /// reading colour alone: the filled segment is the page you are on.
+    /// The held segment takes the `muted` fill and the primary ink, the shape
+    /// the Notes tab's list/grid pair uses, so the current mode is visible
+    /// without reading colour alone: the filled segment is the page you are on.
     fn mode_control(
         &self,
         view: &NoteView<'_>,
@@ -522,7 +517,7 @@ impl NoteSurface {
                         .w(px(14.0))
                         .h(px(14.0))
                         .text_color(if held {
-                            theme.primary_foreground
+                            theme.primary
                         } else {
                             theme.muted_foreground
                         }),
@@ -534,11 +529,7 @@ impl NoteSurface {
                         (action)(cx);
                     }
                 });
-            button = if held {
-                button.primary()
-            } else {
-                button.ghost()
-            };
+            button = button.ghost();
             row = row.child(button);
         }
         row.into_any_element()
@@ -1012,8 +1003,26 @@ impl NoteSurface {
         chips
     }
 
+    /// Whether the contents column has anything to show.
+    ///
+    /// A leading heading that repeats the note's title is the title, not a
+    /// section; a note whose only heading is that one has no contents.
+    pub(crate) fn has_outline(&self, title: &str, headings: &[Heading]) -> bool {
+        headings.iter().enumerate().any(|(index, heading)| {
+            heading.line.is_some() && !(index == 0 && heading_is_title(heading, title))
+        })
+    }
+
     /// The note's headings as a column, in read and edit mode.
-    pub(crate) fn outline(&self, headings: &[Heading], cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn outline(
+        &self,
+        title: &str,
+        headings: &[Heading],
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        if !self.has_outline(title, headings) {
+            return None;
+        }
         let theme = cx.theme().clone();
         let hover_bg = theme.muted;
         let view_entity = cx.entity();
@@ -1052,13 +1061,7 @@ impl NoteSurface {
                     .child(pw_i18n::t("home.note.outline.title")),
             );
         for (index, heading) in headings.iter().enumerate() {
-            // A leading heading that repeats the note's title is the title,
-            // not a section: the header already carries it, and the reader
-            // draws the body without it.
-            if index == 0
-                && heading.depth == 1
-                && heading.text.trim().eq_ignore_ascii_case(self.title.trim())
-            {
+            if index == 0 && heading_is_title(heading, title) {
                 continue;
             }
             let Some(line) = heading.line else {
@@ -1098,7 +1101,7 @@ impl NoteSurface {
                     }),
             );
         }
-        column.into_any_element()
+        Some(column.into_any_element())
     }
 
     /// Scroll the note to a body line.
@@ -1225,6 +1228,11 @@ impl NoteSurface {
 
 fn set_input(input: &Entity<InputState>, value: &str, window: &mut Window, cx: &mut App) {
     input.update(cx, |state, cx| state.set_value(value, window, cx));
+}
+
+/// Whether a heading is the note's title written again as its first heading.
+fn heading_is_title(heading: &Heading, title: &str) -> bool {
+    heading.depth == 1 && heading.text.trim().eq_ignore_ascii_case(title.trim())
 }
 
 /// The reader's source without a leading heading that repeats the title.

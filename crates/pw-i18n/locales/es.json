@@ -719,6 +719,7 @@
     "home.note.window.maximize": "Maximizar",
     "home.note.window.restore": "Restaurar",
     "home.note.window.close": "Cerrar la nota",
+    "home.note.window.detach": "Abrir en su propia ventana",
     "home.note.view.label": "Disposición de las notas",
     "home.note.view.list": "Lista",
     "home.note.view.grid": "Cuadrícula",

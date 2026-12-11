@@ -719,6 +719,7 @@
     "home.note.window.maximize": "Maximize",
     "home.note.window.restore": "Restore",
     "home.note.window.close": "Close the note",
+    "home.note.window.detach": "Open in its own window",
     "home.note.view.label": "Note layout",
     "home.note.view.list": "List",
     "home.note.view.grid": "Grid",
