@@ -129,6 +129,9 @@
 //! * `PLANEWEAVER_GPUI_HOME_HOVER=N` marks the Nth campaign row as the one
 //!   under the pointer before the first frame, so a picture can show the
 //!   rail's selected and hovered states side by side.
+//! * `PLANEWEAVER_GPUI_MEDIA_ROW=N` puts the highlight on that row of the
+//!   Media tab or sheet; `PLANEWEAVER_GPUI_MEDIA_MENU=selected` opens the
+//!   shared row menu on the selection, the state the context-menu key draws.
 //! * `PLANEWEAVER_GPUI_MEDIA_OPEN=name.ext` opens that media item in the
 //!   app's own floating window before the first frame;
 //!   `PLANEWEAVER_GPUI_MEDIA_ZOOM=fit|actual|250` gives a still its scale,
