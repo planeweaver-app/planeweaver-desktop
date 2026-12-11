@@ -351,6 +351,38 @@ fn the_note_details_labels_keep_their_eighty_points() {
 }
 
 #[test]
+fn the_settings_selects_hold_their_longest_names() {
+    // The narrow presentation's field is 338: 1 px border and 10 px padding
+    // on each side, the 14 px icon, and an 8 px gap on each side of the
+    // 16 px caret spend 68, leaving 270 for the word. A theme or language
+    // name wider than that would ellipsise in the trigger instead of pushing
+    // the popup, which is fixed to the same field.
+    line("settings theme select", 270.0, 14.0, MEDIUM, |_language| {
+        vec![
+            "Catppuccin Latte".to_string(),
+            "macOS Classic Light".to_string(),
+            "Everforest Light".to_string(),
+        ]
+    });
+    line(
+        "settings language select",
+        270.0,
+        14.0,
+        MEDIUM,
+        |language| {
+            [
+                "locale.english.name",
+                "locale.spanish.name",
+                "locale.chinese.name",
+            ]
+            .iter()
+            .map(|key| t_for(language, key).to_string())
+            .collect()
+        },
+    );
+}
+
+#[test]
 fn the_settings_footer_holds_apply_and_reset() {
     // The 150 and 110 point buttons each spend 2*10 of padding.
     line("settings apply", 130.0, 14.0, MEDIUM, |language| {
@@ -596,6 +628,9 @@ fn every_fit_case_names_a_real_key() {
         "home.note.details.characters",
         "settings.apply",
         "settings.reset",
+        "locale.english.name",
+        "locale.spanish.name",
+        "locale.chinese.name",
         "chrome.measure.line",
         "chrome.measure.circle",
         "chrome.measure.cone",

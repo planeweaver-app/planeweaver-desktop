@@ -50,6 +50,18 @@ pub(crate) const PANEL_BAR_WIDTH: f32 = 16.0;
 pub(crate) const PANEL_BAR_CLEARANCE: f32 = 2.0;
 pub(crate) const PANEL_BODY_RIGHT_PAD: f32 = PANEL_BAR_WIDTH + PANEL_BAR_CLEARANCE;
 
+/// The width a field fills inside a panel sheet.
+///
+/// The sheet's 380 points include a 1 px border on each side; the body is
+/// inset 16 on the right and 18 on the left (the 16 px inset plus the 2 px
+/// clearance for the centred view switch), reaches 12 points further right
+/// to meet the scrollbar's inset, and reserves the bar's 18 points. Settings'
+/// selects are this wide: 338 points at either window size.
+pub(crate) const PANEL_FIELD_WIDTH: f32 =
+    PANEL_WIDTH - 2.0 - PANEL_INSET - (PANEL_INSET + PANEL_SWITCH_CLEARANCE)
+        + (PANEL_INSET - PANEL_BAR_INSET)
+        - PANEL_BODY_RIGHT_PAD;
+
 /// The tone of a panel-level status row.
 ///
 /// The tone names the icon's *shape* only. It never names the icon's ink or

@@ -587,7 +587,7 @@ pub(crate) use accent::{
 pub(crate) use panel::PANEL_SWITCH_CLEARANCE;
 pub(crate) use panel::{
     panel_empty, panel_footer, panel_hint, panel_row, panel_section, panel_status, StatusTone,
-    PANEL_SECTION_GAP,
+    PANEL_FIELD_WIDTH, PANEL_SECTION_GAP,
 };
 pub(crate) mod pills;
 mod rail;

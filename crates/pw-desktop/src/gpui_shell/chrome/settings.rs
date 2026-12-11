@@ -139,6 +139,41 @@ pub(crate) fn commit_appearance(
 /// One entry in the theme menu: its name, its mode and the config to apply.
 type ThemeEntry = (SharedString, ThemeMode, Rc<ThemeConfig>);
 
+/// The width a Settings select fills in each presentation.
+///
+/// The field and its popup are one column: the trigger fills this width, and
+/// the popup takes the same number instead of a width of its own. The sheet's
+/// value is derived from the panel's anatomy ([`PANEL_FIELD_WIDTH`]); the
+/// screen's is the 520 point field inside its 640 point column. A popover is
+/// drawn in a separate layer, so it cannot inherit the trigger's layout
+/// width, but both sides can agree on the field they belong to.
+fn select_width(scope: crate::SettingsScope) -> f32 {
+    match scope {
+        crate::SettingsScope::Document => PANEL_FIELD_WIDTH,
+        crate::SettingsScope::Global => SETTINGS_FIELD,
+    }
+}
+
+/// The shared popup surface of a Settings select.
+///
+/// It takes exactly the width of the field the trigger fills, so the list is
+/// neither narrower nor wider than its control. The padding and border sit
+/// inside that width, as they do on the trigger, so the two agree in the 338
+/// point sheet and the 520 point screen column. The popover may slide at a
+/// window edge to stay inside it, but it is never resized.
+fn select_popup(width: f32, debug: &'static str, list: impl IntoElement, theme: &Theme) -> Div {
+    div()
+        .w(px(width))
+        .p(px(4.0))
+        .rounded(px(10.0))
+        .bg(theme.popover)
+        .border_1()
+        .border_color(theme.border)
+        .shadow_lg()
+        .debug_selector(move || debug.into())
+        .child(list)
+}
+
 /// The theme control and its menu.
 ///
 /// The trigger is an ordinary button; the list is a popover anchored under
@@ -170,10 +205,15 @@ pub(crate) fn theme_menu(
         .h(px(32.0))
         .child(
             div()
-                .w_full()
+                // Fill what is left beside the caret instead of claiming the
+                // whole content row: `w_full` here squeezes the caret out of
+                // the control's own padding.
+                .flex_1()
+                .min_w_0()
                 .flex()
                 .items_center()
                 .gap(px(8.0))
+                .debug_selector(|| "pw-theme-label".into())
                 .child(
                     Icon::default()
                         .path(icon)
@@ -190,7 +230,6 @@ pub(crate) fn theme_menu(
             &[("theme", active.as_ref())],
         ))
         .debug_selector(|| "pw-theme-trigger".into());
-
     let open_for_change = open.clone();
     let content_themes = themes;
     let content_active = active;
@@ -267,20 +306,14 @@ pub(crate) fn theme_menu(
                 row = if selected { row.primary() } else { row.ghost() };
                 list = list.child(row);
             }
-            let theme = cx.theme();
-            div()
-                .w(px(width))
-                .p(px(4.0))
-                .rounded(px(10.0))
-                .bg(theme.popover)
-                .border_1()
-                .border_color(theme.border)
-                .shadow_lg()
-                .debug_selector(|| "pw-theme-menu".into())
-                .child(list)
+            select_popup(width, "pw-theme-menu", list, cx.theme())
         };
 
-    Popover::new("pw-theme-popover")
+    // The width is part of the identity: the same menu opened over the start
+    // screen (520) and then over the map's sheet (338) is two layouts, and a
+    // popover kept open across that change must build its list at the new
+    // width instead of reusing the old layer.
+    Popover::new(("pw-theme-popover", width.to_bits() as usize))
         .appearance(false)
         .anchor(Anchor::TopLeft)
         .trigger_style(StyleRefinement::default().w_full())
@@ -322,10 +355,12 @@ fn language_menu(
         .h(px(32.0))
         .child(
             div()
-                .w_full()
+                .flex_1()
+                .min_w_0()
                 .flex()
                 .items_center()
                 .gap(px(8.0))
+                .debug_selector(|| "pw-language-label".into())
                 .child(
                     Icon::default()
                         .path("icons/languages.svg")
@@ -342,7 +377,6 @@ fn language_menu(
             &[("language", active_name)],
         ))
         .debug_selector(|| "pw-language-trigger".into());
-
     let open_for_change = open.clone();
     let content_open = open.clone();
     let menu =
@@ -394,20 +428,12 @@ fn language_menu(
                 row = if selected { row.primary() } else { row.ghost() };
                 list = list.child(row);
             }
-            let theme = cx.theme();
-            div()
-                .w(px(width))
-                .p(px(4.0))
-                .rounded(px(10.0))
-                .bg(theme.popover)
-                .border_1()
-                .border_color(theme.border)
-                .shadow_lg()
-                .debug_selector(|| "pw-language-menu".into())
-                .child(list)
+            select_popup(width, "pw-language-menu", list, cx.theme())
         };
 
-    Popover::new("pw-language-popover")
+    // Same reason as the theme menu: the width is part of the popover's
+    // identity so a scope change rebuilds the list at the new field width.
+    Popover::new(("pw-language-popover", width.to_bits() as usize))
         .appearance(false)
         .anchor(Anchor::TopLeft)
         .trigger_style(StyleRefinement::default().w_full())
@@ -425,38 +451,50 @@ impl DmView {
     ///
     /// The list is read from the registry rather than written here, so a
     /// theme added later appears without a second table.
-    fn theme_selector(&self, model: &Entity<Model>, cx: &mut Context<Self>) -> AnyElement {
+    fn theme_selector(
+        &self,
+        model: &Entity<Model>,
+        scope: crate::SettingsScope,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let themes: Vec<_> = ThemeRegistry::global(cx)
             .sorted_themes()
             .into_iter()
             .map(|theme| (theme.name.clone(), theme.mode, Rc::clone(theme)))
             .collect();
         let active = Theme::global(cx).theme_name().clone();
+        let width = select_width(scope);
         div()
-            .max_w(px(SETTINGS_FIELD))
+            .w(px(width))
             .child(theme_menu(
                 themes,
                 active,
                 self.theme_menu_open.clone(),
                 Some(model.clone()),
-                SETTINGS_FIELD,
+                width,
                 cx,
             ))
             .into_any_element()
     }
 
     /// The language: English, Spanish or Chinese, applied immediately.
-    fn language_selector(&self, model: &Entity<Model>, cx: &mut Context<Self>) -> AnyElement {
+    fn language_selector(
+        &self,
+        model: &Entity<Model>,
+        scope: crate::SettingsScope,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let active = model.read(cx).app.appearance.resolved_language();
+        let width = select_width(scope);
         panel_field(
             pw_i18n::t("settings.language.title"),
             div()
-                .max_w(px(SETTINGS_FIELD))
+                .w(px(width))
                 .child(language_menu(
                     active,
                     self.language_menu_open.clone(),
                     model.clone(),
-                    SETTINGS_FIELD,
+                    width,
                     cx,
                 ))
                 .into_any_element(),
@@ -858,12 +896,12 @@ impl DmView {
                 .gap(px(14.0))
                 .child(panel_field(
                     pw_i18n::t("settings.theme.title"),
-                    self.theme_selector(model, cx),
+                    self.theme_selector(model, scope, cx),
                     None,
                     cx,
                 ))
                 .child(self.accent_selector(model, cx))
-                .child(self.language_selector(model, cx))
+                .child(self.language_selector(model, scope, cx))
                 .child(
                     panel_hint(
                         pw_i18n::t_args(
@@ -1548,7 +1586,7 @@ mod tests {
                     active,
                     self.open.clone(),
                     None,
-                    320.0,
+                    388.0,
                     cx,
                 ))
                 .child(
@@ -1558,6 +1596,15 @@ mod tests {
                         .debug_selector(|| "pw-after-menu".into()),
                 )
         }
+    }
+
+    #[::core::prelude::v1::test]
+    fn the_settings_selects_fill_their_presentations() {
+        // The sheet is 380 points including its 1 px border each side; the
+        // body insets, the scrollbar's reach and the bar's reserve leave a
+        // 338 point field. The screen's field is 520 inside its 640 column.
+        assert_eq!(select_width(crate::SettingsScope::Document), 338.0);
+        assert_eq!(select_width(crate::SettingsScope::Global), 520.0);
     }
 
     fn draw(cx: &mut gpui_kit::VisualTestContext) {
@@ -1599,6 +1646,33 @@ mod tests {
             "the menu is bounded, not the whole theme list: {:?}",
             menu.size
         );
+        // The list is the trigger's column, not a width of its own: the
+        // sheet is 340 points and the screen field 520, and both used to
+        // starve the popup or let it run past the sheet's right edge.
+        assert_eq!(
+            menu.size.width, trigger.size.width,
+            "the popup takes the trigger's width ({:?} against {:?})",
+            menu.size, trigger.size
+        );
+        assert_eq!(
+            menu.left(),
+            trigger.left(),
+            "the popup starts on the trigger's left edge"
+        );
+        assert_eq!(
+            menu.right(),
+            trigger.right(),
+            "the popup ends on the trigger's right edge"
+        );
+        let label = cx
+            .debug_bounds("pw-theme-label")
+            .expect("the trigger's icon and label");
+        assert!(
+            label.right() < trigger.right() - px(20.0),
+            "the label leaves the caret inside the trigger: label ends at {:?}, trigger at {:?}",
+            label.right(),
+            trigger.right()
+        );
         assert_eq!(
             cx.debug_bounds("pw-after-menu").expect("the panel body"),
             marker,
@@ -1613,6 +1687,26 @@ mod tests {
             cx.debug_bounds("pw-after-menu").expect("the panel body"),
             marker,
             "closing the menu must not move the panel's content"
+        );
+
+        // The caret end is still the trigger: a press on the field's last
+        // few points opens the list, so the control is one surface and not
+        // a label that happens to sit beside a button.
+        cx.simulate_click(
+            point(trigger.right() - px(4.0), trigger.center().y),
+            Default::default(),
+        );
+        draw(cx);
+        draw(cx);
+        assert!(
+            open.get(),
+            "a press on the trigger's caret end opens the menu"
+        );
+        cx.simulate_click(point(px(4.0), px(4.0)), Default::default());
+        draw(cx);
+        assert!(
+            !open.get(),
+            "the caret-end press did not leave it stuck open"
         );
 
         // The trigger is the first tab stop; Enter on it opens the menu,
