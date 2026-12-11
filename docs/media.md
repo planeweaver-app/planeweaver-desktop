@@ -316,16 +316,35 @@ from 44.1 kHz).
 
 Rotation was checked against a lossless H.264 RGB clip made from a 320×180
 picture, so the decoder's output can be compared with the source byte for
-byte:
+byte, at both capture sizes. The "box" column is the picture's rotated
+bounding box, scaled to fit the frame and centred — the geometry
+`pw_app::RotatedFit` defines:
 
-| Angle | Frame | Result |
-|---|---|---|
-| 0° | 320×180 | **0** differing channels: the runner reproduces the source exactly |
-| 90° | 180×320 | **57,600 of 57,600** pixels exactly the clockwise transpose |
-| 180° | 320×180 | **57,600 of 57,600** exactly |
-| 270° | 180×320 | **57,600 of 57,600** exactly |
-| 45° | 320×180 | drawn box x 70..249, y 0..179; the bounding box is x 70.0..250.0, y 0..180 |
-| 30° | 320×180 | drawn box x 56..263; the bounding box is x 55.4..264.6 |
+| Frame | Angle | Drawn | Bounding box |
+|---|---|---|---|
+| 1280×720 | 0° | every pixel | x 0..1280, y 0..720 |
+| 1280×720 | 90° | x 437..841, full height | x 437.5..842.5 |
+| 1280×720 | 180° | every pixel | x 0..1280, y 0..720 |
+| 1280×720 | 270° | x 437..841, full height | x 437.5..842.5 |
+| 1280×720 | 30° | x 222..1057 | x 221.6..1058.4 |
+| 1000×620 | 0° | x 0..999, y 28..590 | x 0..1000, y 28.8..591.2 |
+| 1000×620 | 90° | x 325..673, full height | x 325.6..674.4 |
+| 1000×620 | 180° | x 0..999, y 28..590 | x 0..1000, y 28.7..591.2 |
+| 1000×620 | 270° | x 325..673, full height | x 325.6..674.4 |
+| 1000×620 | 30° | x 140..859 | x 139.7..860.3 |
+
+At a frame where the scale is exact, the quarter turns are pixel-exact copies
+of the source: 320×180 turned 90° into 180×320 gives **57,600 of 57,600**
+pixels identical to the clockwise transpose, and the same for 180° and 270°.
+0° at 320×180 reproduces the source with **0** differing channels.
+
+A still goes through the window's own rasteriser instead of the decoder's, so
+the two are checked against each other: the campaign's `tenna.webp` (402×420)
+presented at 45° into a 1280×720 window matches a reference rotation built
+from the source, centred on the same box, to a mean channel difference of
+**9 of 255** at a 10× downscale, with the same colour at the centre. Turning
+is clockwise: the source's top-left corner moves up and to the right, which
+is what both measurements show.
 
 A file that is not a video exits non-zero with a one-line reason; the Media
 sheet shows it as `Could not play <name>: <reason>` and the map returns.

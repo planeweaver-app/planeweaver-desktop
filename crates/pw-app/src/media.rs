@@ -1780,6 +1780,41 @@ mod tests {
     }
 
     #[test]
+    fn every_quarter_turn_fits_both_capture_sizes() {
+        // The two sizes the captures and the proof runs use. A quarter turn
+        // of a 320x180 picture is 180x320; the odd angle is its bounding box.
+        for (frame_width, frame_height) in [(1280.0_f32, 720.0), (1000.0, 620.0)] {
+            let frame = (frame_width, frame_height);
+            let straight = RotatedFit::contain(320.0, 180.0, 0.0, frame);
+            assert_eq!(straight.extent.0, 320.0 * straight.scale);
+            let turned = RotatedFit::contain(320.0, 180.0, 90.0, frame);
+            assert!(
+                (turned.extent.0 / turned.extent.1 - 180.0 / 320.0).abs() < 1e-3,
+                "a quarter turn is portrait at {frame:?}"
+            );
+            assert!(
+                (turned.extent.1 - frame_height).abs() < 0.01,
+                "and fills the height at {frame:?}"
+            );
+            let upside = RotatedFit::contain(320.0, 180.0, 180.0, frame);
+            assert_eq!(
+                (upside.extent.0, upside.extent.1),
+                (straight.extent.0, straight.extent.1),
+                "half a turn is the same box as none"
+            );
+            let other = RotatedFit::contain(320.0, 180.0, 270.0, frame);
+            assert_eq!(other.extent, turned.extent, "270 is 90 mirrored");
+            let odd = RotatedFit::contain(320.0, 180.0, 30.0, frame);
+            let (sin, cos) = 30.0_f32.to_radians().sin_cos();
+            let bound = (320.0 * cos + 180.0 * sin, 320.0 * sin + 180.0 * cos);
+            assert!(
+                (odd.extent.0 / bound.0 - odd.extent.1 / bound.1).abs() < 1e-3,
+                "the odd angle keeps the picture's own scale at {frame:?}"
+            );
+        }
+    }
+
+    #[test]
     fn the_sound_is_muted_until_the_dm_says_otherwise_and_survives_a_picture() {
         let mut app = editor();
         assert!(app.presentation_muted(), "nothing has ever made a sound");
