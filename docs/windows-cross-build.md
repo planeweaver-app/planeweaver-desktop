@@ -12,6 +12,8 @@ the cargo-xwin path, what it costs, and what is still unverified.
 - `cargo-xwin` 0.24.2 (`cargo install cargo-xwin`)
 - the `x86_64-pc-windows-msvc` target (`rustup target add ...`)
 - `clang-cl`, `lld-link`, `llvm-rc`, `clang`, `llvm-lib` and `llvm-ar`
+- `mingw-w64` (`x86_64-w64-mingw32-gcc`), which cross-builds the ZIP's trimmed
+  FFmpeg decoder; the script refuses to package a ZIP without it
 - `zip` for the distributable archive
 - no Docker: `cargo-xwin` downloads the MSVC CRT and Windows SDK itself
 
@@ -80,7 +82,7 @@ each pins its own version.
 ```text
 target-agents/x86_64-pc-windows-msvc/release/planeweaver.exe
 PE32+ executable for MS Windows 6.00 (GUI), x86-64, 9 sections
-42,814,464 bytes
+48,119,808 bytes
 ```
 
 `llvm-readobj --file-headers` reports the subsystem the launcher needs:
@@ -93,11 +95,12 @@ The ZIP is:
 
 ```text
 target-agents/dist/planeweaver-windows-x64-static.zip
-14,825,668 bytes
+17,792,631 bytes
 ```
 
-It contains `planeweaver.exe` and a short `README.txt` with the Windows
-10/11 requirements, the static-CRT statement, the contents, and what is not
+It contains `planeweaver.exe`, the trimmed `planeweaver-ffmpeg.exe` decoder,
+its licence and source offer, and a short `README.txt` with the Windows 10/11
+requirements, the static-CRT statement, the contents, and what is not
 included. The executable was **not run**.
 
 `llvm-readobj --coff-resources` still reports **10 resources**:
@@ -183,6 +186,24 @@ It is tied to this GPUI version's shaders; regenerate it when those change.
 `tvpipe` is still absent from the main `Cargo.lock`; this change touches only
 the GPUI Windows crate and the desktop build script.
 
+## The silent sound backend
+
+`crates/pw-desktop/src/gpui_shell/audio/none.rs` is the backend macOS and
+Windows compile: no PipeWire there yet, so it reports that the platform has no
+sound output. The media work gave the interface a `queued_seconds` — how much
+sound waits in the ring, which the picture is held back by — in `pipewire.rs`
+and asked for it from `video.rs`, but the stub never answered it. The Linux
+build, which takes `pipewire.rs`, was unaffected; the cross-build stopped at:
+
+```text
+error[E0599]: no associated function or constant named `queued_seconds`
+  --> crates/pw-desktop/src/gpui_shell/audio/none.rs:27:1
+```
+
+The stub now returns `0.0`, which is what a platform with no ring means:
+nothing is queued, and the players' window holds its frames on the model
+alone. Nothing else in the stub changed.
+
 ## Cost
 
 | item | cost |
@@ -190,8 +211,8 @@ the GPUI Windows crate and the desktop build script.
 | `cargo install cargo-xwin` | 1 min 06 s |
 | `~/.cache/cargo-xwin` | 1.2 GiB |
 | cross target directory | about 7.6 GiB |
-| static-CRT release build | 4 min 54 s |
-| ZIP | 14,825,668 bytes |
+| static-CRT release build | 4 min 54 s cold; 1 min 05 s if the graph is built |
+| ZIP | 17,792,631 bytes |
 | vendored shader bytes | 442,443 bytes |
 
 ## What is still unverified

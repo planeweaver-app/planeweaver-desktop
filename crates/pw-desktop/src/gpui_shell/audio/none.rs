@@ -47,6 +47,12 @@ impl AudioOut {
         None
     }
 
+    /// Always zero: there is no ring here, so the picture has nothing to wait
+    /// for and the players' window holds its frames on the model alone.
+    pub(crate) fn queued_seconds(&self) -> f64 {
+        0.0
+    }
+
     pub(crate) fn underflows(&self) -> u64 {
         0
     }
