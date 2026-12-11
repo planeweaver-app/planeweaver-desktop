@@ -335,31 +335,57 @@ impl DmView {
             ));
 
         if shown.kind == MediaKind::Video {
-            let muted = model.read(cx).app.presentation_muted();
-            let available = crate::gpui_shell::audio::AudioOut::available();
-            let sound_model = model.clone();
-            let sound = Checkbox::new("pw-media-sound")
-                .label(pw_i18n::t("media.present.sound"))
-                .checked(!muted)
-                .disabled(!available)
-                .on_change(move |checked, _, cx| {
-                    let checked = *checked;
-                    sound_model.update(cx, |model, cx| {
-                        model.app.set_presentation_muted(!checked);
-                        cx.notify();
-                    });
-                });
-            let hint = if available {
-                pw_i18n::t("media.present.sound.hint").to_string()
-            } else {
-                pw_i18n::t("media.video.silent_platform").to_string()
+            let (muted, available, audio_error) = {
+                let app = &model.read(cx).app;
+                (
+                    app.presentation_muted(),
+                    crate::gpui_shell::audio::AudioOut::available(),
+                    app.presentation_audio_error.clone(),
+                )
             };
-            controls = controls.child(panel_field(
-                pw_i18n::t("media.present.sound.title"),
-                sound.into_any_element(),
-                Some(hint),
-                cx,
-            ));
+            // A control that cannot work on this platform is not drawn at
+            // all: a disabled mute is a promise the build cannot keep.
+            let (control, hint) = if available {
+                let sound_model = model.clone();
+                let sound = Checkbox::new("pw-media-sound")
+                    .label(pw_i18n::t("media.present.sound"))
+                    .checked(!muted)
+                    .on_change(move |checked, _, cx| {
+                        let checked = *checked;
+                        sound_model.update(cx, |model, cx| {
+                            model.app.set_presentation_muted(!checked);
+                            cx.notify();
+                        });
+                    });
+                (
+                    sound.into_any_element(),
+                    pw_i18n::t("media.present.sound.hint").to_string(),
+                )
+            } else {
+                (
+                    div().into_any_element(),
+                    pw_i18n::t("media.video.silent_platform").to_string(),
+                )
+            };
+            let mut sound_field =
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(PANEL_SECTION_GAP))
+                    .child(panel_field(
+                        pw_i18n::t("media.present.sound.title"),
+                        control,
+                        Some(hint),
+                        cx,
+                    ));
+            if let Some(reason) = audio_error {
+                sound_field = sound_field.child(panel_status(
+                    StatusTone::Error,
+                    pw_i18n::t_args("media.present.audio_unavailable", &[("reason", &reason)]),
+                    cx,
+                ));
+            }
+            controls = controls.child(sound_field);
         }
 
         panel_section(

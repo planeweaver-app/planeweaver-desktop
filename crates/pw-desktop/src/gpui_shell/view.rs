@@ -61,6 +61,8 @@ pub(crate) struct DmView {
     /// the sentence, for the Media sheet. It is taken by the render, which
     /// is where the model can be changed.
     pub(crate) presentation_error: Option<(String, String)>,
+    /// Why the preview's sound could not start, for the Media sheet.
+    pub(crate) presentation_sound_error: Option<String>,
     /// Campaign icons decoded once, keyed by their file path and the file's
     /// modification time. A replaced icon is decoded again; a file that will
     /// not decode is `None`, so the fallback is not retried every frame.
@@ -850,6 +852,7 @@ impl DmView {
             presentation: PresentationSurface::default(),
             presentation_animating: false,
             presentation_error: None,
+            presentation_sound_error: None,
             campaign_icons: HashMap::new(),
             campaign_icon_presets: HashMap::new(),
             home_campaign_name_input,
@@ -1382,6 +1385,7 @@ impl DmView {
                         None
                     }
                 };
+                self.presentation_sound_error = self.presentation.take_sound_error();
                 return Some(FrameTiming {
                     image: image.unwrap_or_else(|| black_frame(width, height)),
                     build: started.elapsed(),

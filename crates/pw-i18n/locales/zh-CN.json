@@ -796,6 +796,7 @@
     "media.present.rotate.reset.tooltip": "将画面恢复为未旋转",
     "media.present.sound": "开启声音",
     "media.present.sound.hint": "通过本机的默认输出播放。开启前处于静音状态。",
+    "media.present.audio_unavailable": "无法启动声音：{reason}",
     "media.present.sound.title": "声音",
     "media.row.folder": "打开文件夹 {name}",
     "media.row.item": "选择 {name}，{kind}",

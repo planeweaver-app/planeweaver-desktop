@@ -233,6 +233,12 @@ impl Render for DmView {
                 cx.notify();
             });
         }
+        if let Some(reason) = self.presentation_sound_error.take() {
+            model.update(cx, |model, cx| {
+                model.app.presentation_audio_error = Some(reason);
+                cx.notify();
+            });
+        }
         if self.presentation_animating {
             window.request_animation_frame();
         }

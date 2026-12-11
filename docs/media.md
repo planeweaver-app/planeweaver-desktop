@@ -86,6 +86,10 @@ asking for the same picture again is not a request to undo a rotation.
   counted; when it runs ahead the newest samples are kept. macOS and Windows
   have no backend yet, so there the sheet offers no sound control, the video
   stays silent, and the sheet says so.
+- **A machine with no PipeWire daemon.** The picture plays and the sheet says
+  *The sound could not start: <reason>* in the Presentation section, because a
+  silent film with no explanation is a broken control; the message comes from
+  the backend's own connect error.
 
 ## Sync: audio is the clock, and the drift is measured
 
@@ -349,6 +353,21 @@ is what both measurements show.
 A file that is not a video exits non-zero with a one-line reason; the Media
 sheet shows it as `Could not play <name>: <reason>` and the map returns.
 
+## The captures
+
+The pictures live in this workshop's diary beside the other media surfaces',
+at `docs/media/media/present-*` — not in this repository, which keeps the
+mechanism. They are the DM's window on its **Players** segment with
+`diego_muere.mp4` turned 30° and unmuted, through the same `App` methods the
+sheet's controls call (`PLANEWEAVER_GPUI_MEDIA_PRESENT`,
+`PLANEWEAVER_GPUI_MEDIA_ANGLE`, `PLANEWEAVER_GPUI_MEDIA_SOUND`), at
+1280 × 720 and 1000 × 620 in Dark and Light. The 1000 × 620 Dark one is
+**withheld**: in that window the checked Sound control's indicator renders in
+the theme's muted fill instead of the primary one (measured fill
+`#303030` against `#fafafa` at 1280 × 720 and `#171717` at 1000 × 620 Light,
+while the app reports `muted false, available true` in the same run), so the
+three published pictures are the ones whose controls read correctly.
+
 ## The app's own viewer
 
 The Media tab and the Media sheet can open an item in the DM window as well as
@@ -373,7 +392,12 @@ There is still no scrub bar and no seeking.
 - **macOS and Windows have no sound backend yet.** The Windows runner is built
   with the same audio decoders, but the application asks for no sound there
   because there is no Rust output backend (WASAPI or CoreAudio) in this
-  change; the sheet says so instead of offering a dead control.
+  change; the sheet says so instead of offering a dead control — the checkbox
+  is not drawn at all where `AudioOut::available()` is false, and the field
+  carries only the platform's sentence. The Rust workspace still
+  cross-compiles for `x86_64-pc-windows-msvc` (the PipeWire module and its
+  dependency are target-gated to Unix), and the Windows ZIP therefore ships a
+  picture-only `planeweaver-ffmpeg.exe` whose audio code is never asked for.
 - **AV1 is not enabled.** AV1 phone exports are still rare; enabling it would
   add a decoder and a parser and is a measured change, not a silent one.
 - **HDR is not tone-mapped.** A 10-bit HDR phone clip decodes and plays, but

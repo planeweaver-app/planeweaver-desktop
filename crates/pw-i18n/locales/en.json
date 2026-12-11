@@ -796,6 +796,7 @@
     "media.present.rotate.reset.tooltip": "Put the picture back to square",
     "media.present.sound": "Sound on",
     "media.present.sound.hint": "Plays on this machine's default output. It is muted until you turn it on.",
+    "media.present.audio_unavailable": "The sound could not start: {reason}",
     "media.present.sound.title": "Sound",
     "media.row.folder": "Open folder {name}",
     "media.row.item": "Select {name}, {kind}",

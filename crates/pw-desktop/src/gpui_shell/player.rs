@@ -430,6 +430,12 @@ impl Render for PlayerView {
                     self.report_video_failure(&name, &reason, cx);
                 }
             }
+            if let Some(reason) = self.presentation.take_sound_error() {
+                self.model.update(cx, |model, cx| {
+                    model.app.presentation_audio_error = Some(reason);
+                    cx.notify();
+                });
+            }
             if animated {
                 window.request_animation_frame();
             }

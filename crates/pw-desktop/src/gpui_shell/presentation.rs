@@ -67,6 +67,8 @@ pub(crate) struct PresentationSurface {
     /// Where the audio playout was when the last frame was drawn, for the
     /// players' trace's drift column.
     drift_ms: Option<f64>,
+    /// Why this presentation's sound could not start, for the sheet.
+    sound_error: Option<String>,
     /// The A/V trace, when `PLANEWEAVER_GPUI_AV_TRACE` names a file.
     trace: Option<AvTrace>,
 }
@@ -160,12 +162,22 @@ impl Default for PresentationSurface {
             video_image: None,
             video_recent: VecDeque::new(),
             drift_ms: None,
+            sound_error: None,
             trace: AvTrace::from_env(),
         }
     }
 }
 
 impl PresentationSurface {
+    /// Why the sound could not start, once: the reason the sheet shows.
+    pub(crate) fn take_sound_error(&mut self) -> Option<String> {
+        let reason = self.sound_error.take();
+        if let Some(video) = self.video.as_mut() {
+            self.sound_error = video.take_audio_error();
+        }
+        reason
+    }
+
     /// The last A/V drift this window measured, in milliseconds, positive
     /// when the picture is ahead of the sound.
     pub(crate) fn drift_ms(&self) -> Option<f64> {
@@ -297,6 +309,9 @@ impl PresentationSurface {
         }
         if let Some(video) = self.video.as_mut() {
             video.set_muted(muted);
+            if self.sound_error.is_none() {
+                self.sound_error = video.take_audio_error();
+            }
         }
         let mut ended = false;
         let state = self.video.as_mut().map(|video| video.poll());

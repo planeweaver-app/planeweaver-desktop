@@ -12,7 +12,7 @@ real battle map. Nothing here is a mock-up.
 | `campaign-library.png` | A campaign in the start screen, with its maps, characters and notes. |
 | `notes-panel/` | The map's Notes sheet at 1280×720 and 1000×620, Dark and Light, with the map's own notes above the campaign's tree. |
 | `media/` | The Media tab and the Media sheet at both sizes and themes, and a video playing in the players' window. |
-| `media/present-1280x720-…`, `media/present-1000x620-…` | A video presented to the players, turned 30° clockwise, with the sheet's Rotation and Sound controls: each size in Dark and Light. `media/README.md` has the state and the hooks. |
+| *(the presentation captures live in the diary)* | A presented video turned 30° with the sheet's Rotation and Sound controls is in this workshop's `docs/media/media/present-*` — not here: the diary keeps the media surfaces' pictures, this repository keeps the mechanism (`docs/media.md`). |
 | `start-screen.png` | The start screen: the campaigns, the library and the keyboard hints. |
 
 ## How they were made
@@ -29,12 +29,13 @@ session's display; no output's mode, scale, transform or position was read
 or changed. The capture is the nested compositor's own output, so the window
 in it is exactly the size the picture claims.
 
-The presentation pictures are the same kind of capture, with the DM's window
-on its **Players** segment so the presentation is what fills it: the
-campaign's own `diego_muere.mp4`, turned 30° and unmuted through the
-`PLANEWEAVER_GPUI_MEDIA_PRESENT`, `PLANEWEAVER_GPUI_MEDIA_ANGLE` and
-`PLANEWEAVER_GPUI_MEDIA_SOUND` hooks, which are the same `App` methods the
-sheet's controls call.
+The presentation pictures are the diary's, at `docs/media/media/present-*`:
+the same kind of capture, with the DM's window on its **Players** segment so
+the presentation fills it, the campaign's own `diego_muere.mp4` turned 30°
+and unmuted through the `PLANEWEAVER_GPUI_MEDIA_PRESENT`,
+`PLANEWEAVER_GPUI_MEDIA_ANGLE` and `PLANEWEAVER_GPUI_MEDIA_SOUND` hooks, which
+are the same `App` methods the sheet's controls call. Their state and hooks are
+written down beside them, in the diary's `docs/media/README.md`.
 
 The map and the token art are the authors' work and are not covered by this
 repository's licence.

@@ -232,6 +232,12 @@ pub struct App {
     /// players' window applies the change on its next frame without starting
     /// the decoder again.
     pub(crate) sound_revision: u64,
+    /// Why the presented video's sound could not start, when it could not.
+    ///
+    /// The picture plays either way; this is what the sheet says so a silent
+    /// film is never a mystery. It is view state and is cleared by the next
+    /// presentation or by stopping.
+    pub presentation_audio_error: Option<String>,
     /// Which sections the settings panel shows.
     pub settings_scope: SettingsScope,
     /// The library roots the global Settings sheet is editing.
@@ -535,6 +541,7 @@ impl App {
             presentation_revision: 0,
             media_sound_muted: true,
             sound_revision: 0,
+            presentation_audio_error: None,
             settings_scope: SettingsScope::Document,
             settings_roots: Vec::new(),
             settings_notice: None,

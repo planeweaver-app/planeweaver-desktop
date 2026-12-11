@@ -1075,6 +1075,7 @@ impl App {
         } else {
             0.0
         };
+        self.presentation_audio_error = None;
         self.presentation = Some(Presentation {
             relative: entry.relative_path(),
             name: entry.name.clone(),
@@ -1092,6 +1093,7 @@ impl App {
 
     /// Stop presenting and put the map back in the players' window.
     pub fn stop_presentation(&mut self) {
+        self.presentation_audio_error = None;
         if self.presentation.take().is_some() {
             self.presentation_revision = self.presentation_revision.wrapping_add(1);
         }

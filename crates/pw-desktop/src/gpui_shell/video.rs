@@ -199,6 +199,11 @@ pub(crate) struct VideoPlayer {
     latest: Option<DecodedFrame>,
     /// The sound, when this window owns it.
     audio: Option<AudioOut>,
+    /// Why the sound could not start, when it could not.
+    ///
+    /// It is handed to the Media sheet rather than printed, because a person
+    /// watching a silent film needs the reason where the control is.
+    audio_error: Option<String>,
     /// The smoothed hold the picture waits out, in seconds.
     hold_seconds: Option<f64>,
     /// What the closed loop has been told to add to that hold, in seconds.
@@ -370,6 +375,7 @@ impl VideoPlayer {
         let reader_slot = Arc::clone(&frames);
         std::thread::spawn(move || pump_frames(stdout, frame_size, header, reader_slot));
 
+        let mut audio_error = None;
         let audio = match audio_read {
             None => None,
             Some(read) => match AudioOut::start(read) {
@@ -380,6 +386,7 @@ impl VideoPlayer {
                 Ok(None) => None,
                 Err(reason) => {
                     eprintln!("planeweaver: the presentation's sound: {reason}");
+                    audio_error = Some(reason);
                     None
                 }
             },
@@ -393,6 +400,7 @@ impl VideoPlayer {
             pending: VecDeque::new(),
             latest: None,
             audio,
+            audio_error,
             hold_seconds: None,
             hold_correction: 0.0,
             stderr_path,
@@ -475,6 +483,12 @@ impl VideoPlayer {
     /// smoothed model plus whatever the closed loop has added.
     pub(crate) fn hold_seconds(&self) -> f64 {
         (self.hold_seconds.unwrap_or(0.0) + self.hold_correction).clamp(0.0, MAX_HOLD.as_secs_f64())
+    }
+
+    /// Why the sound could not start, once. The sheet shows it; a second
+    /// frame does not repeat it.
+    pub(crate) fn take_audio_error(&mut self) -> Option<String> {
+        self.audio_error.take()
     }
 
     /// Frames the device asked for and did not get, and frames dropped

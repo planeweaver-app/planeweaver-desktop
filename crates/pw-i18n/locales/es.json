@@ -796,6 +796,7 @@
     "media.present.rotate.reset.tooltip": "Devuelve la imagen a su posición original",
     "media.present.sound": "Sonido activado",
     "media.present.sound.hint": "Se reproduce en la salida predeterminada de este equipo. Está silenciado hasta que lo actives.",
+    "media.present.audio_unavailable": "No se pudo iniciar el sonido: {reason}",
     "media.present.sound.title": "Sonido",
     "media.row.folder": "Abrir la carpeta {name}",
     "media.row.item": "Seleccionar {name}, {kind}",
