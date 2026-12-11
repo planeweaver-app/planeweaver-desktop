@@ -637,7 +637,7 @@
     "modal.delete_character.button": "Delete character",
     "modal.delete_character.purpose": "The character file is deleted permanently. This campaign has no trash for characters.",
     "modal.delete_character.path": "File: {file}",
-    "modal.delete_character.warning": "The portrait stays in {portrait} so placed tokens still draw it. Notes and tokens that point at the character are left behind, and the preserved import archive is deleted with the file.",
+    "modal.delete_character.warning": "The portrait under characters/avatars/ stays so placed tokens still draw it. Notes and tokens that point at the character are left behind, and the preserved import archive is deleted with the file.",
     "modal.delete_character.aria": "Delete character {name}",
     "character.summary.custom_empty": "No custom fields.",
     "character.summary.custom_hint": "The first format's attributes and any unknown sheet keys are kept here.",

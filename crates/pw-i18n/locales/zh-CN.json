@@ -637,7 +637,7 @@
     "modal.delete_character.button": "删除角色",
     "modal.delete_character.purpose": "该角色文件将被永久删除。此战役没有角色回收站。",
     "modal.delete_character.path": "文件：{file}",
-    "modal.delete_character.warning": "头像会留在 {portrait}，已放置的标记仍会绘制它。指向该角色的笔记和标记会保留，而保留的导入存档会随文件一起删除。",
+    "modal.delete_character.warning": "头像会留在 characters/avatars/，已放置的标记仍会绘制它。指向该角色的笔记和标记会保留，而保留的导入存档会随文件一起删除。",
     "modal.delete_character.aria": "删除角色 {name}",
     "character.summary.custom_empty": "没有自定义字段。",
     "character.summary.custom_hint": "第一版格式的属性和未知的角色表字段都保留在这里。",

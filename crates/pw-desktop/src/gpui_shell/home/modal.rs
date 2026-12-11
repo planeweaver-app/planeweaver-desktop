@@ -516,10 +516,7 @@ impl DmView {
                     "modal.delete_character.path",
                     &[("file", &format!("characters/{id}.json"))],
                 ),
-                pw_i18n::t_args(
-                    "modal.delete_character.warning",
-                    &[("portrait", &format!("characters/avatars/{id}.*"))],
-                ),
+                pw_i18n::t("modal.delete_character.warning").to_string(),
             ),
         };
         let mut panel = div()
