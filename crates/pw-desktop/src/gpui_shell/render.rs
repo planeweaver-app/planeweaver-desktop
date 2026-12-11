@@ -361,6 +361,16 @@ impl Render for DmView {
         if model.read(cx).context_menu.is_some() {
             root = root.child(self.token_menu(&model, cx));
         }
+        // The Maps sheet's own layers sit over it in this order: the card's
+        // menu under the pointer, then the rename and delete confirmations
+        // that menu can open. They are appended after the sheets so a menu is
+        // never clipped by the sheet that owns the card.
+        if panel == Some(Panel::Library) {
+            root = root
+                .child(self.library_menu_layer(cx))
+                .child(self.library_rename_layer(cx))
+                .child(self.library_delete_layer(cx));
+        }
         // The app's media window and the delete confirmation sit over the
         // sheets they were opened from; presenting is a different action and
         // the players' window keeps its own picture.

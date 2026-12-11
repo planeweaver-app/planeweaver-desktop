@@ -166,6 +166,20 @@ pub struct App {
     pub library_all_maps_collapsed: bool,
     /// The Maps sheet's category folders folded away, by name.
     pub library_collapsed: Vec<String>,
+    /// The Maps sheet's category edit mode: drag grips and delete controls.
+    ///
+    /// The start screen keeps its own in [`crate::HomeState`]; the sheet is
+    /// the same list on a second surface, so it has the same edit mode
+    /// without borrowing the screen's state.
+    pub library_categories_editing: bool,
+    /// The Maps sheet's inline new-category field is open.
+    pub library_new_category_open: bool,
+    /// The open map card menu: which map, and where the press happened.
+    pub library_menu: Option<LibraryMenu>,
+    /// The delete confirmation in front of the sheet, if any.
+    pub library_delete: Option<LibraryDelete>,
+    /// The rename form in front of the sheet, if any.
+    pub library_rename: Option<LibraryRename>,
     /// Maps opened in this session, newest first.
     ///
     /// The panel keeps them when no campaign owns the open map: a DM who
@@ -574,6 +588,11 @@ impl App {
             library_campaign: None,
             library_all_maps_collapsed: false,
             library_collapsed: Vec::new(),
+            library_categories_editing: false,
+            library_new_category_open: false,
+            library_menu: None,
+            library_delete: None,
+            library_rename: None,
             library_recent: Vec::new(),
             library_notice: None,
             library_notice_action: None,

@@ -251,6 +251,10 @@ impl App {
     /// not see it is not a library.
     pub fn open_library(&mut self) {
         self.library_open = true;
+        self.library_menu = None;
+        self.library_delete = None;
+        self.library_rename = None;
+        self.library_error = None;
         self.tokens_open = false;
         self.settings_open = false;
         self.media_open = false;
@@ -258,7 +262,6 @@ impl App {
         self.stop_presentation();
         self.media_close_viewer();
         self.media_delete = None;
-        self.library_error = None;
         self.refresh_library();
         // Start where the DM already is: the map they are looking at is
         // the one most likely to be next. A campaign owns its own list and
@@ -280,6 +283,9 @@ impl App {
     pub fn close_library(&mut self) {
         self.library_open = false;
         self.library_error = None;
+        self.library_menu = None;
+        self.library_delete = None;
+        self.library_rename = None;
     }
 
     /// Open the token panel, rescanning the tokens directory first.
@@ -496,6 +502,9 @@ impl App {
         self.media_close_viewer();
         self.media_delete = None;
         self.library_error = None;
+        self.library_menu = None;
+        self.library_delete = None;
+        self.library_rename = None;
     }
 
     /// Whether a right-hand sheet is open.

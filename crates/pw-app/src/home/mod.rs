@@ -47,7 +47,7 @@ use pw_store::library::{
 };
 use pw_store::notes::{NoteEntry, NoteIndex, NoteStore};
 
-mod categories;
+pub(crate) mod categories;
 mod character;
 mod form;
 mod icon;
@@ -1295,36 +1295,7 @@ impl HomeState {
     pub fn rename_map(&mut self, path: Option<&Path>, name: &str) -> Result<String, String> {
         let path = path.ok_or_else(|| pw_i18n::t("home.error.map_gone").to_string())?;
         let name = name.trim();
-        if name.is_empty() || name.contains('/') || name.contains('\\') {
-            return Err(pw_i18n::t("home.error.map_name").to_string());
-        }
-        let Some(parent) = path.parent() else {
-            return Err(pw_i18n::t("home.error.map_name").to_string());
-        };
-        let extension = path.extension().map(|extension| extension.to_os_string());
-        let has_extension = extension.as_ref().is_some_and(|extension| {
-            Path::new(name)
-                .extension()
-                .is_some_and(|typed| typed.eq_ignore_ascii_case(extension))
-        });
-        let mut file_name = std::ffi::OsString::from(name);
-        if let (false, Some(extension)) = (has_extension, extension) {
-            file_name.push(".");
-            file_name.push(extension);
-        }
-        let destination = parent.join(&file_name);
-        if destination.exists() {
-            return Err(pw_i18n::t("home.error.map_exists").to_string());
-        }
-        std::fs::rename(path, &destination).map_err(|error| error.to_string())?;
-        let old_session = pw_store::library::session_path(path);
-        if old_session.is_file() {
-            let new_session = pw_store::library::session_path(&destination);
-            if let Err(error) = std::fs::rename(&old_session, &new_session) {
-                let _ = std::fs::rename(&destination, path);
-                return Err(error.to_string());
-            }
-        }
+        let destination = crate::library::rename_map_file(path, name)?;
         self.refresh();
         if let Some(index) = self.rows.iter().position(|row| {
             self.map(*row)

@@ -841,6 +841,24 @@ impl Model {
             }
             self.context_menu = None;
         }
+        // The Maps sheet's card menu floats over the map outside the sheet.
+        // A press on one of its rows belongs to that row; a press anywhere
+        // else dismisses it without also beginning a stroke underneath.
+        if let Some(menu) = self.app.library_menu.as_ref() {
+            let (left, top) = crate::gpui_shell::home::panes::menu_origin(
+                Some(menu.at),
+                (self.last_logical.0 * 0.5, self.last_logical.1 * 0.5),
+                self.last_logical,
+                LIBRARY_MENU_SIZE,
+            );
+            let (width, height) = LIBRARY_MENU_SIZE;
+            let inside = x >= left && x <= left + width && y >= top && y <= top + height;
+            if !inside {
+                self.app.library_close_menu();
+                cx.notify();
+            }
+            return;
+        }
         // The Share popover is a floating card, not a mode. A press inside
         // it belongs to it; a press on a side sheet belongs to the sheet and
         // leaves the picker where it is, so the two stay usable together.
@@ -1174,6 +1192,16 @@ impl Model {
         if self.context_menu.is_some() {
             let escape = key == "escape";
             self.context_menu = None;
+            if escape {
+                cx.notify();
+                return;
+            }
+        }
+        // The Maps sheet's card menu is a pointer menu, but Escape must close
+        // it as it closes every other one.
+        if self.app.library_menu.is_some() {
+            let escape = key == "escape";
+            self.app.library_close_menu();
             if escape {
                 cx.notify();
                 return;

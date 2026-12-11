@@ -26,6 +26,37 @@ pub struct LibraryEntry {
     pub directory: PathBuf,
 }
 
+/// An open map card menu in the editor's Maps sheet.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LibraryMenu {
+    /// The map whose card was pressed.
+    pub path: PathBuf,
+    /// Where the press happened, in the window's logical pixels.
+    pub at: (f32, f32),
+}
+
+/// The delete confirmation in front of the Maps sheet.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LibraryDelete {
+    /// The campaign that owns the map.
+    pub campaign: Campaign,
+    /// The map file, exactly as the library listed it.
+    pub path: PathBuf,
+    /// The map's display name.
+    pub name: String,
+}
+
+/// The rename form in front of the Maps sheet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LibraryRename {
+    /// The map file to rename.
+    pub path: PathBuf,
+    /// What the DM has typed.
+    pub name: String,
+    /// The last validation or filesystem error, shown in the form.
+    pub error: Option<String>,
+}
+
 /// A map image and its document, fully decoded and its session applied.
 ///
 /// The desktop shell decodes this on a background thread and installs it
@@ -70,6 +101,47 @@ pub fn load_map_for_open_with_progress(
         image,
         session,
     })
+}
+
+/// Rename a map file and its session beside it.
+///
+/// The extension is kept unless the DM typed it, a destination that already
+/// exists is refused, and a failed session rename puts the map back. Both the
+/// start screen's map menu and the editor's Maps sheet use this one rule, so
+/// the two surfaces cannot rename differently.
+pub fn rename_map_file(path: &Path, name: &str) -> Result<PathBuf, String> {
+    let name = name.trim();
+    if name.is_empty() || name.contains('/') || name.contains('\\') {
+        return Err(pw_i18n::t("home.error.map_name").to_string());
+    }
+    let Some(parent) = path.parent() else {
+        return Err(pw_i18n::t("home.error.map_name").to_string());
+    };
+    let extension = path.extension().map(|extension| extension.to_os_string());
+    let has_extension = extension.as_ref().is_some_and(|extension| {
+        Path::new(name)
+            .extension()
+            .is_some_and(|typed| typed.eq_ignore_ascii_case(extension))
+    });
+    let mut file_name = std::ffi::OsString::from(name);
+    if let (false, Some(extension)) = (has_extension, extension) {
+        file_name.push(".");
+        file_name.push(extension);
+    }
+    let destination = parent.join(&file_name);
+    if destination.exists() {
+        return Err(pw_i18n::t("home.error.map_exists").to_string());
+    }
+    std::fs::rename(path, &destination).map_err(|error| error.to_string())?;
+    let old_session = session_path(path);
+    if old_session.is_file() {
+        let new_session = session_path(&destination);
+        if let Err(error) = std::fs::rename(&old_session, &new_session) {
+            let _ = std::fs::rename(&destination, path);
+            return Err(error.to_string());
+        }
+    }
+    Ok(destination)
 }
 
 impl App {
@@ -234,6 +306,106 @@ impl App {
             }
             None => self.library_all_maps_collapsed = !self.library_all_maps_collapsed,
         }
+    }
+
+    /// Whether the Maps sheet's category edit mode is on.
+    pub fn library_categories_editing(&self) -> bool {
+        self.library_categories_editing
+    }
+
+    /// Turn the Maps sheet's category edit mode on or off.
+    ///
+    /// Turning it off closes the new-category field, exactly as the start
+    /// screen's Edit categories / Done does.
+    pub fn library_set_categories_editing(&mut self, editing: bool) {
+        self.library_categories_editing = editing;
+        if !editing {
+            self.library_new_category_open = false;
+        }
+    }
+
+    /// Whether the sheet's inline new-category field is open.
+    pub fn library_new_category_open(&self) -> bool {
+        self.library_new_category_open
+    }
+
+    /// Show or hide the sheet's inline new-category field.
+    pub fn library_set_new_category_open(&mut self, open: bool) {
+        self.library_new_category_open = open;
+    }
+
+    /// Create a category in the campaign that owns the open map.
+    pub fn library_create_category(&mut self, name: &str) -> Result<String, String> {
+        let campaign = self
+            .library_campaign
+            .clone()
+            .ok_or_else(|| pw_i18n::t("library.error.no_campaign").to_string())?;
+        let library = self
+            .campaign_library
+            .as_ref()
+            .ok_or_else(|| pw_i18n::t("library.error.not_loaded").to_string())?
+            .clone();
+        let created = crate::home::categories::create_folder(&library, &campaign, name)
+            .map_err(|error| error.to_string())?;
+        self.library_collapsed.retain(|folder| folder != &created);
+        self.library_set_categories_editing(true);
+        self.library_set_new_category_open(false);
+        self.refresh_library();
+        let message = pw_i18n::t_args(
+            "library.notice.folder_created",
+            &[("folder", created.as_str())],
+        );
+        self.library_notice = Some(message.clone());
+        self.library_notice_action = None;
+        self.library_error = None;
+        Ok(message)
+    }
+
+    /// Move a category to another place in the order.
+    ///
+    /// The order is the campaign's own `folders.json`, the same file the start
+    /// screen's Edit categories writes, so the two surfaces cannot disagree.
+    pub fn library_reorder_categories(&mut self, from: usize, to: usize) -> Result<(), String> {
+        let campaign = self
+            .library_campaign
+            .clone()
+            .ok_or_else(|| pw_i18n::t("library.error.no_campaign").to_string())?;
+        crate::home::categories::reorder(&campaign, from, to).map_err(|error| error.to_string())?;
+        self.refresh_library();
+        self.library_error = None;
+        Ok(())
+    }
+
+    /// Delete a category: its maps move to the top level, never to the trash.
+    pub fn library_delete_category(&mut self, folder: &str) -> Result<usize, String> {
+        let campaign = self
+            .library_campaign
+            .clone()
+            .ok_or_else(|| pw_i18n::t("library.error.no_campaign").to_string())?;
+        let library = self
+            .campaign_library
+            .as_ref()
+            .ok_or_else(|| pw_i18n::t("library.error.not_loaded").to_string())?
+            .clone();
+        let moved = crate::home::categories::remove_folder(&library, &campaign, folder)
+            .map_err(|error| error.to_string())?;
+        self.library_collapsed.retain(|name| name != folder);
+        self.refresh_library();
+        let message = if moved == 0 {
+            pw_i18n::t_args(
+                "library.notice.category_deleted_empty",
+                &[("category", folder)],
+            )
+        } else {
+            pw_i18n::t_args(
+                "library.notice.category_deleted",
+                &[("category", folder), ("count", &moved.to_string())],
+            )
+        };
+        self.library_notice = Some(message);
+        self.library_notice_action = None;
+        self.library_error = None;
+        Ok(moved)
     }
 
     /// The maps opened in this session, newest first.
@@ -580,6 +752,140 @@ impl App {
         self.library_notice = Some(message.clone());
         self.library_notice_action = None;
         self.library_error = None;
+        Ok(message)
+    }
+
+    /// Open the map card's menu under the pointer.
+    pub fn library_open_menu_at(&mut self, path: &Path, at: (f32, f32)) -> bool {
+        if !self
+            .library_campaign
+            .as_ref()
+            .is_some_and(|campaign| campaign.maps.iter().any(|map| same_path(&map.path, path)))
+        {
+            return false;
+        }
+        self.library_menu = Some(LibraryMenu {
+            path: path.to_path_buf(),
+            at,
+        });
+        true
+    }
+
+    /// Dismiss the map card menu.
+    pub fn library_close_menu(&mut self) {
+        self.library_menu = None;
+    }
+
+    /// Ask to delete a map, putting the confirmation in front.
+    ///
+    /// The sheet never deletes on the press: the map and its session are
+    /// files on disk, so the confirmation names the map first. The open map
+    /// is refused here as well as in the menu, because the document on screen
+    /// would point at a file that no longer exists.
+    pub fn library_request_delete(&mut self, path: &Path) -> Result<(), String> {
+        if self
+            .map_path
+            .as_ref()
+            .is_some_and(|open| same_path(open, path))
+        {
+            return Err(pw_i18n::t("library.delete.open_reason").to_string());
+        }
+        let (campaign, map) = self.library_map(path)?;
+        self.library_delete = Some(LibraryDelete {
+            campaign,
+            path: map.path.clone(),
+            name: map_display_name(&map),
+        });
+        self.library_menu = None;
+        Ok(())
+    }
+
+    /// Dismiss the delete confirmation without touching the file.
+    pub fn library_cancel_delete(&mut self) {
+        self.library_delete = None;
+    }
+
+    /// Run the delete confirmation in front.
+    pub fn library_confirm_delete(&mut self) -> Result<String, String> {
+        let Some(delete) = self.library_delete.clone() else {
+            return Err(pw_i18n::t("home.error.nothing_to_delete").to_string());
+        };
+        let result = self.library_delete_map_in(&delete.campaign, &delete.path);
+        if result.is_ok() {
+            self.library_delete = None;
+        }
+        result
+    }
+
+    /// Open the rename form on a map card.
+    pub fn library_request_rename(&mut self, path: &Path) -> Result<(), String> {
+        let (_, map) = self.library_map(path)?;
+        let name = map
+            .path
+            .file_stem()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        self.library_rename = Some(LibraryRename {
+            path: map.path.clone(),
+            name,
+            error: None,
+        });
+        self.library_menu = None;
+        Ok(())
+    }
+
+    /// Record what the rename field holds.
+    pub fn library_set_rename_name(&mut self, name: &str) {
+        if let Some(rename) = self.library_rename.as_mut() {
+            rename.name = name.to_string();
+        }
+    }
+
+    /// Dismiss the rename form.
+    pub fn library_cancel_rename(&mut self) {
+        self.library_rename = None;
+    }
+
+    /// Apply the rename in front: the map file and its session.
+    pub fn library_submit_rename(&mut self) -> Result<String, String> {
+        let Some(rename) = self.library_rename.clone() else {
+            return Err(pw_i18n::t("home.error.map_gone").to_string());
+        };
+        if self
+            .map_path
+            .as_ref()
+            .is_some_and(|open| same_path(open, &rename.path))
+        {
+            let error = pw_i18n::t("library.error.open_other").to_string();
+            if let Some(form) = self.library_rename.as_mut() {
+                form.error = Some(error.clone());
+            }
+            return Err(error);
+        }
+        let name = rename.name.trim().to_string();
+        let destination = match rename_map_file(&rename.path, &name) {
+            Ok(destination) => destination,
+            Err(error) => {
+                if let Some(form) = self.library_rename.as_mut() {
+                    form.error = Some(error.clone());
+                }
+                return Err(error);
+            }
+        };
+        self.refresh_library();
+        if let Some(index) = self.library_campaign.as_ref().and_then(|campaign| {
+            campaign
+                .maps
+                .iter()
+                .position(|map| same_path(&map.path, &destination))
+        }) {
+            self.library_selection = index;
+        }
+        let message = pw_i18n::t_args("home.notice.map_renamed", &[("name", &name)]);
+        self.library_notice = Some(message.clone());
+        self.library_notice_action = None;
+        self.library_error = None;
+        self.library_rename = None;
         Ok(message)
     }
 

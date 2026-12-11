@@ -3,6 +3,11 @@
 use super::*;
 
 /// The floating chrome's rules.
+/// The Maps sheet's card menu: the tab's 240 point surface, clamped inside
+/// the window. The shell's press guard and the menu's own layer share it, so
+/// a click can never land on the map through the menu.
+pub(crate) const LIBRARY_MENU_SIZE: (f32, f32) = (240.0, 420.0);
+
 const HUD_EDGE: f32 = 20.0;
 const HUD_GAP: f32 = 10.0;
 

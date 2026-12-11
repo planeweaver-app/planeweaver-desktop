@@ -118,8 +118,10 @@ pub(crate) struct DmView {
     /// Whether the new-category field was showing on the last frame, so it is
     /// focused and cleared once per opening.
     pub(crate) home_category_shown: bool,
-    /// The library panel's new-folder name.
-    pub(crate) library_folder_input: Entity<InputState>,
+    /// The library panel's new-category name.
+    pub(crate) library_category_input: Entity<InputState>,
+    /// The library panel's map rename field.
+    pub(crate) library_rename_input: Entity<InputState>,
     /// The Notes tab's new-folder name and the internal path picker.
     pub(crate) note_folder_input: Entity<InputState>,
     pub(crate) note_move_input: Entity<InputState>,
@@ -393,9 +395,11 @@ impl DmView {
         let home_category_input = cx.new(|cx| {
             InputState::new(window, cx).placeholder(pw_i18n::t("home.categories.new.placeholder"))
         });
-        let library_folder_input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(pw_i18n::t("library.new_folder.aria"))
+        let library_category_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(pw_i18n::t("home.categories.new.placeholder"))
         });
+        let library_rename_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder(pw_i18n::t("modal.name")));
         let note_folder_input = cx.new(|cx| {
             InputState::new(window, cx).placeholder(pw_i18n::t("home.note.folder.name_placeholder"))
         });
@@ -490,6 +494,26 @@ impl DmView {
                 InputEvent::PressEnter { .. } => {
                     item_rename_model.update(cx, |model, cx| {
                         let _ = model.app.home_submit_item_rename();
+                        cx.notify();
+                    });
+                }
+                _ => {}
+            },
+        ));
+        let library_rename_model = model.clone();
+        subs.push(cx.subscribe(
+            &library_rename_input,
+            move |_this, state, event: &InputEvent, cx| match event {
+                InputEvent::Change => {
+                    let text = state.read(cx).value().to_string();
+                    library_rename_model.update(cx, |model, cx| {
+                        model.app.library_set_rename_name(&text);
+                        cx.notify();
+                    });
+                }
+                InputEvent::PressEnter { .. } => {
+                    library_rename_model.update(cx, |model, cx| {
+                        let _ = model.app.library_submit_rename();
                         cx.notify();
                     });
                 }
@@ -905,7 +929,8 @@ impl DmView {
             media_move_shown: false,
             note_move_shown: false,
             home_category_shown: false,
-            library_folder_input,
+            library_category_input,
+            library_rename_input,
             home_modal_shown: None,
             home_scroll: ScrollHandle::new(),
             home_campaign_scroll: ScrollHandle::new(),
@@ -1015,7 +1040,8 @@ impl DmView {
             self.home_category_input.clone(),
             self.note_folder_input.clone(),
             self.note_move_input.clone(),
-            self.library_folder_input.clone(),
+            self.library_category_input.clone(),
+            self.library_rename_input.clone(),
             self.character_field_input.clone(),
             self.character_amount_input.clone(),
         ];
@@ -1305,7 +1331,11 @@ impl DmView {
             (&self.home_item_rename_input, "modal.name"),
             (&self.home_path_input, "home.path.placeholder"),
             (&self.home_category_input, "home.categories.new.placeholder"),
-            (&self.library_folder_input, "library.new_folder.aria"),
+            (
+                &self.library_category_input,
+                "home.categories.new.placeholder",
+            ),
+            (&self.library_rename_input, "modal.name"),
             (&self.note_folder_input, "home.note.folder.name_placeholder"),
             (&self.note_move_input, "home.note.folder.path_placeholder"),
         ] {

@@ -345,6 +345,25 @@ pub(crate) fn menu_item(
     cx: &App,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> AnyElement {
+    menu_item_enabled(id, icon, label, tooltip, danger, true, cx, on_click)
+}
+
+/// One row of a menu, with the state that can make it inert.
+///
+/// The Maps sheet's open map is the one entry Delete cannot touch: its
+/// document is on screen, so the row stays visible, disabled, and says why in
+/// the tooltip rather than disappearing.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn menu_item_enabled(
+    id: impl Into<gpui_kit::ElementId>,
+    icon: &'static str,
+    label: impl Into<SharedString>,
+    tooltip: Option<String>,
+    danger: bool,
+    enabled: bool,
+    cx: &App,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> AnyElement {
     let label = label.into();
     let mut button = Button::new(id)
         .ghost()
@@ -369,6 +388,7 @@ pub(crate) fn menu_item(
                 .child(label.clone()),
         )
         .accessibility_label(label)
+        .disabled(!enabled)
         .on_click(on_click);
     if let Some(tooltip) = tooltip {
         button = button.tooltip(tooltip);
@@ -396,7 +416,7 @@ pub(crate) fn menu_panel(cx: &App) -> gpui_kit::Stateful<Div> {
 }
 
 /// The one rule a menu has, between its safe and destructive halves.
-fn menu_separator() -> AnyElement {
+pub(crate) fn menu_separator() -> AnyElement {
     div()
         .py(px(3.0))
         .child(Separator::horizontal())
@@ -410,7 +430,7 @@ fn menu_separator() -> AnyElement {
 /// inside edit mode. The three lists now build the same control from the same
 /// padding, icons and states, and New is always there.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum CategoryKind {
+pub(crate) enum CategoryKind {
     Maps,
     Characters,
     Notes,
@@ -418,14 +438,26 @@ enum CategoryKind {
 
 /// The right-hand group of a section header: edit (where the list has an
 /// order to change) and New.
-fn category_tools(
+///
+/// `compact` drops the words and keeps the icon, the tooltip and the
+/// accessible name. The editor's Maps sheet is 338 points wide; one row with
+/// its primary action leaves no room for "Edit categories" and "New
+/// category", so it draws this same control without the labels rather than a
+/// second design.
+pub(crate) fn category_tools(
     kind: CategoryKind,
     editing: bool,
-    model: &Entity<Model>,
+    compact: bool,
+    on_edit: std::rc::Rc<dyn Fn(&mut App)>,
+    on_new: std::rc::Rc<dyn Fn(&mut App)>,
     cx: &App,
 ) -> AnyElement {
-    let edit_model = model.clone();
-    let edit = Button::new(match kind {
+    let edit_label = if editing {
+        pw_i18n::t("home.categories.done")
+    } else {
+        pw_i18n::t("home.categories.edit")
+    };
+    let mut edit = Button::new(match kind {
         CategoryKind::Maps => "pw-home-categories-edit",
         CategoryKind::Characters => "pw-home-character-categories-edit",
         CategoryKind::Notes => "pw-home-note-categories-edit",
@@ -443,42 +475,19 @@ fn category_tools(
             .h(px(13.0))
             .text_color(cx.theme().muted_foreground),
     )
-    .label(if editing {
-        pw_i18n::t("home.categories.done")
+    .tooltip(edit_label)
+    .accessibility_label(edit_label)
+    .on_click(move |_, _, cx| on_edit(cx));
+    if !compact {
+        edit = edit.label(edit_label);
     } else {
-        pw_i18n::t("home.categories.edit")
-    })
-    .tooltip(if editing {
-        pw_i18n::t("home.categories.done")
-    } else {
-        pw_i18n::t("home.categories.edit")
-    })
-    .accessibility_label(if editing {
-        pw_i18n::t("home.categories.done")
-    } else {
-        pw_i18n::t("home.categories.edit")
-    })
-    .on_click(move |_, _, cx| {
-        edit_model.update(cx, |model, cx| {
-            let Some(home) = model.app.home_mut() else {
-                return;
-            };
-            match kind {
-                CategoryKind::Maps => home.set_categories_editing(!editing),
-                CategoryKind::Characters => {
-                    home.set_character_categories_editing(!editing);
-                }
-                CategoryKind::Notes => {}
-            }
-            cx.notify();
-        });
-    });
-    let new_model = model.clone();
+        edit = edit.w(px(30.0));
+    }
     let new_label = match kind {
         CategoryKind::Notes => pw_i18n::t("home.note.folder.new"),
         _ => pw_i18n::t("home.categories.new"),
     };
-    let new = Button::new(match kind {
+    let mut new = Button::new(match kind {
         CategoryKind::Maps => "pw-home-categories-new",
         CategoryKind::Characters => "pw-home-character-categories-new",
         CategoryKind::Notes => "pw-home-new-note-folder",
@@ -496,30 +505,14 @@ fn category_tools(
             .h(px(13.0))
             .text_color(cx.theme().muted_foreground),
     )
-    .label(new_label)
     .tooltip(new_label)
     .accessibility_label(new_label)
-    .on_click(move |_, _, cx| {
-        new_model.update(cx, |model, cx| {
-            let Some(home) = model.app.home_mut() else {
-                return;
-            };
-            match kind {
-                CategoryKind::Maps => {
-                    home.set_categories_editing(true);
-                    home.set_new_category_open(true);
-                }
-                CategoryKind::Characters => {
-                    home.set_character_categories_editing(true);
-                    home.set_new_character_category_open(true);
-                }
-                CategoryKind::Notes => {
-                    model.app.home_open_note_folder_field();
-                }
-            }
-            cx.notify();
-        });
-    });
+    .on_click(move |_, _, cx| on_new(cx));
+    if !compact {
+        new = new.label(new_label);
+    } else {
+        new = new.w(px(30.0));
+    }
     let mut group = div().flex().items_center().gap(px(6.0));
     if kind != CategoryKind::Notes {
         group = group.child(edit);
@@ -719,16 +712,15 @@ pub(crate) fn home_status_line(id: &'static str, message: &str, ok: bool, cx: &A
 
 /// The payload a category header drags: its name and its place in the order.
 #[derive(Clone)]
-struct CategoryDrag {
+pub(crate) struct CategoryDrag {
     name: String,
     from: usize,
 }
 
 /// The small card that follows the pointer while a category is dragged.
-struct CategoryDragPreview {
+pub(crate) struct CategoryDragPreview {
     name: String,
 }
-
 impl Render for CategoryDragPreview {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         div()
@@ -832,6 +824,8 @@ pub(crate) struct MapCardFace {
 pub(crate) type MapCardClick = std::rc::Rc<dyn Fn(&mut App)>;
 /// A right-click on a map, with the pointer's window position.
 pub(crate) type MapCardContext = std::rc::Rc<dyn Fn((f32, f32), &mut App)>;
+/// A drop of a category onto another place in the order.
+pub(crate) type CategoryReorder = std::rc::Rc<dyn Fn(usize, usize, &mut App)>;
 /// A press on a category header, folding or unfolding it.
 pub(crate) type CategoryToggle = std::rc::Rc<dyn Fn(&mut App)>;
 
@@ -966,18 +960,40 @@ pub(crate) fn map_card(view: MapCardView, cx: &App) -> AnyElement {
     }
 }
 
+/// The grip, drop target and delete control a category header carries in
+/// edit mode.
+///
+/// The start screen's Maps tab and the editor's Maps sheet both build their
+/// headers here, so the same drag reorders and the same trash deletes a
+/// category on either surface. The two differ only in the state they write:
+/// `HomeState` on the tab, `App::library_*` in the sheet.
+pub(crate) struct CategoryEdit {
+    /// The element-id prefix, so a header and its controls are unique to the
+    /// surface that drew them.
+    pub(crate) id: &'static str,
+    /// The category's place in the campaign's order.
+    pub(crate) index: usize,
+    /// Move the dragged category to this header's place.
+    pub(crate) on_reorder: CategoryReorder,
+    /// Delete this category; its maps move to All maps, never to the trash.
+    pub(crate) on_delete: CategoryToggle,
+}
+
 /// One collapsible map category header: chevron, folder (or layers) icon,
-/// name and count. The two map surfaces fold the same groups with it.
+/// name and count. The two map surfaces fold the same groups with it, and
+/// both draw the same edit controls when `editing` is present.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn map_category_header(
     id: String,
     label: String,
     folder: Option<&str>,
     count: usize,
     collapsed: bool,
+    editing: Option<CategoryEdit>,
     on_toggle: CategoryToggle,
     cx: &App,
 ) -> gpui_kit::Stateful<Div> {
-    div()
+    let mut header = div()
         .id(id)
         .h(px(34.0))
         .flex()
@@ -1031,7 +1047,68 @@ pub(crate) fn map_category_header(
                 .text_size(px(11.0))
                 .text_color(cx.theme().muted_foreground)
                 .child(count.to_string()),
-        )
+        );
+    if let Some(edit) = editing.filter(|_| folder.is_some()) {
+        let index = edit.index;
+        let drag = CategoryDrag {
+            name: label.clone(),
+            from: index,
+        };
+        let grip = div()
+            .id(format!("{}-grip-{index}", edit.id))
+            .w(px(22.0))
+            .h(px(22.0))
+            .flex()
+            .items_center()
+            .justify_center()
+            .cursor_grab()
+            .on_click(|_, _, cx| cx.stop_propagation())
+            .child(
+                Icon::default()
+                    .path("icons/grip-vertical.svg")
+                    .w(px(13.0))
+                    .h(px(13.0))
+                    .text_color(cx.theme().muted_foreground),
+            )
+            .on_drag(drag, |drag, _, _, cx| {
+                cx.new(|_| CategoryDragPreview {
+                    name: drag.name.clone(),
+                })
+            });
+        header = header.child(grip);
+        let on_reorder = edit.on_reorder;
+        let drop_border = cx.theme().primary;
+        header = header
+            .drag_over::<CategoryDrag>(move |style, _, _, _| style.border_color(drop_border))
+            .on_drop::<CategoryDrag>(move |drag, _, cx| {
+                if drag.from != index {
+                    on_reorder(drag.from, index, cx);
+                }
+            });
+        let on_delete = edit.on_delete;
+        let delete_label = pw_i18n::t_args("home.categories.delete.label", &[("category", &label)]);
+        header = header.child(
+            Button::new(format!("{}-delete-{index}", edit.id))
+                .ghost()
+                .w(px(24.0))
+                .h(px(24.0))
+                .tab_stop(false)
+                .icon(
+                    Icon::default()
+                        .path("icons/trash.svg")
+                        .w(px(13.0))
+                        .h(px(13.0))
+                        .text_color(cx.theme().danger),
+                )
+                .tooltip(pw_i18n::t("home.categories.delete.tooltip"))
+                .accessibility_label(delete_label)
+                .on_click(move |_, _, cx| {
+                    cx.stop_propagation();
+                    on_delete(cx);
+                }),
+        );
+    }
+    header
 }
 
 /// One collapsible map group: the header and, unless folded, its cards. The
@@ -3199,6 +3276,54 @@ impl DmView {
         column.into_any_element()
     }
 
+    /// The shared category controls, wired to the start screen's own state.
+    fn home_category_tools(&self, kind: CategoryKind, editing: bool, cx: &App) -> AnyElement {
+        let edit_model = self.model.clone();
+        let new_model = self.model.clone();
+        category_tools(
+            kind,
+            editing,
+            false,
+            std::rc::Rc::new(move |cx: &mut App| {
+                edit_model.update(cx, |model, cx| {
+                    let Some(home) = model.app.home_mut() else {
+                        return;
+                    };
+                    match kind {
+                        CategoryKind::Maps => home.set_categories_editing(!editing),
+                        CategoryKind::Characters => {
+                            home.set_character_categories_editing(!editing);
+                        }
+                        CategoryKind::Notes => {}
+                    }
+                    cx.notify();
+                });
+            }),
+            std::rc::Rc::new(move |cx: &mut App| {
+                new_model.update(cx, |model, cx| {
+                    let Some(home) = model.app.home_mut() else {
+                        return;
+                    };
+                    match kind {
+                        CategoryKind::Maps => {
+                            home.set_categories_editing(true);
+                            home.set_new_category_open(true);
+                        }
+                        CategoryKind::Characters => {
+                            home.set_character_categories_editing(true);
+                            home.set_new_character_category_open(true);
+                        }
+                        CategoryKind::Notes => {
+                            model.app.home_open_note_folder_field();
+                        }
+                    }
+                    cx.notify();
+                });
+            }),
+            cx,
+        )
+    }
+
     /// The Maps tab's one header: Add map, and the shared category controls.
     fn home_maps_header(&self, snapshot: &HomeSnapshot, cx: &mut Context<Self>) -> AnyElement {
         let add_model = self.model.clone();
@@ -3226,12 +3351,7 @@ impl DmView {
         section_header(
             add,
             None,
-            category_tools(
-                CategoryKind::Maps,
-                snapshot.categories_editing,
-                &self.model,
-                cx,
-            ),
+            self.home_category_tools(CategoryKind::Maps, snapshot.categories_editing, cx),
         )
     }
 
@@ -3309,6 +3429,29 @@ impl DmView {
             })
             .collect();
 
+        let editing = category.and_then(|(index, _)| {
+            snapshot.categories_editing.then(|| {
+                let reorder_model = self.model.clone();
+                let delete_model = self.model.clone();
+                let delete_folder = label.clone();
+                CategoryEdit {
+                    id: "pw-home-category",
+                    index,
+                    on_reorder: std::rc::Rc::new(move |from, to, cx| {
+                        reorder_model.update(cx, |model, cx| {
+                            let _ = model.app.home_reorder_categories(from, to);
+                            cx.notify();
+                        });
+                    }),
+                    on_delete: std::rc::Rc::new(move |cx: &mut App| {
+                        delete_model.update(cx, |model, cx| {
+                            let _ = model.app.home_delete_category(&delete_folder);
+                            cx.notify();
+                        });
+                    }),
+                }
+            })
+        });
         let header = map_category_header(
             match folder {
                 Some(folder) => format!("pw-home-category-{folder}"),
@@ -3318,6 +3461,7 @@ impl DmView {
             folder,
             maps.len(),
             collapsed,
+            editing,
             {
                 let toggle_model = self.model.clone();
                 let toggle_folder = folder.map(str::to_string);
@@ -3333,82 +3477,6 @@ impl DmView {
             },
             cx,
         );
-
-        let mut header = header;
-        if let Some((index, _)) = category {
-            if snapshot.categories_editing {
-                let drag = CategoryDrag {
-                    name: label.clone(),
-                    from: index,
-                };
-                let grip = div()
-                    .id(("pw-home-category-grip", index))
-                    .w(px(22.0))
-                    .h(px(22.0))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .cursor_grab()
-                    .on_click(|_, _, cx| cx.stop_propagation())
-                    .child(
-                        Icon::default()
-                            .path("icons/grip-vertical.svg")
-                            .w(px(13.0))
-                            .h(px(13.0))
-                            .text_color(cx.theme().muted_foreground),
-                    )
-                    .on_drag(drag, |drag, _, _, cx| {
-                        cx.new(|_| CategoryDragPreview {
-                            name: drag.name.clone(),
-                        })
-                    });
-                header = header.child(grip);
-                let drop_model = self.model.clone();
-                let drop_to = index;
-                let drop_border = cx.theme().primary;
-                header = header
-                    .drag_over::<CategoryDrag>(move |style, _, _, _| {
-                        style.border_color(drop_border)
-                    })
-                    .on_drop::<CategoryDrag>(move |drag, _, cx| {
-                        if drag.from != drop_to {
-                            drop_model.update(cx, |model, cx| {
-                                let _ = model.app.home_reorder_categories(drag.from, drop_to);
-                                cx.notify();
-                            });
-                        }
-                    });
-                let delete_model = self.model.clone();
-                let delete_folder = label.clone();
-                let delete = Button::new(("pw-home-category-delete", index))
-                    .ghost()
-                    .w(px(24.0))
-                    .h(px(24.0))
-                    .tab_stop(false)
-                    .icon(
-                        Icon::default()
-                            .path("icons/trash.svg")
-                            .w(px(13.0))
-                            .h(px(13.0))
-                            .text_color(cx.theme().danger),
-                    )
-                    .tooltip(pw_i18n::t("home.categories.delete.tooltip"))
-                    .accessibility_label(pw_i18n::t_args(
-                        "home.categories.delete.label",
-                        &[("category", &delete_folder)],
-                    ))
-                    .on_click(move |_, _, cx| {
-                        cx.stop_propagation();
-                        let folder = delete_folder.clone();
-                        delete_model.update(cx, |model, cx| {
-                            let _ = model.app.home_delete_category(&folder);
-                            cx.notify();
-                        });
-                    })
-                    .into_any_element();
-                header = header.child(delete);
-            }
-        }
 
         let cards: Vec<AnyElement> = maps
             .iter()
@@ -3604,10 +3672,9 @@ impl DmView {
             .child(section_header(
                 new_button,
                 None,
-                category_tools(
+                self.home_category_tools(
                     CategoryKind::Characters,
                     snapshot.character_categories_editing,
-                    &self.model,
                     cx,
                 ),
             ));
@@ -4042,12 +4109,7 @@ impl DmView {
         let header = section_header(
             new_note,
             Some(self.note_tree_view_toggle(snapshot.note_view, NoteTreeSurface::Home, cx)),
-            category_tools(
-                CategoryKind::Notes,
-                snapshot.categories_editing,
-                &self.model,
-                cx,
-            ),
+            self.home_category_tools(CategoryKind::Notes, snapshot.categories_editing, cx),
         );
         // The tab's header stays above the tree; the breadcrumb and the one
         // scroll region belong to the shared component both screens draw.

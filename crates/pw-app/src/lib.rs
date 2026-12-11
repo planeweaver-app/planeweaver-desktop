@@ -81,7 +81,8 @@ pub use home::{
 };
 pub use keys::{Key, Modifiers};
 pub use library::{
-    load_map_for_open, load_map_for_open_with_progress, same_path, LibraryEntry, LoadedMap,
+    load_map_for_open, load_map_for_open_with_progress, rename_map_file, same_path, LibraryDelete,
+    LibraryEntry, LibraryMenu, LibraryRename, LoadedMap,
 };
 pub use measure::{MeasureMode, Measurement, DEFAULT_CELL_FEET, FEET_TO_METRES};
 pub use media::{
