@@ -97,11 +97,18 @@ if command -v flock >/dev/null 2>&1; then
     export PLANEWEAVER_LOCK_HELD=1
 fi
 
+# The lock has to be the one cargo would write, and its two Direct3D 12 crates
+# have to agree on the `windows` crate. A re-resolve here once left
+# gpu-allocator on an older `windows` than wgpu-hal's, and the backend failed
+# with ten E0308/E0277 errors that name wgpu-hal's source, never the lock.
+# Say the two versions before the build instead of after it.
+"$root/tools/dev/check-windows-lock.sh" "$root/Cargo.lock"
+
 # debuginfo = 0 is the release default; it is spelled out because the flag
 # also has to hold for any dependency that would otherwise carry debug info
 # into the 7.6 GiB cross target, which CI never caches.
 RUSTFLAGS='-C target-feature=+crt-static -C debuginfo=0' \
-    "$root/tools/dev/cargo.sh" xwin build --release -p pw-desktop \
+    "$root/tools/dev/cargo.sh" xwin build --release --locked -p pw-desktop \
     --target x86_64-pc-windows-msvc
 
 [[ -f "$exe" ]] || {

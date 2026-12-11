@@ -39,7 +39,7 @@ point. It runs the equivalent of:
 
 ```sh
 RUSTFLAGS='-C target-feature=+crt-static' \
-tools/dev/cargo.sh xwin build --release -p pw-desktop \
+tools/dev/cargo.sh xwin build --release --locked -p pw-desktop \
     --target x86_64-pc-windows-msvc
 ```
 
@@ -47,6 +47,33 @@ and writes `$CARGO_TARGET_DIR/dist/planeweaver-windows-x64-static.zip`.
 The static build took **4 min 54 s** here; the dynamic build took
 1 min 54 s because static linking changes every crate's flags. The MSVC CRT
 download is about 23 s and `~/.cache/cargo-xwin` is about 1.2 GiB.
+
+## The `windows` crate in the lock
+
+`wgpu-hal` 30 depends on `windows ^0.62` and hands its own COM types to
+`gpu-allocator`'s Direct3D 12 API. `gpu-allocator` 0.28 admits
+`>=0.53, <=0.62`, so the lock has to resolve both onto the same 0.62.x. It
+drifted three times (`de078b6`, `aef73a8`, `a76dc30`), each time through a
+build that resolved without `--locked`: `gpu-allocator` landed on `windows`
+0.61.3 while `wgpu-hal` kept 0.62.2, and the Direct3D 12 backend then failed
+with ten `E0308`/`E0277` errors in `wgpu-hal/src/dx12/suballocation.rs`
+("expected `ID3D12Device`, found a different `ID3D12Device`"). Nothing in
+that output names the lock, so the cause had to be read out of the graph.
+
+Two things hold the two crates together now:
+
+- `tools/dev/xwin-release.sh` passes `--locked`, as `tools/dev/build.sh` and
+  `tools/dev/appimage-release.sh` already did, so a lock that would have to be
+  re-resolved fails this release instead of being quietly rewritten.
+- `tools/dev/check-windows-lock.sh` reads `Cargo.lock`, compares the `windows`
+  version `wgpu-hal` names with the one `gpu-allocator` names, and fails with
+  both versions and the fix when they differ. `xwin-release.sh` runs it before
+  the build; it also runs standalone, on a checkout or on any lock file:
+  `tools/dev/check-windows-lock.sh path/to/Cargo.lock`.
+
+`windows` 0.61.3 stays in the lock for `windows-capture` 1.5.0 and
+`zed-scap`, and 0.57.0 for `sysinfo`. Neither is on the Direct3D 12 path, and
+each pins its own version.
 
 ## Result
 
