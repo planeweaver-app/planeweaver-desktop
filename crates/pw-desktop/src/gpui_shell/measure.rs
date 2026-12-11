@@ -249,7 +249,7 @@ impl Model {
         }
         let _ = std::fs::write("/tmp/opencode/gpui-shell-ready", &report);
         if let Some(handle) = self.dm_handle {
-            let title = format!("Planeweaver — GPUI {width}x{height} (ready)");
+            let title = tagged(&format!("Planeweaver — GPUI {width}x{height} (ready)"));
             let _ = handle.update(cx, |_, window, _| window.set_window_title(&title));
         }
         // One repaint, after the idle window, so the screenshot shows the

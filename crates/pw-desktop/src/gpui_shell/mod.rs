@@ -143,6 +143,9 @@
 //!   measurement; see `docs/media.md`.
 //! * `PLANEWEAVER_GPUI_THEME=light` starts on the light theme; the product
 //!   default is dark.
+//! * `PLANEWEAVER_GPUI_TAG=abc123` ends every window title with ` [abc123]`,
+//!   so a nested test session's windows can be told apart and found without
+//!   looking at focus. Unset, titles are the product's own.
 //! * `PLANEWEAVER_GPUI_TOAST=1` seeds the three severities and an Undo;
 //!   `PLANEWEAVER_GPUI_TOAST_HOLD=1` pauses their clocks so a picture shows
 //!   all of them.
@@ -220,6 +223,7 @@ use placement::*;
 use player::*;
 use prepare::*;
 use share::*;
+use tag::*;
 use toast::*;
 use trace::*;
 use view::*;
@@ -517,7 +521,7 @@ pub fn run(args: Args) -> Result<(), String> {
             let options = WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 titlebar: Some(TitlebarOptions {
-                    title: Some("Planeweaver".into()),
+                    title: Some(tagged("Planeweaver").into()),
                     appears_transparent: false,
                     ..Default::default()
                 }),
@@ -550,7 +554,7 @@ pub fn run(args: Args) -> Result<(), String> {
                 });
                 let focus = view.read(cx).focus.clone();
                 let title = view.read(cx).model.read(cx).app.title();
-                window.set_window_title(&title);
+                window.set_window_title(&tagged(&title));
                 window.focus(&focus, cx);
                 // A dirty note is written before the window goes away. A save
                 // the disk refused keeps the window up, with the note still in
@@ -738,6 +742,7 @@ mod prepare;
 mod presentation;
 mod render;
 mod share;
+mod tag;
 mod toast;
 mod trace;
 mod video;

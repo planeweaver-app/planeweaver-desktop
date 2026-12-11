@@ -421,7 +421,7 @@ fn language_menu(
                         });
                         pw_i18n::set_language(language);
                         let title = model.read(cx).app.title();
-                        window.set_window_title(&title);
+                        window.set_window_title(&tagged(&title));
                         open.set(false);
                         cx.refresh_windows();
                     });

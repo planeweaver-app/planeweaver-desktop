@@ -83,7 +83,7 @@ pub(crate) fn open_loaded_note_window(
             app,
         ))),
         titlebar: Some(TitlebarOptions {
-            title: Some(title.into()),
+            title: Some(tagged(&title).into()),
             appears_transparent: false,
             ..Default::default()
         }),
@@ -438,7 +438,7 @@ impl Render for NoteWindowView {
         let theme = cx.theme().clone();
         if self.last_title != self.session.note.title {
             self.last_title = self.session.note.title.clone();
-            window.set_window_title(&self.last_title);
+            window.set_window_title(&tagged(&self.last_title));
         }
         let entry = self.index.note(self.session.note.id);
         let render_source = match entry {

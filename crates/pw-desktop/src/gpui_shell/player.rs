@@ -92,7 +92,7 @@ pub(crate) fn open_player_window_now(
         window_bounds: Some(WindowBounds::Windowed(display_bounds)),
         display_id: Some(display.id()),
         titlebar: Some(TitlebarOptions {
-            title: Some(player_title.clone().into()),
+            title: Some(tagged(&player_title).into()),
             appears_transparent: false,
             ..Default::default()
         }),
@@ -105,7 +105,7 @@ pub(crate) fn open_player_window_now(
         thermal_frame_interval: None,
         ..Default::default()
     };
-    let title_for_open = player_title.clone();
+    let title_for_open = tagged(&player_title);
     let model_for_view = model.clone();
     let device_for_view = device.clone();
     let queue_for_view = queue.clone();

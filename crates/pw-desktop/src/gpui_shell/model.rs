@@ -357,7 +357,7 @@ impl Model {
     fn refresh_title(&self, cx: &mut Context<Self>) {
         if let Some(handle) = self.dm_handle {
             let title = self.app.title();
-            let _ = handle.update(cx, |_, window, _| window.set_window_title(&title));
+            let _ = handle.update(cx, |_, window, _| window.set_window_title(&tagged(&title)));
         }
     }
 
@@ -641,7 +641,7 @@ impl Model {
         if from_home {
             if let Some(handle) = self.dm_handle {
                 let title = self.app.title();
-                let _ = handle.update(cx, |_, window, _| window.set_window_title(&title));
+                let _ = handle.update(cx, |_, window, _| window.set_window_title(&tagged(&title)));
             }
         }
         if let Some(opening) = self.opening.as_mut() {
