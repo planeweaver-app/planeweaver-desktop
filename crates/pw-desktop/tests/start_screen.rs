@@ -427,9 +427,11 @@ fn a_cold_start_and_a_return_to_the_library_leave_no_campaign_selected() {
     assert!(!cold.home().unwrap().is_campaign_open());
     assert!(cold.home_open_campaign(0));
     assert!(cold.home().unwrap().is_campaign_open());
-    cold.home_close_campaign();
+    // Escape is the way out the DM uses; it lands on the same close path.
+    assert!(!cold.handle_home_key(Key::Escape));
     let home = cold.home().unwrap();
     assert!(!home.is_campaign_open());
+    assert_eq!(home.focus(), pw_desktop::HomeFocus::Campaigns);
     assert!(
         home.campaign_selection.is_none(),
         "a closed campaign leaves no selected row"
