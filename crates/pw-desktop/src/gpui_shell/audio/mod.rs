@@ -19,9 +19,11 @@
 //! # Decoding is not here
 //!
 //! The decoder process (`packaging/ffmpeg-runner.c`, LGPL) decodes the audio
-//! and resamples it to 48 kHz stereo `s16`; this module only moves bytes to
-//! the device. The licence of the backend is the PipeWire crate's (MIT) over
-//! the MIT `libpipewire` already linked for capture.
+//! and resamples it to 48 kHz stereo `s16`; this module moves the bytes to
+//! the device and applies the presentation's gain, which is why a volume
+//! change never restarts the stream or loses the picture's place in the file.
+//! The licence of the backend is the PipeWire crate's (MIT) over the MIT
+//! `libpipewire` already linked for capture.
 //!
 //! # Clocking
 //!

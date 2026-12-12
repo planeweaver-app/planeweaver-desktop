@@ -27,7 +27,7 @@
 
 use std::collections::VecDeque;
 use std::io::Read;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::Instant;
@@ -80,6 +80,10 @@ struct Shared {
     /// Interleaved `s16` samples, oldest first.
     ring: Mutex<VecDeque<i16>>,
     muted: AtomicBool,
+    /// The gain the samples are multiplied by, as `f32` bits so the audio
+    /// callback can read it without taking a lock. 1.0 is the file's own
+    /// level; the volume control writes between 0.0 and 1.0.
+    volume: AtomicU32,
     /// Frames the device asked for and did not get. A non-zero count means
     /// the drift figure for that run is not trustworthy, and the trace says
     /// so by reporting nothing.
@@ -127,10 +131,19 @@ impl Shared {
             self.underflows
                 .fetch_add((frames - available) as u64, Ordering::Relaxed);
         }
+        let gain = f32::from_bits(self.volume.load(Ordering::Relaxed)).clamp(0.0, 1.0);
         let samples = available * CHANNELS as usize;
         for index in 0..available * CHANNELS as usize {
             let sample = ring.pop_front().unwrap_or(0);
-            let sample = if muted { 0 } else { sample };
+            let sample = if muted {
+                0
+            } else {
+                // Rounded rather than truncated: a gain that is not a whole
+                // number would otherwise lose a bit of level on every sample.
+                (f32::from(sample) * gain)
+                    .round()
+                    .clamp(f32::from(i16::MIN), f32::from(i16::MAX)) as i16
+            };
             out[index * 2..index * 2 + 2].copy_from_slice(&sample.to_le_bytes());
         }
         out[samples * 2..].fill(0);
@@ -187,6 +200,7 @@ impl AudioOut {
         let shared = Arc::new(Shared {
             ring: Mutex::new(VecDeque::with_capacity(RING_FRAMES * CHANNELS as usize)),
             muted: AtomicBool::new(false),
+            volume: AtomicU32::new(1.0f32.to_bits()),
             underflows: AtomicU64::new(0),
             overflows: AtomicU64::new(0),
             first_pts: Mutex::new(Some(first_pts)),
@@ -239,6 +253,20 @@ impl AudioOut {
     /// about one buffer away, and never restarts the stream.
     pub(crate) fn set_muted(&self, muted: bool) {
         self.shared.muted.store(muted, Ordering::Relaxed);
+    }
+
+    /// Set the sound's gain, from 0.0 to 1.0. It takes effect on the next
+    /// graph cycle and never restarts the stream, so the picture keeps its
+    /// place in the file while the volume moves.
+    pub(crate) fn set_volume(&self, volume: f32) {
+        let volume = if volume.is_finite() {
+            volume.clamp(0.0, 1.0)
+        } else {
+            1.0
+        };
+        self.shared
+            .volume
+            .store(volume.to_bits(), Ordering::Relaxed);
     }
 
     /// How much sound is waiting in the ring, in seconds.
@@ -495,6 +523,7 @@ mod tests {
         let shared = Shared {
             ring: std::sync::Mutex::new((0..SAMPLE_RATE as usize * 2).map(|_| 1234_i16).collect()),
             muted: std::sync::atomic::AtomicBool::new(true),
+            volume: std::sync::atomic::AtomicU32::new(1.0f32.to_bits()),
             underflows: std::sync::atomic::AtomicU64::new(0),
             overflows: std::sync::atomic::AtomicU64::new(0),
             first_pts: std::sync::Mutex::new(Some(0.0)),
@@ -514,10 +543,28 @@ mod tests {
     }
 
     #[test]
+    fn the_gain_scales_the_samples_and_clamps_its_range() {
+        let shared = Shared {
+            ring: std::sync::Mutex::new((0..4).map(|_| 10_000_i16).collect()),
+            muted: std::sync::atomic::AtomicBool::new(false),
+            volume: std::sync::atomic::AtomicU32::new(0.5f32.to_bits()),
+            underflows: std::sync::atomic::AtomicU64::new(0),
+            overflows: std::sync::atomic::AtomicU64::new(0),
+            first_pts: std::sync::Mutex::new(Some(0.0)),
+            position: std::sync::Mutex::new(None),
+        };
+        let mut out = vec![0u8; 2 * BYTES_PER_FRAME];
+        shared.take(out.len(), false, &mut out);
+        let left = i16::from_le_bytes([out[0], out[1]]);
+        assert_eq!(left, 5000, "half gain is half the sample");
+    }
+
+    #[test]
     fn an_empty_ring_is_silence_and_is_counted() {
         let shared = Shared {
             ring: std::sync::Mutex::new(std::collections::VecDeque::new()),
             muted: std::sync::atomic::AtomicBool::new(false),
+            volume: std::sync::atomic::AtomicU32::new(1.0f32.to_bits()),
             underflows: std::sync::atomic::AtomicU64::new(0),
             overflows: std::sync::atomic::AtomicU64::new(0),
             first_pts: std::sync::Mutex::new(Some(0.0)),

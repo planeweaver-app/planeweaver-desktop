@@ -86,10 +86,12 @@ struct AvRow {
 }
 
 /// What a window does with the presentation's sound.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Sound {
     /// Whether the DM has muted it.
     pub(crate) muted: bool,
+    /// The gain, from 0.0 to 1.0.
+    pub(crate) volume: f32,
     /// Whether this window owns the output at all — the players' window when
     /// it exists, the DM's preview when it is the only presenting surface.
     pub(crate) with_audio: bool,
@@ -278,7 +280,11 @@ impl PresentationSurface {
         sound: Sound,
         window: &mut Window,
     ) -> Drawn {
-        let Sound { muted, with_audio } = sound;
+        let Sound {
+            muted,
+            volume,
+            with_audio,
+        } = sound;
         self.still = None;
         let (width, height) = size;
         let degrees = presentation.rotation_degrees();
@@ -309,6 +315,7 @@ impl PresentationSurface {
         }
         if let Some(video) = self.video.as_mut() {
             video.set_muted(muted);
+            video.set_volume(volume);
             if self.sound_error.is_none() {
                 self.sound_error = video.take_audio_error();
             }

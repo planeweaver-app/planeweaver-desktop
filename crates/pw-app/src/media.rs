@@ -1514,6 +1514,32 @@ impl App {
         self.media_sound_muted
     }
 
+    /// The gain of the sound, from 0.0 to 1.0.
+    ///
+    /// It is one setting for the application, not one file's: the presented
+    /// video and the video in the app's own player both read it, so moving
+    /// the volume on one surface moves it on the other.
+    pub fn presentation_volume(&self) -> f32 {
+        self.media_sound_volume
+    }
+
+    /// Set the sound's gain, clamped to 0.0–1.0.
+    ///
+    /// Nothing is written and no decoder is restarted: the running output
+    /// applies the gain on its next graph cycle, so the picture keeps its
+    /// place in the file.
+    pub fn set_presentation_volume(&mut self, volume: f32) {
+        if !volume.is_finite() {
+            return;
+        }
+        let volume = volume.clamp(0.0, 1.0);
+        if (self.media_sound_volume - volume).abs() < f32::EPSILON {
+            return;
+        }
+        self.media_sound_volume = volume;
+        self.sound_revision = self.sound_revision.wrapping_add(1);
+    }
+
     /// Whether the presented item carries sound at all.
     ///
     /// Only a video can: a still and an animated GIF have no audio stream,
@@ -2170,6 +2196,11 @@ mod tests {
     fn the_sound_is_muted_until_the_dm_says_otherwise_and_survives_a_picture() {
         let mut app = editor();
         assert!(app.presentation_muted(), "nothing has ever made a sound");
+        assert_eq!(
+            app.presentation_volume(),
+            1.0,
+            "the slider starts at the file's own level; muting is what keeps it quiet"
+        );
         let key = app.player_frame_key().sound;
         assert!(!app.toggle_presentation_sound(), "the first toggle unmutes");
         assert_ne!(
@@ -2177,6 +2208,12 @@ mod tests {
             key,
             "the players' window must hear about it without a new picture"
         );
+        app.set_presentation_volume(0.4);
+        assert_eq!(app.presentation_volume(), 0.4);
+        app.set_presentation_volume(-2.0);
+        assert_eq!(app.presentation_volume(), 0.0, "the gain stops at silence");
+        app.set_presentation_volume(9.0);
+        assert_eq!(app.presentation_volume(), 1.0, "and at the file's level");
         // A new picture keeps the choice: it is a session setting, not one
         // file's.
         app.set_presentation_muted(true);

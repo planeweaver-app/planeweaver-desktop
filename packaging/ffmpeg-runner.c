@@ -12,6 +12,13 @@
  *
  *   planeweaver-ffmpeg WIDTH HEIGHT FILE [--rotate DEGREES] [--audio]
  *
+ * Standard output, once at the start, before the first frame:
+ *
+ *   bytes 0..4    'P','W','M','D'
+ *   bytes 4..8    protocol version, u32 little endian (1)
+ *   bytes 8..16   the media's duration in seconds, f64 little endian, or a
+ *                 negative number when the container does not know one
+ *
  * Standard output, per frame:
  *
  *   bytes 0..4    'P','W','F','V'
@@ -679,6 +686,25 @@ int main(int argc, char **argv)
     if (!frame)
         fail("could not allocate a frame", AVERROR(ENOMEM));
     clear_frame(frame, frame_size);
+
+    /* The media's duration goes first, so the window's control bar can show
+     * the fraction played from the container's own number instead of
+     * guessing from how many frames have arrived. A container that does not
+     * know its duration says so; the window then shows the elapsed time
+     * alone rather than a made-up total. */
+    double duration = -1.0;
+    if (format->duration != AV_NOPTS_VALUE && format->duration > 0) {
+        duration = (double)format->duration / (double)AV_TIME_BASE;
+    } else if (stream->duration != AV_NOPTS_VALUE && stream->duration > 0 &&
+               stream->time_base.num > 0 && stream->time_base.den > 0) {
+        duration = (double)stream->duration * av_q2d(stream->time_base);
+    }
+    uint8_t info[16];
+    uint32_t info_version = 1;
+    memcpy(info, "PWMD", 4);
+    memcpy(info + 4, &info_version, 4);
+    memcpy(info + 8, &duration, 8);
+    write_all(info, sizeof(info));
 
     /* The preamble goes first, always: a file with no audio stream answers
      * it with no channels, so the application is told "silent" instead of

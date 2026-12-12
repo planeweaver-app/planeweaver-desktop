@@ -1581,6 +1581,7 @@ impl DmView {
             if let Some(presentation) = model.app.presented_frame().cloned() {
                 let revision = model.app.presentation_revision();
                 let muted = model.app.presentation_muted();
+                let volume = model.app.presentation_volume();
                 // The players' window owns the sound when it exists; the
                 // preview owns it only when it is the only presenting
                 // surface, because both are on this one machine.
@@ -1589,7 +1590,11 @@ impl DmView {
                     &presentation,
                     revision,
                     (width, height),
-                    Sound { muted, with_audio },
+                    Sound {
+                        muted,
+                        volume,
+                        with_audio,
+                    },
                     window,
                 );
                 self.presentation_animating = false;

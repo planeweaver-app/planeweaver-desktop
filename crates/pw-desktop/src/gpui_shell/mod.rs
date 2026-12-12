@@ -137,16 +137,23 @@
 //! * `PLANEWEAVER_GPUI_MEDIA_OPEN=name.ext` opens that media item in the
 //!   app's own floating window before the first frame;
 //!   `PLANEWEAVER_GPUI_MEDIA_ZOOM=fit|actual|250` gives a still its scale,
-//!   `PLANEWEAVER_GPUI_MEDIA_PAN=x,y` its pan in points, and
-//!   `PLANEWEAVER_GPUI_MEDIA_MAXIMIZE=1` starts the window maximized;
+//!   `PLANEWEAVER_GPUI_MEDIA_PAN=x,y` its pan in points,
+//!   `PLANEWEAVER_GPUI_MEDIA_MAXIMIZE=1` starts the window maximized, and
+//!   `PLANEWEAVER_GPUI_MEDIA_PLAY_OVERLAY=1` draws the play control as the
+//!   centred overlay instead of the control bar's left end (the bar is the
+//!   product's default; the overlay is the design comparison);
+//!   `PLANEWEAVER_GPUI_MEDIA_PAUSE_MS=3000` pauses a video at that moment,
+//!   `PLANEWEAVER_GPUI_MEDIA_STOP_MS=3000` closes the window there, and
 //!   `PLANEWEAVER_GPUI_MEDIA_CONFIRM` opens the delete confirmation that
 //!   names it. None of them presents anything.
 //! * `PLANEWEAVER_GPUI_MEDIA_PRESENT=path/under/media` presents that item
 //!   through the Media sheet's own method before the first frame;
-//!   `PLANEWEAVER_GPUI_MEDIA_ANGLE=45` turns it, and
-//!   `PLANEWEAVER_GPUI_MEDIA_SOUND=on` unmutes its sound, so a picture of a
-//!   rotated presentation and the sound control are pictures of the product's
-//!   own state.
+//!   `PLANEWEAVER_GPUI_MEDIA_ANGLE=45` turns it,
+//!   `PLANEWEAVER_GPUI_MEDIA_SOUND=on` unmutes its sound and
+//!   `PLANEWEAVER_GPUI_MEDIA_VOLUME=70` sets the sound's gain to 70 %, so a
+//!   picture of a rotated presentation and the sound control are pictures of
+//!   the product's own state. The mute and the gain are one application
+//!   setting, shared by the sheet and the app's own player.
 //!   `PLANEWEAVER_GPUI_PLAYER_VIEW=1` shows the DM's own preview of them.
 //! * `PLANEWEAVER_GPUI_AV_TRACE=path.csv` writes one line per presented video
 //!   frame — the moment of the file, the offset from the sound, and whether
@@ -235,6 +242,7 @@ use placement::*;
 use player::*;
 use prepare::*;
 use share::*;
+use sound::*;
 use tag::*;
 use toast::*;
 use trace::*;
@@ -767,6 +775,7 @@ mod prepare;
 mod presentation;
 mod render;
 mod share;
+mod sound;
 mod tag;
 mod toast;
 mod trace;

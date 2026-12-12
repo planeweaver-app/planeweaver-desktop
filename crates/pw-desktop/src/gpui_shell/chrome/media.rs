@@ -345,10 +345,11 @@ impl DmView {
             ));
 
         if shown.kind == MediaKind::Video {
-            let (muted, available, audio_error) = {
+            let (muted, volume, available, audio_error) = {
                 let app = &model.read(cx).app;
                 (
                     app.presentation_muted(),
+                    app.presentation_volume(),
                     crate::gpui_shell::audio::AudioOut::available(),
                     app.presentation_audio_error.clone(),
                 )
@@ -356,53 +357,21 @@ impl DmView {
             // A control that cannot work on this platform is not drawn at
             // all: a disabled mute is a promise the build cannot keep.
             let (control, hint) = if available {
-                // A toggle, not a checkbox: the state has to read at every
-                // size from the theme's primary, and a 30 px button beside the
-                // angle field is the sheet's own vocabulary for on and off.
-                let sound_model = model.clone();
-                let mut sound = Button::new("pw-media-sound")
-                    .h(px(30.0))
-                    .icon(
-                        Icon::default()
-                            .path(if muted {
-                                "icons/volume-x.svg"
-                            } else {
-                                "icons/volume-2.svg"
-                            })
-                            .w(px(14.0))
-                            .h(px(14.0)),
-                    )
-                    .label(if muted {
-                        pw_i18n::t("media.present.muted")
-                    } else {
-                        pw_i18n::t("media.present.sound")
-                    })
-                    .tooltip(if muted {
-                        pw_i18n::t("media.present.sound.on.tooltip")
-                    } else {
-                        pw_i18n::t("media.present.sound.off.tooltip")
-                    })
-                    .accessibility_label(if muted {
-                        pw_i18n::t("media.present.muted")
-                    } else {
-                        pw_i18n::t("media.present.sound")
-                    })
-                    .on_click(move |_, _, cx| {
-                        sound_model.update(cx, |model, cx| {
-                            model.app.toggle_presentation_sound();
-                            cx.notify();
-                        });
-                    });
-                sound = if muted {
-                    sound.ghost()
-                } else {
-                    sound.primary()
-                };
+                // The sheet and the app's own player draw the same row from
+                // the same state: one mute toggle and one volume slider, so
+                // a video cannot read one way here and another there.
                 (
-                    // A field's control sits at the field's own edge; a raw
-                    // button would stretch across the 338-point column and
-                    // read as a centred label instead of a toggle.
-                    div().flex().items_center().child(sound).into_any_element(),
+                    div()
+                        .flex()
+                        .items_center()
+                        .child(sound_controls(
+                            model,
+                            "pw-media-sheet-sound",
+                            muted,
+                            volume,
+                            cx.theme(),
+                        ))
+                        .into_any_element(),
                     pw_i18n::t("media.present.sound.hint").to_string(),
                 )
             } else {

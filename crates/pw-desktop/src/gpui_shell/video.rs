@@ -9,7 +9,10 @@
 //!
 //! # Two pipes
 //!
-//! Standard output carries the pictures. Each one is preceded by a 16-byte
+//! Standard output carries what the file is and then its pictures. A 16-byte
+//! description comes first — a magic and the container's own duration — so
+//! the window's control bar can show the fraction played without guessing
+//! from the frames it has seen. Each picture is preceded by a 16-byte
 //! header — a magic, a sequence number and the frame's own timestamp — so the
 //! window can say which moment of the file it is showing, which is the only
 //! way A/V drift can be measured instead of claimed. File descriptor 3
@@ -50,6 +53,8 @@ use std::time::{Duration, Instant};
 /// that stalled the frames would starve the speaker too.
 struct FrameSlot {
     latest: Mutex<Option<(Instant, DecodedFrame)>>,
+    /// The container's own duration, once the decoder has said it.
+    duration: Mutex<Option<f64>>,
     /// Frames the window never saw because a newer one had arrived.
     dropped: AtomicU64,
     /// The decoder closed its output.
@@ -60,6 +65,7 @@ impl FrameSlot {
     fn new() -> Self {
         Self {
             latest: Mutex::new(None),
+            duration: Mutex::new(None),
             dropped: AtomicU64::new(0),
             closed: AtomicBool::new(false),
         }
@@ -77,6 +83,16 @@ impl FrameSlot {
     fn take(&self) -> Option<(Instant, DecodedFrame)> {
         self.latest.lock().ok().and_then(|mut slot| slot.take())
     }
+
+    fn set_duration(&self, seconds: f64) {
+        if let Ok(mut duration) = self.duration.lock() {
+            *duration = Some(seconds);
+        }
+    }
+
+    fn duration(&self) -> Option<f64> {
+        self.duration.lock().ok().and_then(|duration| *duration)
+    }
 }
 
 /// The header before each frame on the runner's standard output.
@@ -87,6 +103,13 @@ impl FrameSlot {
 /// timestamps rather than a guess.
 const FRAME_HEADER_BYTES: usize = 16;
 const FRAME_MAGIC: &[u8; 4] = b"PWFV";
+
+/// The block the runner writes before the first frame: the container's
+/// duration, or a negative number when it knows none.
+///
+/// It shares the frame header's size so a reader that was built before this
+/// block existed still sees a frame header it understands.
+const INFO_MAGIC: &[u8; 4] = b"PWMD";
 
 /// How far a frame may be held back to meet the sound, at most.
 ///
@@ -418,6 +441,16 @@ impl VideoPlayer {
         (self.width, self.height)
     }
 
+    /// The file's duration as the container reported it, when it did.
+    ///
+    /// This is the runner's own number, not a count of frames: a variable
+    /// frame rate would make a frame count a guess, and a file that does not
+    /// know its duration answers `None` rather than an invented total.
+    pub(crate) fn duration(&self) -> Option<Duration> {
+        let seconds = self.frames.duration()?;
+        (seconds.is_finite() && seconds > 0.0).then(|| Duration::from_secs_f64(seconds))
+    }
+
     /// The decoder process's id, for the proof that a stop reaps it.
     pub(crate) fn pid(&self) -> u32 {
         self.child.id()
@@ -427,6 +460,13 @@ impl VideoPlayer {
     pub(crate) fn set_muted(&mut self, muted: bool) {
         if let Some(audio) = self.audio.as_ref() {
             audio.set_muted(muted);
+        }
+    }
+
+    /// Set the sound's gain in place, without restarting anything.
+    pub(crate) fn set_volume(&mut self, volume: f32) {
+        if let Some(audio) = self.audio.as_ref() {
+            audio.set_volume(volume);
         }
     }
 
@@ -623,12 +663,38 @@ fn pump_frames(
 ) {
     let mut frame = vec![0u8; frame_size];
     let mut header = [0u8; FRAME_HEADER_BYTES];
+    // The runner's description block comes before the first frame. An older
+    // runner writes a frame header there instead; that header is kept and
+    // used as the first frame's rather than read again.
+    let mut first_header = None;
+    if header_bytes > 0 {
+        if stdout.read_exact(&mut header).is_err() {
+            slot.closed.store(true, Ordering::Relaxed);
+            return;
+        }
+        if &header[0..4] == INFO_MAGIC {
+            let seconds = f64::from_le_bytes(header[8..16].try_into().unwrap_or([0; 8]));
+            if seconds.is_finite() && seconds > 0.0 {
+                slot.set_duration(seconds);
+            }
+        } else {
+            first_header = Some(header);
+        }
+    }
     loop {
         let pts = if header_bytes > 0 {
-            if stdout.read_exact(&mut header).is_err() {
-                return;
-            }
+            let header = match first_header.take() {
+                Some(header) => header,
+                None => {
+                    if stdout.read_exact(&mut header).is_err() {
+                        slot.closed.store(true, Ordering::Relaxed);
+                        return;
+                    }
+                    header
+                }
+            };
             if &header[0..4] != FRAME_MAGIC {
+                slot.closed.store(true, Ordering::Relaxed);
                 return;
             }
             Some(f64::from_le_bytes(

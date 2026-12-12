@@ -392,9 +392,13 @@ impl Render for PlayerView {
         // draws the cached frames, and GPUI advances a GIF's frames itself.
         let presentation = self.model.read(cx).app.presented_frame().cloned();
         if let Some(presentation) = presentation {
-            let (revision, muted) = {
+            let (revision, muted, volume) = {
                 let app = &self.model.read(cx).app;
-                (app.presentation_revision(), app.presentation_muted())
+                (
+                    app.presentation_revision(),
+                    app.presentation_muted(),
+                    app.presentation_volume(),
+                )
             };
             // The players' window is the presentation's window: when it
             // exists it owns the sound, and the DM's preview is silent.
@@ -404,6 +408,7 @@ impl Render for PlayerView {
                 (width, height),
                 Sound {
                     muted,
+                    volume,
                     with_audio: true,
                 },
                 window,

@@ -242,6 +242,10 @@ pub struct App {
     /// [`App::presentation_muted`]. Muted is the default: nothing in this
     /// application has ever made a sound.
     pub(crate) media_sound_muted: bool,
+    /// The gain of the presented video's sound, from 0.0 to 1.0. It is one
+    /// setting for the application's sound, shared by the presentation and
+    /// the app's own player, so the two surfaces cannot disagree.
+    pub(crate) media_sound_volume: f32,
     /// A counter that moves when the sound is muted or unmuted, so the
     /// players' window applies the change on its next frame without starting
     /// the decoder again.
@@ -554,6 +558,7 @@ impl App {
             presentation: None,
             presentation_revision: 0,
             media_sound_muted: true,
+            media_sound_volume: 1.0,
             sound_revision: 0,
             presentation_audio_error: None,
             settings_scope: SettingsScope::Document,

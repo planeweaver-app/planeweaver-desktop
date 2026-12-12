@@ -7,9 +7,10 @@
 //! presenting. The players' picture stays whatever the Media sheet last handed
 //! it; opening the window presents nothing, and closing it stops nothing.
 //! A video decoder is the same trimmed runner the players' window uses, but
-//! its process belongs to this window: closing it, pressing Stop, leaving the
-//! surface or deleting the item drops it, and the child is killed before the
-//! next frame.
+//! its process belongs to this window: closing it, leaving the surface or
+//! deleting the item drops it, and the child is killed before the next frame.
+//! Its sound uses the same 48 kHz output and the same application mute and
+//! volume as a presentation, so the two surfaces cannot disagree.
 //!
 //! A still fits its frame by default, reaches 1:1 with one press, zooms with
 //! the wheel or the pair of buttons up to a stated limit, and pans by dragging
@@ -41,8 +42,19 @@ pub(crate) struct MediaPlay {
     recent: VecDeque<Arc<RenderImage>>,
     /// How many video frames have arrived, for the proof log.
     frames: u64,
+    /// The container's own duration, once the runner has said it. Kept after
+    /// the decoder is dropped so a finished video still shows its total.
+    duration: Option<Duration>,
+    /// The media time of the last frame shown, from the runner's own frame
+    /// timestamp. The control bar reads this, not the wall clock: the
+    /// decoder's start-up must not count as played time, and a paused frame
+    /// keeps saying where it is.
+    position: Option<Duration>,
     ended: bool,
     error: Option<String>,
+    /// Why the sound could not start, once. The footer says so where the
+    /// volume control would be, so a silent film is never a mystery.
+    sound_error: Option<String>,
     /// When playback started, and how long it was paused before now.
     started: Instant,
     paused_total: Duration,
@@ -52,6 +64,8 @@ pub(crate) struct MediaPlay {
     was_paused: bool,
     /// The timed proof has already stopped this playback once.
     probe_stopped: bool,
+    /// The timed proof has already paused this playback once.
+    probe_paused: bool,
 }
 
 impl MediaPlay {
@@ -65,14 +79,18 @@ impl MediaPlay {
             image: None,
             recent: VecDeque::new(),
             frames: 0,
+            duration: None,
+            position: None,
             ended: false,
             error: None,
+            sound_error: None,
             started: Instant::now(),
             paused_total: Duration::ZERO,
             paused_at: None,
             ended_at: None,
             was_paused: false,
             probe_stopped: false,
+            probe_paused: false,
         }
     }
 
@@ -106,6 +124,13 @@ impl MediaPlay {
             .saturating_sub(self.paused_total)
     }
 
+    /// Where the picture is in the file: the last frame's own timestamp, or
+    /// the wall clock only when the decoder reports none (a full FFmpeg CLI
+    /// run without the runner's header).
+    fn shown_time(&self) -> Duration {
+        self.position.unwrap_or_else(|| self.elapsed())
+    }
+
     fn keep(&mut self, image: Arc<RenderImage>, window: &mut Window) {
         if let Some(previous) = self.image.replace(image) {
             self.recent.push_back(previous);
@@ -126,10 +151,141 @@ impl Drop for MediaPlay {
     }
 }
 
-/// Minutes and seconds, for the viewer's readout.
+/// A timecode: `m:ss`, or `h:mm:ss` once the file is an hour long.
 fn media_clock(elapsed: Duration) -> String {
     let seconds = elapsed.as_secs();
-    format!("{}:{:02}", seconds / 60, seconds % 60)
+    if seconds >= 3600 {
+        format!(
+            "{}:{:02}:{:02}",
+            seconds / 3600,
+            (seconds % 3600) / 60,
+            seconds % 60
+        )
+    } else {
+        format!("{}:{:02}", seconds / 60, seconds % 60)
+    }
+}
+
+/// The control bar's readout: the time played and, when the container told
+/// the runner its duration, the total. Without a total it shows the elapsed
+/// time alone rather than inventing one from frames.
+fn media_clock_pair(elapsed: Duration, total: Option<Duration>) -> String {
+    match total.filter(|total| !total.is_zero()) {
+        Some(total) => format!("{} / {}", media_clock(elapsed), media_clock(total)),
+        None => media_clock(elapsed),
+    }
+}
+
+/// How much of the file has been played, from 0.0 to 1.0. A file whose
+/// duration is unknown reports 0.0 and shows no progress: a bar that filled
+/// from a frame count would be a guess.
+fn played_fraction(elapsed: Duration, total: Option<Duration>) -> f32 {
+    match total.filter(|total| !total.is_zero()) {
+        Some(total) => (elapsed.as_secs_f64() / total.as_secs_f64()).clamp(0.0, 1.0) as f32,
+        None => 0.0,
+    }
+}
+
+/// The play control's three faces: what it says, what its tooltip says, and
+/// which icon it wears. A finished video offers Play again; a paused one
+/// offers Play; a playing one offers Pause. Space is the same action.
+fn play_labels(ended: bool, paused: bool) -> (&'static str, &'static str, &'static str) {
+    if ended {
+        (
+            pw_i18n::t("media.viewer.replay"),
+            pw_i18n::t("media.viewer.replay.tooltip"),
+            "icons/play.svg",
+        )
+    } else if paused {
+        (
+            pw_i18n::t("media.viewer.play"),
+            pw_i18n::t("media.viewer.play.tooltip"),
+            "icons/play.svg",
+        )
+    } else {
+        (
+            pw_i18n::t("media.viewer.pause"),
+            pw_i18n::t("media.viewer.pause.tooltip"),
+            "icons/pause.svg",
+        )
+    }
+}
+
+/// The played fraction as a thin track: the whole file in the border colour,
+/// the played part in the theme's primary. It is a readout, not a seek: the
+/// runner cannot seek, so the track does not pretend a click would move it.
+fn media_progress_bar(fraction: f32, theme: &Theme) -> AnyElement {
+    let fraction = fraction.clamp(0.0, 1.0);
+    let track_color = theme.border;
+    let fill_color = theme.primary;
+    canvas(
+        |_, _, _| (),
+        move |bounds, _, window, _| {
+            let height = px(4.0);
+            let top = bounds.origin.y + (bounds.size.height - height) * 0.5;
+            window.paint_quad(quad(
+                Bounds {
+                    origin: point(bounds.origin.x, top),
+                    size: gpui_kit::size(bounds.size.width, height),
+                },
+                px(2.0),
+                track_color,
+                px(0.0),
+                track_color,
+                Default::default(),
+            ));
+            let filled = bounds.size.width * fraction;
+            if filled > px(0.0) {
+                window.paint_quad(quad(
+                    Bounds {
+                        origin: point(bounds.origin.x, top),
+                        size: gpui_kit::size(filled, height),
+                    },
+                    px(2.0),
+                    fill_color,
+                    px(0.0),
+                    fill_color,
+                    Default::default(),
+                ));
+            }
+        },
+    )
+    .h(px(14.0))
+    .flex_1()
+    .min_w(px(40.0))
+    .into_any_element()
+}
+
+/// Why the sound did not start, where the volume control would be. The
+/// picture plays either way; this is the sentence that keeps a silent film
+/// from being a mystery.
+fn media_sound_error(reason: &str, theme: &Theme) -> AnyElement {
+    div()
+        .flex()
+        .items_center()
+        .gap(px(6.0))
+        .max_w(px(260.0))
+        .min_w(px(0.0))
+        .flex_shrink_0()
+        .child(
+            Icon::default()
+                .path("icons/triangle-alert.svg")
+                .w(px(13.0))
+                .h(px(13.0))
+                .text_color(theme.warning),
+        )
+        .child(
+            div()
+                .min_w(px(0.0))
+                .truncate()
+                .text_size(px(11.0))
+                .text_color(theme.warning)
+                .child(pw_i18n::t_args(
+                    "media.present.audio_unavailable",
+                    &[("reason", reason)],
+                )),
+        )
+        .into_any_element()
 }
 
 /// The media window's width at the design size.
@@ -235,6 +391,11 @@ impl DmView {
             return div().into_any_element();
         };
         let theme = cx.theme().clone();
+        let (muted, volume) = {
+            let app = &self.model.read(cx).app;
+            (app.presentation_muted(), app.presentation_volume())
+        };
+        let audio_available = crate::gpui_shell::audio::AudioOut::available();
         let (content_width, content_height) = media_content_size(window);
         let (base_left, base_top, width, height) =
             media_window_rect(content_width, content_height, self.media_maximized);
@@ -276,9 +437,16 @@ impl DmView {
             match viewer.kind {
                 MediaKind::Video => {
                     let play = self.media_play.as_mut().expect("just created");
-                    // The window never turns the picture and never makes a
-                    // sound: those belong to a presentation.
-                    match VideoPlayer::start(&viewer.path, decode_width, decode_height, 0.0, None) {
+                    // The window plays its own sound when this platform has
+                    // an output; the volume and mute are the application's
+                    // one sound setting, the same the presented video reads.
+                    match VideoPlayer::start(
+                        &viewer.path,
+                        decode_width,
+                        decode_height,
+                        0.0,
+                        audio_available.then_some(muted),
+                    ) {
                         Ok(video) => play.video = Some(video),
                         Err(reason) => {
                             play.error = Some(pw_i18n::t_args(
@@ -309,8 +477,23 @@ impl DmView {
 
         let play = self.media_play.as_mut().expect("the viewer has a playback");
         play.sync_pause(viewer.paused);
+        // The sound is the application's one setting: a running decoder
+        // applies mute and gain in place, so the picture keeps its place in
+        // the file. The duration comes from the runner's own description of
+        // the container.
+        if let Some(video) = play.video.as_mut() {
+            video.set_muted(muted);
+            video.set_volume(volume);
+            if let Some(duration) = video.duration() {
+                play.duration = Some(duration);
+            }
+            if play.sound_error.is_none() {
+                play.sound_error = video.take_audio_error();
+            }
+        }
         if viewer.kind == MediaKind::Video && !viewer.paused && !play.ended {
             let mut frame = None;
+            let mut shown = None;
             let mut ended = false;
             if let Some(video) = play.video.as_mut() {
                 match video.poll() {
@@ -326,6 +509,7 @@ impl DmView {
                 }
                 let dimensions = video.dimensions();
                 if let Some(decoded) = video.take_due() {
+                    shown = decoded.pts;
                     frame = ImageBuffer::<ImageRgba<u8>, Vec<u8>>::from_raw(
                         dimensions.0,
                         dimensions.1,
@@ -337,6 +521,11 @@ impl DmView {
                     // A finished or failed decoder is reaped now; only its
                     // last frame stays on screen.
                     play.video = None;
+                }
+            }
+            if let Some(pts) = shown {
+                if pts.is_finite() && pts >= 0.0 {
+                    play.position = Some(Duration::from_secs_f64(pts));
                 }
             }
             if let Some(image) = frame {
@@ -352,6 +541,7 @@ impl DmView {
         // The proof hook: stop a playing video after a fixed time so a
         // script can show that the decoder process is gone. Off unless set.
         let mut probe_stop = false;
+        let mut probe_pause = false;
         if !play.probe_stopped && !viewer.paused && viewer.kind == MediaKind::Video {
             if let Some(millis) = std::env::var("PLANEWEAVER_GPUI_MEDIA_STOP_MS")
                 .ok()
@@ -363,10 +553,34 @@ impl DmView {
                     eprintln!(
                         "planeweaver: media probe: stop after {} frames, {:.2}s, decoder {:?}",
                         play.frames,
-                        play.elapsed().as_secs_f64(),
+                        play.shown_time().as_secs_f64(),
                         pid
                     );
                     probe_stop = true;
+                }
+            }
+        }
+        // The paused proof: a picture of the player holding a frame at a
+        // known moment, through the same pause the Space key and the button
+        // call. Off unless set.
+        if !play.probe_paused
+            && !viewer.paused
+            && !play.ended
+            && viewer.kind == MediaKind::Video
+            && play.position.is_some()
+        {
+            if let Some(millis) = std::env::var("PLANEWEAVER_GPUI_MEDIA_PAUSE_MS")
+                .ok()
+                .and_then(|value| value.parse::<u64>().ok())
+            {
+                if play.shown_time() >= Duration::from_millis(millis) {
+                    play.probe_paused = true;
+                    probe_pause = true;
+                    eprintln!(
+                        "planeweaver: media probe: pause at {:.2}s after {} frames",
+                        play.shown_time().as_secs_f64(),
+                        play.frames
+                    );
                 }
             }
         }
@@ -374,11 +588,19 @@ impl DmView {
         let ended = play.ended;
         let frames = play.frames;
         let error = play.error.clone();
-        let elapsed = play.elapsed();
+        let sound_error = play.sound_error.clone();
+        let duration = play.duration;
+        let shown = if ended {
+            duration.unwrap_or_else(|| play.shown_time())
+        } else {
+            play.shown_time()
+        };
         let image = play.image.clone();
         let animation_frames = image.as_ref().map(|image| image.frame_count()).unwrap_or(0);
         let has_video = viewer.kind == MediaKind::Video;
         let is_still = viewer.kind == MediaKind::Image;
+        let play_overlay =
+            !is_still && std::env::var("PLANEWEAVER_GPUI_MEDIA_PLAY_OVERLAY").is_ok();
         let kind_icon = match viewer.kind {
             MediaKind::Image => "icons/image.svg",
             MediaKind::Animation => "icons/image-play.svg",
@@ -518,27 +740,17 @@ impl DmView {
                     }),
             );
         } else {
-            if has_video || viewer.kind == MediaKind::Animation {
+            if (has_video || viewer.kind == MediaKind::Animation) && !play_overlay {
+                let (label, tooltip, icon) = play_labels(ended, paused);
                 let control_model = self.model.clone();
-                let control_label = if ended {
-                    pw_i18n::t("media.viewer.replay")
-                } else if paused {
-                    pw_i18n::t("media.viewer.play")
-                } else {
-                    pw_i18n::t("media.viewer.pause")
-                };
-                let control_icon = if paused || ended {
-                    "icons/play.svg"
-                } else {
-                    "icons/pause.svg"
-                };
                 footer = footer.child(
                     Button::new("pw-media-viewer-play")
                         .outline()
+                        .w(px(32.0))
                         .h(px(32.0))
-                        .icon(Icon::default().path(control_icon).w(px(15.0)).h(px(15.0)))
-                        .label(control_label)
-                        .accessibility_label(control_label)
+                        .icon(Icon::default().path(icon).w(px(15.0)).h(px(15.0)))
+                        .tooltip(tooltip)
+                        .accessibility_label(label)
                         .on_click(move |_, _, cx| {
                             control_model.update(cx, |model, cx| {
                                 if ended {
@@ -550,43 +762,40 @@ impl DmView {
                             });
                         }),
                 );
-                let stop_model = self.model.clone();
-                footer = footer.child(
-                    Button::new("pw-media-viewer-stop")
-                        .outline()
-                        .h(px(32.0))
-                        .icon(
-                            Icon::default()
-                                .path("icons/square.svg")
-                                .w(px(14.0))
-                                .h(px(14.0)),
-                        )
-                        .label(pw_i18n::t("media.viewer.stop"))
-                        .tooltip(pw_i18n::t("media.viewer.stop.tooltip"))
-                        .accessibility_label(pw_i18n::t("media.viewer.stop"))
-                        .on_click(move |_, _, cx| {
-                            stop_model.update(cx, |model, cx| {
-                                model.app.media_close_viewer();
-                                cx.notify();
-                            });
-                        }),
-                );
             }
             if has_video {
+                let total = duration;
+                let time = media_clock_pair(shown, total);
                 footer = footer.child(
                     div()
                         .debug_selector(|| "pw-media-viewer-time".into())
+                        .flex_shrink_0()
+                        .min_w(px(78.0))
                         .text_size(px(12.0))
                         .font_weight(FontWeight::MEDIUM)
+                        .font_features(tabular_figures())
                         .text_color(theme.muted_foreground)
-                        .child(pw_i18n::t_args(
-                            "media.viewer.time",
-                            &[("time", &media_clock(elapsed))],
-                        )),
+                        .child(time),
                 );
+                footer = footer.child(media_progress_bar(played_fraction(shown, total), &theme));
+                if audio_available {
+                    if let Some(reason) = sound_error {
+                        footer = footer.child(media_sound_error(&reason, &theme));
+                    } else {
+                        footer = footer.child(sound_controls(
+                            &self.model,
+                            "pw-media-player",
+                            muted,
+                            volume,
+                            &theme,
+                        ));
+                    }
+                }
             }
         }
-        footer = footer.child(div().flex_1());
+        if is_still {
+            footer = footer.child(div().flex_1());
+        }
 
         let mut body = div()
             .flex_shrink_0()
@@ -595,6 +804,7 @@ impl DmView {
             .h(px(frame_height))
             .overflow_hidden()
             .bg(rgb(0x0b0b0d));
+        let has_error = error.is_some();
         if let Some(error) = error {
             body = body.child(
                 div()
@@ -724,6 +934,47 @@ impl DmView {
             );
         }
 
+        // The comparison style for the play control: a centred overlay on
+        // the picture instead of the icon at the left of the control bar.
+        // The product's own default is the bar; this hook draws the other
+        // candidate for the design capture, and never claims to be a setting.
+        if play_overlay && !has_error {
+            let (label, tooltip, icon) = play_labels(ended, paused);
+            let control_model = self.model.clone();
+            body = body.child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(
+                        Button::new("pw-media-viewer-play-overlay")
+                            .ghost()
+                            .w(px(56.0))
+                            .h(px(56.0))
+                            .rounded(px(28.0))
+                            .bg(rgba(0x000000b4))
+                            .text_color(rgb(0xffffff))
+                            .border_1()
+                            .border_color(rgba(0xffffff40))
+                            .icon(Icon::default().path(icon).w(px(22.0)).h(px(22.0)))
+                            .tooltip(tooltip)
+                            .accessibility_label(label)
+                            .on_click(move |_, _, cx| {
+                                control_model.update(cx, |model, cx| {
+                                    if ended {
+                                        model.app.media_restart_viewer();
+                                    } else {
+                                        model.app.media_toggle_pause();
+                                    }
+                                    cx.notify();
+                                });
+                            }),
+                    ),
+            );
+        }
+
         // Keep the picture moving only while it is moving: a paused video or
         // a still asks for no further frame, so an idle window costs nothing.
         let animating = !paused && (animation_frames > 1 || (has_video && !ended));
@@ -735,9 +986,16 @@ impl DmView {
                 "planeweaver: media viewer {} {} frame {frames} at {:.1}s{}",
                 viewer.name,
                 if paused { "paused" } else { "playing" },
-                elapsed.as_secs_f64(),
+                shown.as_secs_f64(),
                 if ended { " (ended)" } else { "" }
             );
+        }
+
+        if probe_pause {
+            self.model.update(cx, |model, cx| {
+                model.app.media_toggle_pause();
+                cx.notify();
+            });
         }
 
         if probe_stop {
@@ -1019,6 +1277,51 @@ impl DmView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[::core::prelude::v1::test]
+    fn the_clock_reads_minutes_and_hours_without_losing_a_zero() {
+        assert_eq!(media_clock(Duration::ZERO), "0:00");
+        assert_eq!(media_clock(Duration::from_secs(9)), "0:09");
+        assert_eq!(media_clock(Duration::from_secs(63)), "1:03");
+        assert_eq!(media_clock(Duration::from_secs(599)), "9:59");
+        assert_eq!(media_clock(Duration::from_secs(3600)), "1:00:00");
+        assert_eq!(media_clock(Duration::from_secs(3661)), "1:01:01");
+        assert_eq!(media_clock(Duration::from_secs(45_296)), "12:34:56");
+    }
+
+    #[::core::prelude::v1::test]
+    fn the_control_bar_shows_the_container_total_and_never_invents_one() {
+        // The runner's duration is the only total; an unknown duration shows
+        // the elapsed time alone.
+        assert_eq!(
+            media_clock_pair(Duration::from_secs(3), Some(Duration::from_secs(8))),
+            "0:03 / 0:08"
+        );
+        assert_eq!(
+            media_clock_pair(Duration::from_secs(3), None),
+            "0:03",
+            "a file with no duration gets no made-up total"
+        );
+        assert_eq!(
+            media_clock_pair(Duration::from_secs(3), Some(Duration::ZERO)),
+            "0:03",
+            "zero is not a duration to divide by"
+        );
+    }
+
+    #[::core::prelude::v1::test]
+    fn the_played_fraction_is_the_elapsed_share_and_stops_at_the_ends() {
+        assert_eq!(
+            played_fraction(Duration::from_secs(2), Some(Duration::from_secs(8))),
+            0.25
+        );
+        assert_eq!(
+            played_fraction(Duration::from_secs(9), Some(Duration::from_secs(8))),
+            1.0,
+            "the track never paints past the window"
+        );
+        assert_eq!(played_fraction(Duration::from_secs(2), None), 0.0);
+    }
 
     #[::core::prelude::v1::test]
     fn the_media_window_fits_both_sizes_and_maximizes_to_the_app() {

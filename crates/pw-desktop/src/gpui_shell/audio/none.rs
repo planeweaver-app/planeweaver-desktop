@@ -43,6 +43,8 @@ impl AudioOut {
 
     pub(crate) fn set_muted(&self, _muted: bool) {}
 
+    pub(crate) fn set_volume(&self, _volume: f32) {}
+
     pub(crate) fn position(&self) -> Option<SoundPosition> {
         None
     }

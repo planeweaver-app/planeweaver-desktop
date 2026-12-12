@@ -890,6 +890,11 @@ pub(crate) fn prepare_app(args: Args) -> crate::App {
     if std::env::var("PLANEWEAVER_GPUI_MEDIA_SOUND").as_deref() == Ok("on") {
         app.set_presentation_muted(false);
     }
+    if let Ok(volume) = std::env::var("PLANEWEAVER_GPUI_MEDIA_VOLUME") {
+        if let Ok(percent) = volume.trim().parse::<f32>() {
+            app.set_presentation_volume(percent / 100.0);
+        }
+    }
     // The DM's own preview, for the same picture: the model adopts the flag
     // with the document's own revision, so the first frame does not leave it.
     if std::env::var("PLANEWEAVER_GPUI_PLAYER_VIEW").as_deref() == Ok("1") {
