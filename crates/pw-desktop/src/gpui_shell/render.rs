@@ -32,6 +32,98 @@ impl DmView {
     }
 }
 
+/// A zero-size element that registers a window-wide mouse-up listener when
+/// it paints.
+///
+/// `Window::on_mouse_event` may only be called during paint, and the root's
+/// hitbox is behind the occluding Notes sheet. This element is how a release
+/// anywhere in the window ends the divider drag.
+struct SplitRelease {
+    model: Entity<Model>,
+}
+
+pub(crate) struct SplitReleaseLayout {
+    leaf: Div,
+    frame: DivFrameState,
+}
+
+impl Element for SplitRelease {
+    type RequestLayoutState = SplitReleaseLayout;
+    type PrepaintState = Option<Hitbox>;
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        global_id: Option<&GlobalElementId>,
+        inspector_id: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, Self::RequestLayoutState) {
+        let mut leaf = div();
+        let (layout_id, frame) = leaf.request_layout(global_id, inspector_id, window, cx);
+        (layout_id, SplitReleaseLayout { leaf, frame })
+    }
+
+    fn prepaint(
+        &mut self,
+        global_id: Option<&GlobalElementId>,
+        inspector_id: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        state: &mut Self::RequestLayoutState,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Self::PrepaintState {
+        state.leaf.prepaint(
+            global_id,
+            inspector_id,
+            bounds,
+            &mut state.frame,
+            window,
+            cx,
+        )
+    }
+
+    fn paint(
+        &mut self,
+        global_id: Option<&GlobalElementId>,
+        inspector_id: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        state: &mut Self::RequestLayoutState,
+        prepaint: &mut Self::PrepaintState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let model = self.model.clone();
+        window.on_mouse_event(move |_event: &MouseUpEvent, phase, _window, cx| {
+            if phase != DispatchPhase::Capture {
+                return;
+            }
+            model.update(cx, |model, cx| {
+                if model.app.notes_panel.split_drag.is_some() {
+                    model.app.notes_panel_end_split_drag();
+                    cx.notify();
+                }
+            });
+        });
+        state.leaf.paint(
+            global_id,
+            inspector_id,
+            bounds,
+            &mut state.frame,
+            prepaint,
+            window,
+            cx,
+        );
+    }
+}
+
 impl DmView {
     /// Hear the whole card drag, wherever the pointer goes.
     ///
@@ -56,9 +148,19 @@ impl DmView {
                 let height = window.viewport_size().height.as_f32();
                 notes_model.update(cx, |model, cx| model.notes_split_drag(y, height, cx));
             });
+        let root = root.child(SplitRelease {
+            model: model.clone(),
+        });
         let drag_view = cx.entity();
+        let notes_model = model.clone();
         root.capture_any_mouse_up(move |_, _, cx| {
             drag_view.update(cx, |view, cx| view.end_floating_drag(cx));
+            notes_model.update(cx, |model, cx| {
+                if model.app.notes_panel.split_drag.is_some() {
+                    model.app.notes_panel_end_split_drag();
+                    cx.notify();
+                }
+            });
         })
     }
 }

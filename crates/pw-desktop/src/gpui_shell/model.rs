@@ -1028,6 +1028,14 @@ impl Model {
         // is over chrome; it is the one chrome gesture the map's move path
         // must see, and it ends on the next release.
         if self.app.notes_panel.split_drag.is_some() {
+            // A release outside the divider's row may never reach its own
+            // on_mouse_up. The next move with no button is that release:
+            // end the drag there without moving the divider.
+            if pressed.is_none() {
+                self.app.notes_panel_end_split_drag();
+                cx.notify();
+                return;
+            }
             let y = position.y.as_f32();
             self.notes_split_drag(y, self.last_logical.1, cx);
             return;

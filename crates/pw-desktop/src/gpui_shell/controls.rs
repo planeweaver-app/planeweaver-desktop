@@ -12,7 +12,7 @@
 //! one import and a new checkbox cannot quietly reach around the shared
 //! control.
 
-use super::chrome::chrome_button_text;
+use super::chrome::{checkbox_text, chrome_button_text};
 use super::*;
 use gpui_kit::base::Placement as TooltipPlacement;
 use gpui_kit::component::button::{Button as ComponentButton, ButtonVariants};
@@ -225,6 +225,7 @@ impl RenderOnce for Button {
 #[derive(IntoElement)]
 pub(crate) struct Checkbox {
     inner: ComponentCheckbox,
+    label: Option<SharedString>,
 }
 
 #[allow(dead_code)] // The kit's builder surface, so a future chain compiles unchanged.
@@ -232,11 +233,12 @@ impl Checkbox {
     pub(crate) fn new(id: impl Into<ElementId>) -> Self {
         Self {
             inner: ComponentCheckbox::new(id),
+            label: None,
         }
     }
 
     pub(crate) fn label(mut self, label: impl Into<SharedString>) -> Self {
-        self.inner = self.inner.label(label.into());
+        self.label = Some(label.into());
         self
     }
 
@@ -319,6 +321,11 @@ impl Disableable for Checkbox {
 
 impl RenderOnce for Checkbox {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        RenderOnce::render(self.inner, window, cx)
+        let mut inner = self.inner;
+        if let Some(label) = self.label.clone() {
+            inner = inner.child(checkbox_text(label.clone()));
+            inner = inner.accessibility_label(label);
+        }
+        RenderOnce::render(inner, window, cx)
     }
 }

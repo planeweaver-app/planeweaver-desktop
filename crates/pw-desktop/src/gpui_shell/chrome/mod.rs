@@ -233,11 +233,18 @@ impl Element for ButtonLabel {
 pub(crate) fn chrome_text(text: impl Into<SharedString>) -> Div {
     div()
         .line_height(relative(1.0))
-        .relative()
-        .top(px(1.0))
         .min_w_0()
         .whitespace_nowrap()
         .child(text.into())
+}
+
+/// The label of the kit's checkbox.
+///
+/// The checkbox indicator is laid out for the component's own label column
+/// and its 1.25 line box. That label's ink measured 1.5 px above the
+/// indicator's centre; this moves the text down by that measured amount.
+pub(crate) fn checkbox_text(text: impl Into<SharedString>) -> Div {
+    div().relative().top(px(1.5)).min_w_0().child(text.into())
 }
 
 /// The label of a gpui-kit button, whose own label path sits the caps low.

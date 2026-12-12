@@ -1664,6 +1664,13 @@ mod tests {
         app.notes_panel_end_split_drag();
         assert!(!app.notes_panel_dragging_split());
 
+        // The release happened far outside the divider's row. A move after
+        // that release has no press and must not move the divider again.
+        let released = app.notes_panel_split(available).top;
+        app.notes_panel_drag_split(10_000.0, available);
+        assert_eq!(app.notes_panel_split(available).top, released);
+        assert!(!app.notes_panel_dragging_split());
+
         let _ = std::fs::remove_dir_all(&directory);
     }
 
