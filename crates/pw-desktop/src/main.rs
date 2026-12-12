@@ -12,6 +12,7 @@ use pw_desktop::{mark_process_start, run, Args, USAGE};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Invocation {
     Help,
+    Version,
     ParseError,
     Run {
         dump: bool,
@@ -28,7 +29,7 @@ enum Invocation {
 /// pure so the Linux tests can assert every branch without opening a console.
 fn needs_console(invocation: Invocation) -> bool {
     match invocation {
-        Invocation::Help | Invocation::ParseError => true,
+        Invocation::Help | Invocation::Version | Invocation::ParseError => true,
         Invocation::Run {
             dump,
             list_displays,
@@ -140,13 +141,23 @@ fn panic_log_path() -> Option<std::path::PathBuf> {
     Some(directory.join("panic.log"))
 }
 
+/// Whether the command line asks for the version, before any other flag is
+/// interpreted. `--version` is a question like `--help`: it prints the
+/// version Cargo compiled in and exits successfully.
+fn version_requested(args: &[String]) -> bool {
+    args.iter().any(|arg| arg == "--version" || arg == "-V")
+}
+
 fn main() {
     #[cfg(windows)]
     install_panic_log();
     mark_process_start();
 
-    let parsed = Args::parse(std::env::args().skip(1));
+    let raw: Vec<String> = std::env::args().skip(1).collect();
+    let version = version_requested(&raw);
+    let parsed = Args::parse(raw.into_iter());
     let invocation = match &parsed {
+        _ if version => Invocation::Version,
         Ok(None) => Invocation::Help,
         Err(_) => Invocation::ParseError,
         Ok(Some(args)) => Invocation::Run {
@@ -158,6 +169,11 @@ fn main() {
     };
     if needs_console(invocation) {
         attach_console();
+    }
+
+    if version {
+        println!("planeweaver {}", env!("CARGO_PKG_VERSION"));
+        return;
     }
 
     let args = match parsed {
@@ -187,12 +203,25 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::{needs_console, Invocation};
+    use super::{needs_console, version_requested, Invocation};
 
     #[test]
-    fn help_and_parse_errors_need_a_console() {
+    fn help_version_and_parse_errors_need_a_console() {
         assert!(needs_console(Invocation::Help));
+        assert!(needs_console(Invocation::Version));
         assert!(needs_console(Invocation::ParseError));
+    }
+
+    #[test]
+    fn version_is_recognised_wherever_it_sits() {
+        assert!(version_requested(&["--version".to_string()]));
+        assert!(version_requested(&["-V".to_string()]));
+        assert!(version_requested(&[
+            "a-map.png".to_string(),
+            "--version".to_string()
+        ]));
+        assert!(!version_requested(&["--help".to_string()]));
+        assert!(!version_requested(&[]));
     }
 
     #[test]

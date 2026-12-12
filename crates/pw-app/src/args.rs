@@ -5,10 +5,10 @@ use std::path::PathBuf;
 /// The usage line, in one place so that `--help` and a mistake agree.
 pub const USAGE: &str = "usage: planeweaver [MAP-IMAGE] [--grid N] [--maps DIR] [--player-view] \
 [--player-window] [--token IMAGE] [--shell gpui] [--list-displays] [--capture DISPLAY] \
-[--list-extensions DIR] [--dump FILE]
+[--list-extensions DIR] [--dump FILE] [--version]
        GPUI is the only shell; `--shell gpui` is accepted for older scripts. `--dump` renders the \
 map and its fog offscreen and has no chrome. `--list-extensions` needs a build with \
-`--features wasm-extensions`.";
+`--features wasm-extensions`. `--version` prints the version Cargo compiled in.";
 
 pub struct Args {
     /// A map image to open, if one was given.

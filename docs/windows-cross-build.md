@@ -115,9 +115,9 @@ DirectComposition are still imported.
 The binary uses the Windows **GUI** subsystem
 (`#![cfg_attr(windows, windows_subsystem = "windows")]`), so an ordinary
 launch does not open a console window. The command-line faces attach to the
-console that started the process before printing: `--help`, a parse error,
-`--dump`, `--list-displays`, `--capture` and `--list-extensions`. The
-attachment reopens `CONOUT$`/`CONIN$` and calls `SetStdHandle`; Rust's std
+console that started the process before printing: `--help`, `--version`, a
+parse error, `--dump`, `--list-displays`, `--capture` and `--list-extensions`.
+The attachment reopens `CONOUT$`/`CONIN$` and calls `SetStdHandle`; Rust's std
 queries the standard handles again on each write, so `println!`/`eprintln!`
 reach the parent console. A bare GUI launch does not attach.
 
@@ -222,8 +222,8 @@ alone. Nothing else in the stub changed.
   includes `icuuc.dll` and the Direct3D/Composition DLLs.
 - The subsystem is now **GUI** in the PE header, so the header cannot ask for a
   console. That an ordinary launch therefore shows no console window, and that
-  `--help`, a parse error, `--dump` and `--list-displays` still reach the
-  console they were started from, are runtime claims: `AttachConsole`,
+  `--help`, `--version`, a parse error, `--dump` and `--list-displays` still
+  reach the console they were started from, are runtime claims: `AttachConsole`,
   `CONOUT$`/`CONIN$` and `SetStdHandle` are exercised only by a Windows run.
 - The panic log path (`%LOCALAPPDATA%\Planeweaver\panic.log`) was not written
   to on Windows here; the hook is a compile-time check.

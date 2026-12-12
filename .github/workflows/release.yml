@@ -1,0 +1,89 @@
+name: Release
+
+# The one tag entry point. A `v*` tag runs the Linux and Windows builds and,
+# only when both have uploaded their artifact, publishes one prerelease.
+#
+# Why one caller instead of a release step in each platform workflow: a release
+# is created by exactly one job, so two tag workflows cannot race to create two
+# releases for the same tag. linux.yml and xwin.yml are `workflow_call` jobs
+# here and no longer trigger on a tag themselves; their `workflow_dispatch`
+# entry remains for a one-platform run. macos.yml stays dispatch-only, so its
+# unsigned `.app` is not a release asset until someone adds it deliberately.
+on:
+  push:
+    tags:
+      - 'v*'
+
+# A rerun of a tag is genuine: it resumes after a failed runner, it does not
+# replace the previous run. The group is shared only by this workflow, and the
+# tag is the ref, so two pushes for one tag queue instead of creating twice.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    # Explicit read: a called workflow must not inherit a broader default
+    # token. `publish` is the only job that raises its own to `contents: write`.
+    permissions:
+      contents: read
+    uses: ./.github/workflows/linux.yml
+  windows:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/xwin.yml
+
+  publish:
+    name: publish the prerelease
+    needs: [linux, windows]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    # Only this job writes: it creates or updates the release and replaces its
+    # assets. The two builds above keep their `contents: read`.
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          # Both called workflows upload into this same run. The Linux artifact
+          # is the AppImage; the Windows one is the static-CRT ZIP. A merged
+          # directory is what `gh release upload dist/*` expects.
+          path: dist
+          merge-multiple: true
+      - name: the tag's release notes exist
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          test -f "docs/release-notes/$TAG.md" || {
+            printf '::error::docs/release-notes/%s.md is missing; the notes lane writes it before the tag is pushed\n' "$TAG"
+            exit 1
+          }
+      - name: one prerelease, created or updated
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          notes="docs/release-notes/$TAG.md"
+          # Idempotent by construction: `view` decides whether this is the
+          # first run or a rerun, and `upload --clobber` replaces an asset
+          # instead of adding a second copy. The title is the tag, so a
+          # `v0.1.0-rc.1` release says that while the binary inside reports
+          # Cargo's `0.1.0`.
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" \
+              --title "$TAG" \
+              --notes-file "$notes" \
+              --prerelease
+          else
+            gh release create "$TAG" \
+              --title "$TAG" \
+              --notes-file "$notes" \
+              --prerelease \
+              --verify-tag
+          fi
+          gh release upload "$TAG" dist/* --clobber

@@ -1,13 +1,18 @@
 name: Linux
 
+# Dispatch builds the AppImage on its own. A `v*` tag goes through release.yml,
+# which calls this workflow with `workflow_call` and publishes only after the
+# Windows ZIP exists too; that tag trigger used to live here instead.
 on:
   workflow_dispatch:
-  push:
-    tags:
-      - 'v*'
+  workflow_call:
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  # `github.event_name` and `github.job` keep a called run out of the
+  # caller's group and out of its sibling's: a reusable workflow inherits the
+  # caller's `github.workflow`, so the old workflow-only group could have
+  # serialised Linux and Windows (or deadlocked against release.yml).
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.job }}-${{ github.ref }}
   cancel-in-progress: false
 
 permissions:

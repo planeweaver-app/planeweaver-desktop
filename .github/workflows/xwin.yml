@@ -1,13 +1,17 @@
 name: Windows cross-build
 
+# Dispatch builds the ZIP on its own. A `v*` tag goes through release.yml,
+# which calls this workflow with `workflow_call` and publishes only after the
+# Linux AppImage exists too; the tag trigger used to live here instead.
 on:
   workflow_dispatch:
-  push:
-    tags:
-      - 'v*'
+  workflow_call:
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  # `github.event_name` and `github.job` keep this job out of the caller's
+  # group and out of the Linux job's; a called workflow inherits the caller's
+  # `github.workflow`.
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.job }}-${{ github.ref }}
   cancel-in-progress: false
 
 permissions:
