@@ -28,13 +28,7 @@ The reproducible entry point builds the static-CRT executable and the ZIP:
 CARGO_TARGET_DIR=/path/to/target tools/dev/xwin-release.sh
 ```
 
-With this repository's agent rule that is:
-
-```sh
-CARGO_TARGET_DIR=/home/kioraga/Proyectos/planeweaver/target-agents \
-tools/dev/xwin-release.sh
-```
-
+Omit `CARGO_TARGET_DIR` to build into the checkout's own `target/`.
 `tools/dev/xwin-release.sh --help` prints the usage. The native Windows build
 remains [`build.ps1`](../build.ps1); this is the Linux cross-release entry
 point. It runs the equivalent of:
@@ -80,7 +74,7 @@ each pins its own version.
 ## Result
 
 ```text
-target-agents/x86_64-pc-windows-msvc/release/planeweaver.exe
+$CARGO_TARGET_DIR/x86_64-pc-windows-msvc/release/planeweaver.exe
 PE32+ executable for MS Windows 6.00 (GUI), x86-64, 9 sections
 48,119,808 bytes
 ```
@@ -94,7 +88,7 @@ Subsystem: IMAGE_SUBSYSTEM_WINDOWS_GUI (0x2)
 The ZIP is:
 
 ```text
-target-agents/dist/planeweaver-windows-x64-static.zip
+$CARGO_TARGET_DIR/dist/planeweaver-windows-x64-static.zip
 17,792,631 bytes
 ```
 

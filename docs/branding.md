@@ -8,21 +8,30 @@ drawing is the coloured tile behind it and the padding around it.
 
 | file | what it is |
 |---|---|
-| `/home/kioraga/Imágenes/planeweaver/pw_logo.svg` | the source of truth, outside the repository |
+| `pw_logo.svg` (maintainer's working copy, outside this repository) | the source of truth |
 | `assets/branding/pw_logo.svg` | that file, optimized with `svgo` (16.3 KB → 13.2 KB) |
-| `/home/kioraga/Imágenes/planeweaver/pw_logo.vectorcraft` | proprietary editor file; not used |
+| the editor's `.vectorcraft` file (outside this repository) | not shipped and not used |
 
 The artwork is three overlapping planes (`#715c9d`) with black outlines, a
 teal (`#49cbc3`/`#42cfc7`) eye and four teal strings, all inside a 1080 × 1080
 `viewBox`. The visible artwork measures 1017 × 955 at `+13+36`; the empty
 margin is what app-icon padding replaces.
 
-**Licence and attribution: TODO.** The repository declares `Apache-2.0` in
-the workspace `Cargo.toml` but ships no `LICENSE` file, and neither the
-repository nor the logo folder states a licence or an author for the mark.
-Nothing here may be presented as a verified licence until the maintainer
-states one; do not add a licence header to these files or a credit line to
-the README on the strength of the crate's SPDX field.
+## Licence and attribution
+
+The code is **AGPL-3.0-or-later**; the full text is [`LICENSE`](../LICENSE).
+
+The mark and every raster of it in `assets/branding/` and `assets/icons/` are
+the maintainer's own work, released under
+[Creative Commons Attribution 4.0](https://creativecommons.org/licenses/by/4.0/).
+Attribution: "Planeweaver logo, © Daniel Cancelas, CC BY 4.0". The same line
+is in [`assets/branding/README.md`](../assets/branding/README.md), and
+[`assets/README.md`](../assets/README.md) records where every shipped image
+came from.
+
+The name "Planeweaver" and the icon are not granted as trademarks; the
+[trademark policy](https://github.com/planeweaver-app/.github/blob/main/TRADEMARK.md)
+says how a fork may describe itself.
 
 ## The icon set
 
@@ -55,8 +64,6 @@ variant keeps the same geometry and colours but thickens the plane outline
 three "fix" hairlines, and drops the black rim on the strings so the teal
 ribbons survive the downscale. The mark also fills 94% of the square instead
 of 84%. It is derived from the source SVG by those four edits, not redrawn.
-`tools/gpui-shell/results/branding/small-vs-plain.png` shows it beside the
-plain downscale at 16, 24 and 32 px.
 
 ### Tiles
 
@@ -120,10 +127,8 @@ was opened on macOS: `iconutil`, Finder and a bundled run are unverified.
 
 ## Web
 
-`crates/pw-web/assets/` holds `favicon.svg`, `favicon.ico`,
-`apple-touch-icon.png` (180), `icon-192.png`, `icon-512.png` and
-`site.webmanifest`. The crate is a stub, so nothing serves them yet; the
-folder's README has the four `<link>` tags to paste when a page exists.
+The web client is not part of this release. It will use the same mark, so the
+icons above are the only artwork a web build needs.
 
 ## In-app
 

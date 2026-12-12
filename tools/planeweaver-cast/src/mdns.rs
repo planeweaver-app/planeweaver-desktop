@@ -624,6 +624,9 @@ mod tests {
 
     /// A real answer from the Google TV / "Smart Projector" on 192.168.1.51,
     /// captured on 2026-12-06 with a PTR query sent from source port 5353.
+    /// The device's own identifiers — the instance id, and the `id=`, `cd=`,
+    /// `bs=` and `rm=` TXT fields — are replaced by zeros; the DNS structure,
+    /// the port and the advertised `fn=Smart Projector` are the capture's.
     const SMART_PROJECTOR: &[u8] = include_bytes!("../tests/data/googlecast-ptr.bin");
 
     #[test]

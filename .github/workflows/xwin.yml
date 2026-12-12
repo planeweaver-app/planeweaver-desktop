@@ -22,18 +22,12 @@ jobs:
     timeout-minutes: 60
     env:
       CARGO_NET_GIT_FETCH_WITH_CLI: "true"
-      GIT_SSH_COMMAND: "ssh -o StrictHostKeyChecking=accept-new"
       GIT_TERMINAL_PROMPT: "0"
       CARGO_INCREMENTAL: "0"
       CARGO_PROFILE_RELEASE_DEBUG: "0"
     steps:
-      - name: authenticate to the private core repository
-        uses: webfactory/ssh-agent@dc588b651fe13675774614f8e6a936a468676387 # v0.9.0
-        with:
-          ssh-private-key: ${{ secrets.CORE_DEPLOY_KEY }}
-      - name: fetch core over SSH
-        run: |
-          git config --global url."git@github.com:planeweaver-app/planeweaver-core".insteadOf "https://github.com/planeweaver-app/planeweaver-core"
+      # planeweaver-core is public, so Cargo fetches it over HTTPS: no deploy
+      # key, no SSH agent and no URL rewrite are needed here.
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -55,7 +49,10 @@ jobs:
       - name: cross toolchain packages
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang llvm zip
+          # mingw-w64 is not for the app: the ZIP's planeweaver-ffmpeg.exe is
+          # cross-built with x86_64-w64-mingw32-gcc, and the packaging step
+          # refuses to make a ZIP without it.
+          sudo apt-get install -y clang llvm zip mingw-w64
       # A prebuilt binary instead of `cargo install`: the published tarball is
       # pinned by version and checksum, and it removes a multi-minute compile
       # of cargo-xwin's own dependency tree from every cold run.

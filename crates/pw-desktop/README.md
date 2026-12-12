@@ -7,7 +7,7 @@ painted with the mouse, saved next to the map.
 
 `cargo build --release -p pw-desktop` builds the app, and `planeweaver` with
 no arguments opens it in **GPUI**, the only shell, by the maintainer's
-decision in [ADR 0013](../../docs/adr/0013-gpui-is-the-only-shell.md). The
+decision. The
 start screen, map, fog, tokens, tools, panels and session are one
 `pw_app::App`, re-exported as `pw_desktop::App`; the shell is the window and
 its input, and nothing that changes the document lives in it.
@@ -26,8 +26,8 @@ The choice is not free, and this README says where it costs:
   `display_id` is ignored. On another compositor the shell says in the DM's
   chrome that it could not confirm the output.
 * The binary is large: the release binary is 72,073,864 B (68.7 MiB)
-  unstripped and 52,664,168 B (50.2 MiB) stripped. The numbers are in
-  [ADR 0013](../../docs/adr/0013-gpui-is-the-only-shell.md).
+  unstripped and 52,664,168 B (50.2 MiB) stripped. Those are the numbers the
+  decision was made against.
 
 ## What draws the picture
 
@@ -46,7 +46,7 @@ GPUI owns a different wgpu device. That copy is the price of this shell:
 about 2.7–3.7 ms of CPU and one vblank (163 fps on a 165 Hz panel) while the
 window is alone on its output, and 0 frames and 0 CPU ticks in 10 s at rest.
 The before and after, the tool-switch latency and what a separate surface
-would buy are in `tools/gpui-shell/RESULTS-frame-path.md`. The chrome is
+would buy are in the project's engineering notes. The chrome is
 GPUI's own and is drawn over that image; it is not part of the offscreen
 `--dump` picture.
 
@@ -70,7 +70,7 @@ would predict. That takes one format decision per link, and they have to agree:
 without a GPU, and `tests/present_path.rs` proves the presented pixels with
 one. The before/after measurements, the commands and
 the proof pictures are in
-[`tools/gpui-shell/RESULTS-colour.md`](../../tools/gpui-shell/RESULTS-colour.md).
+the project's engineering notes, outside this repository.
 
 ## The start screen
 
@@ -251,8 +251,7 @@ routing functions, not a window.
 
 The GPUI stack is linked into every build. A clean release build took
 **226 s (3 min 46 s)** on this machine; the stripped and unstripped binary
-sizes and the cold-start numbers are in
-[ADR 0013](../../docs/adr/0013-gpui-is-the-only-shell.md).
+sizes and the cold-start numbers are in the project's architecture notes.
 
 ## Running it
 
@@ -798,11 +797,10 @@ presented one, and the display sets the rhythm; a still window still presents
 **0 frames and 0 CPU ticks in 10 s**. A fog change reaches the screen in about
 6 ms at 2560×1440.
 
-`tools/gpui-shell/RESULTS-frame-path.md` has the per-stage numbers, the
+The project's engineering notes have the per-stage numbers, the
 before/after, the tool-switch latency and what a separate surface would buy.
-The maintainer accepted the copy as the price of GPUI;
-[ADR 0013](../../docs/adr/0013-gpui-is-the-only-shell.md) records the
-decision, and ADR 0011 records the measurements that led to it.
+The maintainer accepted the copy as the price of GPUI; the architecture notes
+record the decision and the measurements that led to it.
 
 ### Development hooks
 
@@ -845,7 +843,7 @@ Only for the proof; they change nothing unless set.
 * `PLANEWEAVER_GPUI_TRACE=path.csv` writes one line per presented frame: the
   edit, the draw-list build, the map pass, the GPU wait, the copy, the
   interval since the last frame and the input-to-present latency. It is the
-  instrument `tools/gpui-shell/RESULTS-frame-path.md` was taken with.
+  instrument the project's engineering notes were taken with.
 * `PLANEWEAVER_GPUI_SCENARIO=pan|zoom|paint|tool|static` drives one gesture
   through the `App` methods the pointer and keys call, for
   `PLANEWEAVER_GPUI_SECONDS` (6), at `PLANEWEAVER_GPUI_REPORT_HZ` (125)

@@ -13,6 +13,15 @@
 
 ![桌面客户端运行在战斗地图上，迷雾已经画好，队伍在地图上](docs/media/desktop-client.png)
 
+## 获取
+
+第一个预发布版本是 **v0.1.0-rc.1**。发布后，它的文件会出现在本仓库的
+Releases 页面上，[`docs/release-notes/v0.1.0-rc.1.md`](docs/release-notes/v0.1.0-rc.1.md)
+会逐一说明每个文件，以及哪些功能还不能用。目前没有稳定版，没有包管理器里的包，
+也没有自动更新。
+
+要从源码构建，见[构建](#构建)。
+
 ## 今天的桌面是什么样
 
 桌面客户端打开一个战役，并从它开始主持整场游戏。下面清单里的每一项都已经在
@@ -94,10 +103,27 @@ lockfile**，因此 `tvpipe` 永远不会进入本仓库的主 `Cargo.lock`。
 `gpui-pre-windows` 分支让 Linux→Windows 交叉构建能识别目标；它的 shader 字节
 已签入。
 
+### 依赖
+
+- Rust 1.100.1 或更新版本，通过 [rustup](https://rustup.rs) 安装。仓库在
+  `rust-toolchain.toml` 中固定了这个工具链。
+- 可用的 GPU 驱动：Vulkan 或 OpenGL。
+- Linux 上需要 X11/XKB、PipeWire 和 fontconfig 的开发头文件。CI 任务安装的正是：
+  ```sh
+  sudo apt-get install libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev \
+      libxcb-xkb-dev libx11-dev libx11-xcb-dev libpipewire-0.3-dev \
+      libfontconfig1-dev mesa-vulkan-drivers
+  ```
+- Windows 上需要 MSVC 工具链（装有 “Desktop development with C++” 的
+  Visual Studio Build Tools）和 [`build.ps1`](build.ps1)。
+- macOS 上在 release 构建之后运行
+  [`packaging/macos/bundle.sh`](packaging/macos/bundle.sh)。该 bundle 未签名，
+  也没有在 macOS 上运行过。
+
 ### 构建
 
-稳定版 Rust 1.100 或更新版本、可用的 GPU 驱动；Linux 上还需要 X11/XKB 和
-PipeWire 的开发头文件。
+第一次构建会从 GitHub 拉取 `Cargo.toml` 中固定的核心 crate 版本，除此之外不需要
+额外配置。
 
 ```sh
 tools/dev/build.sh                 # the app and the cast sender, one at a time
@@ -127,12 +153,16 @@ cargo run -p pw-desktop -- --dump shot.png   # the map and fog, offscreen, no ch
 
 ## 状态
 
-桌面客户端能用，而且它的作者每天都在用。**目前还没有任何发布**：没有 release、
-没有下载、也没有可安装的包。手机伴侣、网页客户端和在线游戏是正在建设中的平台，
-不是你现在就能跑起来的软件。
+桌面客户端能用，而且它的作者每天都在用。**第一个公开构建是 `v0.1.0-rc.1`
+预发布版**，面向 Linux、Windows 和 macOS；它的
+[发布说明](docs/release-notes/v0.1.0-rc.1.md) 如实列出了它做了什么、还有什么不能用。
+手机伴侣、网页客户端和在线游戏是正在建设中的平台，不是你现在就能跑起来的软件。
 
 ## 许可
 
-AGPL-3.0-or-later。美术资源为 CC BY 4.0；名称与图标适用
+AGPL-3.0-or-later；完整文本见 [`LICENSE`](LICENSE)。美术资源（包括 Planeweaver
+标志）为 CC BY 4.0，© Daniel Cancelas；名称与图标适用
 [商标政策](https://github.com/planeweaver-app/.github/blob/main/TRADEMARK.md)。
 图片中的战斗地图是 DiceGrimorium 的 *Spooky Mausoleum*，不适用本许可。
+
+安全问题请通过 GitHub 的私密漏洞报告提交；见 [`SECURITY.md`](SECURITY.md)。

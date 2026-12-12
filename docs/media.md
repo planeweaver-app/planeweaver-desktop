@@ -355,9 +355,8 @@ sheet shows it as `Could not play <name>: <reason>` and the map returns.
 
 ## The captures
 
-The pictures live in this workshop's diary beside the other media surfaces',
-at `docs/media/media/present-*` — not in this repository, which keeps the
-mechanism. They are the DM's window on its **Players** segment with
+The pictures are kept outside this repository beside the other media
+surface captures: the DM's window on its **Players** segment with
 `diego_muere.mp4` turned 30° and unmuted, through the same `App` methods the
 sheet's controls call (`PLANEWEAVER_GPUI_MEDIA_PRESENT`,
 `PLANEWEAVER_GPUI_MEDIA_ANGLE`, `PLANEWEAVER_GPUI_MEDIA_SOUND`), at

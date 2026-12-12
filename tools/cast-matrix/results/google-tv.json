@@ -5,8 +5,8 @@
   "tester": "the user, by plugging the device in",
   "date": "2026-11-30",
   "environment": {
-    "os": "Linux 7.3.6-3-cachyos, Wayland/niri",
-    "host": "192.168.1.24 (eno1), 192.168.1.0/24",
+    "os": "Linux, Wayland",
+    "host": "192.168.1.0/24",
     "network": "the device answered at 192.168.1.51 on the Cast port 8009. A raw SSDP sweep for ssdp:all returned no responder at all, and tvpipe's _googlecast._tcp query (an ephemeral-port legacy-unicast resolver) returned nothing, so this harness's discovery found nothing while unicast worked. Measured again on 2026-12-06: the network does not block mDNS. avahi-browse lists the device, and the same _googlecast._tcp PTR query sent from source port 5353 is answered immediately; the device ignores the legacy-unicast form. planeweaver-cast now browses from 5353 and finds it; this harness still browses through tvpipe.",
     "tvpipe": "0.4.1",
     "harness": "tools/cast-matrix, with the --reconnect option added for this sitting"

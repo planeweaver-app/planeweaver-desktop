@@ -8,8 +8,7 @@ portable binary for older distributions.
 ## Command
 
 ```sh
-CARGO_TARGET_DIR=/home/kioraga/Proyectos/planeweaver/target-agents \
-tools/dev/appimage-release.sh
+CARGO_TARGET_DIR=/path/to/target tools/dev/appimage-release.sh
 ```
 
 `--help` prints the same usage. The script builds through
@@ -141,12 +140,17 @@ floor; it does not bring its own loader. `AppRun` exports the AppImage's
 
 ## glibc floor
 
-Both binaries are built against the host's glibc 2.44. `readelf --version-info`
-includes `GLIBC_2.44` in `planeweaver` and `planeweaver-cast`, so the AppImage
-will not start (and the sender will not run) on distributions with an older
-glibc. Bundling the sender does not add a loader or widen the floor; it is
-built on the same machine as the app. The script does not claim portability
-below 2.44.
+The AppImage does not carry its own C library: it links the glibc of the
+machine that built it, so an older distribution cannot start it. The release
+artifact is built in CI on Ubuntu 24.04, whose glibc floor is **2.39**
+(`readelf --version-info` on the released `planeweaver` reports
+`GLIBC_2.39` as its highest requirement). A build made on a newer machine
+links that machine's glibc instead: the local build this page was written on
+reports `GLIBC_2.44` in `planeweaver` and `planeweaver-cast`.
+
+Bundling the sender does not add a loader or change the floor; it is built
+with the app. The script does not claim portability below the glibc of the
+build host.
 
 ## Verification on this machine
 
@@ -154,14 +158,14 @@ The dump path needs no window, display output change or compositor:
 
 ```sh
 PLANEWEAVER_DUMP_SIZE=1280x720 \
-  target-agents/dist/planeweaver-x86_64.AppImage \
-  --appimage-extract-and-run --dump /tmp/opencode/appimage-proof-final/frame.png
+  target/dist/planeweaver-x86_64.AppImage \
+  --appimage-extract-and-run --dump /tmp/planeweaver-frame.png
 ```
 
 Exit status 0, and it wrote:
 
 ```text
-/tmp/opencode/appimage-proof-final/frame.png
+/tmp/planeweaver-frame.png
 PNG image data, 1280 x 720, 8-bit/color RGBA, non-interlaced
 25,484 bytes
 ```
@@ -177,7 +181,7 @@ The packaged app also cast to the same receiver, and its child was
 `/tmp/.mount_*/usr/bin/planeweaver-cast` with `LD_LIBRARY_PATH`, `APPDIR`,
 `ARGV0` and `OWD` absent from its environment.
 
-The AppImage at `target-agents/dist/planeweaver-x86_64.AppImage` is
+The AppImage at `target/dist/planeweaver-x86_64.AppImage` is
 26,425,848 bytes, 4,612,096 bytes (about 4.4 MiB) more than the 21,813,752
 bytes of the AppImage without the sender. The packaged `usr/bin/planeweaver-cast`
 is 11,798,456 bytes after stripping; the AppImage is compressed with zstd, so

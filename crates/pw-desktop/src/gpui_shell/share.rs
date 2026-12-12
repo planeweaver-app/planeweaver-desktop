@@ -740,8 +740,8 @@ mod tests {
         let inherited = [
             ("LD_LIBRARY_PATH", "/tmp/.mount_planew/usr/lib"),
             ("APPDIR", "/tmp/.mount_planew"),
-            ("ARGV0", "/home/kioraga/Applications/planeweaver.AppImage"),
-            ("OWD", "/home/kioraga"),
+            ("ARGV0", "/opt/planeweaver/planeweaver.AppImage"),
+            ("OWD", "/home/dm"),
             ("WAYLAND_DISPLAY", "wayland-1"),
             ("PATH", "/tmp/.mount_planew/usr/bin:/usr/bin"),
         ]

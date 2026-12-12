@@ -17,6 +17,16 @@ trazo que todavía se está pintando.
 
 ![El cliente de escritorio sobre un mapa de batalla, con la niebla pintada y el grupo sobre el mapa](docs/media/desktop-client.png)
 
+## Conseguirlo
+
+La primera prepublicación es la **v0.1.0-rc.1**. Cuando se publique, sus
+archivos estarán en la página de Releases del repositorio, y
+[`docs/release-notes/v0.1.0-rc.1.md`](docs/release-notes/v0.1.0-rc.1.md)
+nombra cada uno y dice qué todavía no funciona. No hay versión estable, ni
+paquete en un gestor de paquetes, ni actualización automática.
+
+Para compilarlo desde el código, ver [Compilación](#compilación).
+
 ## Lo que la mesa es hoy
 
 El cliente de escritorio abre una campaña y juega la sesión desde ella. Todo
@@ -114,10 +124,28 @@ de pruebas de dispositivos, también aparte. El fork `gpui-pre-windows`
 incluido en `vendor/` hace que la compilación cruzada Linux→Windows tenga en
 cuenta el objetivo; sus bytes de shader están versionados.
 
+### Requisitos
+
+- Rust 1.100.1 o superior, instalado con [rustup](https://rustup.rs). El
+  repositorio fija esa toolchain en `rust-toolchain.toml`.
+- Un controlador de GPU que funcione: Vulkan u OpenGL.
+- En Linux, las cabeceras de desarrollo de X11/XKB, PipeWire y fontconfig. La
+  tarea de CI instala exactamente:
+  ```sh
+  sudo apt-get install libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev \
+      libxcb-xkb-dev libx11-dev libx11-xcb-dev libpipewire-0.3-dev \
+      libfontconfig1-dev mesa-vulkan-drivers
+  ```
+- En Windows, la toolchain MSVC (Visual Studio Build Tools con «Desktop
+  development with C++») y [`build.ps1`](build.ps1).
+- En macOS, [`packaging/macos/bundle.sh`](packaging/macos/bundle.sh) tras una
+  compilación release. El paquete no está firmado y no se ha ejecutado en
+  macOS.
+
 ### Compilación
 
-Rust estable 1.100 o superior, un controlador de GPU que funcione y, en Linux,
-las cabeceras de desarrollo de X11/XKB y PipeWire.
+La primera compilación descarga los crates del núcleo desde GitHub en la
+revisión fijada en `Cargo.toml`; no hace falta nada más.
 
 ```sh
 tools/dev/build.sh                 # the app and the cast sender, one at a time
@@ -148,14 +176,21 @@ El comportamiento completo, las teclas y los ganchos de prueba están en
 
 ## Estado
 
-El cliente de escritorio funciona y su autor lo usa a diario. **Todavía no
-hay ninguna versión publicada**: no hay release, ni descarga, ni paquete que
-instalar. El compañero móvil, el cliente web y las sesiones en línea son la
-plataforma que se está construyendo, no programas que ya puedas ejecutar.
+El cliente de escritorio funciona y su autor lo usa a diario. **La primera
+versión pública es la prepublicación `v0.1.0-rc.1`**, para Linux, Windows
+y macOS; sus [notas de versión](docs/release-notes/v0.1.0-rc.1.md) son la
+lista honesta de lo que hace y de lo que todavía no funciona. El compañero
+móvil, el cliente web y las sesiones en línea son la plataforma que se está
+construyendo, no programas que ya puedas ejecutar.
 
 ## Licencia
 
-AGPL-3.0-or-later. Los gráficos son CC BY 4.0; el nombre y el icono se rigen
-por una [política de marcas](https://github.com/planeweaver-app/.github/blob/main/TRADEMARK.md).
+AGPL-3.0-or-later; el texto completo está en [`LICENSE`](LICENSE). Los
+gráficos, incluida la marca Planeweaver, son CC BY 4.0, © Daniel Cancelas; el
+nombre y el icono se rigen por una
+[política de marcas](https://github.com/planeweaver-app/.github/blob/main/TRADEMARK.md).
 El mapa de batalla de las imágenes es el *Spooky Mausoleum* de DiceGrimorium
 y no queda cubierto por esta licencia.
+
+Los informes de seguridad van por el canal privado de vulnerabilidades de
+GitHub; ver [`SECURITY.md`](SECURITY.md).

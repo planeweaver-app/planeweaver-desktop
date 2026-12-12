@@ -16,6 +16,16 @@ shows a stroke that is still being painted.
 
 ![The desktop client on a battle map, with the fog painted and the party on the map](docs/media/desktop-client.png)
 
+## Getting it
+
+The first pre-release is **v0.1.0-rc.1**. When it is published, its files are
+on the repository's Releases page, and
+[`docs/release-notes/v0.1.0-rc.1.md`](docs/release-notes/v0.1.0-rc.1.md)
+names each one and says what does not work yet. There is no stable release,
+no package-manager package and no auto-update.
+
+To build it from source, see [Building](#building).
+
 ## What the table looks like today
 
 The desktop client opens a campaign and runs the session from it. Everything
@@ -107,10 +117,27 @@ its own lockfile**, so `tvpipe` never enters this repository's main
 The vendored `gpui-pre-windows` fork in `vendor/` makes the Linux→Windows
 cross-build target-aware; its shader bytes are checked in.
 
+### Requirements
+
+- Rust 1.100.1 or newer, installed with [rustup](https://rustup.rs). The
+  repository pins that toolchain in `rust-toolchain.toml`.
+- A working GPU driver: Vulkan or OpenGL.
+- On Linux, the X11/XKB, PipeWire and fontconfig development headers. The CI
+  job installs exactly:
+  ```sh
+  sudo apt-get install libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev \
+      libxcb-xkb-dev libx11-dev libx11-xcb-dev libpipewire-0.3-dev \
+      libfontconfig1-dev mesa-vulkan-drivers
+  ```
+- On Windows, the MSVC toolchain (Visual Studio Build Tools with "Desktop
+  development with C++") and [`build.ps1`](build.ps1).
+- On macOS, [`packaging/macos/bundle.sh`](packaging/macos/bundle.sh) after a
+  release build. The bundle is unsigned and has not been run on macOS.
+
 ### Building
 
-Stable Rust 1.100 or newer, a working GPU driver, and on Linux the X11/XKB
-and PipeWire development headers.
+The first build fetches the core crates from GitHub at the revision pinned in
+`Cargo.toml`; no other setup is needed.
 
 ```sh
 tools/dev/build.sh                 # the app and the cast sender, one at a time
@@ -141,14 +168,21 @@ The full behaviour, the keys and the proof hooks are in
 
 ## Status
 
-The desktop client works and is in daily use by its author. **Nothing is
-released yet**: there is no release, no download and no package to install.
-The mobile companion, the web client and online sessions are the platform
-being built, not software you can run yet.
+The desktop client works and is in daily use by its author. **The first
+public build is the `v0.1.0-rc.1` pre-release**, for Linux, Windows and
+macOS; its [release notes](docs/release-notes/v0.1.0-rc.1.md) are the honest
+list of what it does and what still does not work. The mobile companion, the
+web client and online sessions are the platform being built, not software you
+can run yet.
 
 ## Licence
 
-AGPL-3.0-or-later. The artwork is CC BY 4.0; the name and icon carry a
+AGPL-3.0-or-later; the full text is [`LICENSE`](LICENSE). The artwork,
+including the Planeweaver mark, is CC BY 4.0, © Daniel Cancelas; the name and
+icon carry a
 [trademark policy](https://github.com/planeweaver-app/.github/blob/main/TRADEMARK.md).
 The battle map in the pictures is the *Spooky Mausoleum* by DiceGrimorium and
 is not covered by this licence.
+
+Security reports go through GitHub's private vulnerability reporting; see
+[`SECURITY.md`](SECURITY.md).

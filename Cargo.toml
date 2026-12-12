@@ -14,8 +14,8 @@ edition = "2021"
 rust-version = "1.89"
 license = "AGPL-3.0-or-later"
 
-# Core comes from git, pinned to the rev of a core release tag: a tag can be
-# moved, a rev cannot. The dependency keys stay pw-* so the library names, and
+# Core comes from git, pinned to one exact revision: a tag can be moved, a
+# revision cannot. The dependency keys stay pw-* so the library names, and
 # every `use pw_core::…` line, are unchanged. For local work the wrapper's
 # tools/dev/gitconfig rewrites this URL to ../core; nothing in this file
 # changes.
