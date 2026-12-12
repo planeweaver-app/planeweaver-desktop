@@ -129,6 +129,66 @@ fn a_token_image_named_on_the_command_line_starts_the_picker_there() {
 }
 
 #[test]
+fn an_image_chosen_with_change_image_is_drawn_as_a_circle() {
+    // The token's ring and its colour-only marker are discs, so a picture
+    // chosen with Change image must reach the map as a disc too. The shape
+    // is decided in the draw list; this follows the desktop's own import
+    // path to the item the renderer executes.
+    let directory = scratch("change-image-circle");
+    let source = directory.join("portrait.png");
+    image::RgbaImage::from_pixel(8, 8, image::Rgba([200, 120, 90, 255]))
+        .save(&source)
+        .unwrap();
+
+    let mut app = app(&directory, None);
+    let mut token = pw_core::token::Token::new(
+        uuid::Uuid::new_v4(),
+        pw_core::Point::new(350.0, 350.0),
+        pw_core::token::TokenSize::ONE,
+    );
+    token.label = "Rowan".into();
+    let id = token.id;
+    app.document.tokens.push(token);
+    app.select_token(id);
+    let asset = app
+        .token_image_import(&source)
+        .expect("the picture is copied beside the map");
+
+    let projection = pw_core::projection::Projection::new(
+        pw_core::projection::Camera {
+            center: pw_core::Point::new(350.0, 350.0),
+            zoom: 1.0,
+        },
+        pw_core::projection::Viewport {
+            width: 700.0,
+            height: 700.0,
+            device_pixel_ratio: 1.0,
+        },
+    );
+    let list =
+        pw_viewer::Viewer::new(pw_viewer::ViewOptions::default()).build(&app.document, &projection);
+    let shape = list
+        .items
+        .iter()
+        .find_map(|item| match item {
+            pw_viewer::DrawItem::Image {
+                asset: drawn,
+                shape,
+                ..
+            } if drawn == &asset => Some(*shape),
+            _ => None,
+        })
+        .expect("the token's picture is in the draw list");
+    assert_eq!(
+        shape,
+        pw_viewer::ImageShape::Circle,
+        "a Change image picture is a disc, not the file's rectangle"
+    );
+
+    std::fs::remove_dir_all(&directory).ok();
+}
+
+#[test]
 fn a_token_image_picked_from_the_gallery_is_the_one_the_renderer_reads() {
     // The gallery lists `tokens/`, and the token it creates names only the
     // file. The renderer has to look where the gallery looked, or the DM

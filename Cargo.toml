@@ -20,12 +20,12 @@ license = "AGPL-3.0-or-later"
 # tools/dev/gitconfig rewrites this URL to ../core; nothing in this file
 # changes.
 [workspace.dependencies]
-pw-core = { package = "planeweaver-core", git = "https://github.com/planeweaver-app/planeweaver-core", rev = "9a4c7bc50a987c3c7c9b95057655cd1907d3e531" }
-pw-viewer = { package = "planeweaver-viewer", git = "https://github.com/planeweaver-app/planeweaver-core", rev = "9a4c7bc50a987c3c7c9b95057655cd1907d3e531" }
-pw-render = { package = "planeweaver-render", git = "https://github.com/planeweaver-app/planeweaver-core", rev = "9a4c7bc50a987c3c7c9b95057655cd1907d3e531" }
-pw-store = { package = "planeweaver-store", git = "https://github.com/planeweaver-app/planeweaver-core", rev = "9a4c7bc50a987c3c7c9b95057655cd1907d3e531" }
-pw-extension-api = { package = "planeweaver-extension-api", git = "https://github.com/planeweaver-app/planeweaver-core", rev = "9a4c7bc50a987c3c7c9b95057655cd1907d3e531" }
-pw-extension-host = { package = "planeweaver-extension-host", git = "https://github.com/planeweaver-app/planeweaver-core", rev = "9a4c7bc50a987c3c7c9b95057655cd1907d3e531" }
+pw-core = { package = "planeweaver-core", git = "https://github.com/planeweaver-app/planeweaver-core", rev = "78fe8f8676d57622129e6d63c5ebe534e20ac7b9" }
+pw-viewer = { package = "planeweaver-viewer", git = "https://github.com/planeweaver-app/planeweaver-core", rev = "78fe8f8676d57622129e6d63c5ebe534e20ac7b9" }
+pw-render = { package = "planeweaver-render", git = "https://github.com/planeweaver-app/planeweaver-core", rev = "78fe8f8676d57622129e6d63c5ebe534e20ac7b9" }
+pw-store = { package = "planeweaver-store", git = "https://github.com/planeweaver-app/planeweaver-core", rev = "78fe8f8676d57622129e6d63c5ebe534e20ac7b9" }
+pw-extension-api = { package = "planeweaver-extension-api", git = "https://github.com/planeweaver-app/planeweaver-core", rev = "78fe8f8676d57622129e6d63c5ebe534e20ac7b9" }
+pw-extension-host = { package = "planeweaver-extension-host", git = "https://github.com/planeweaver-app/planeweaver-core", rev = "78fe8f8676d57622129e6d63c5ebe534e20ac7b9" }
 
 pw-app = { path = "crates/pw-app" }
 pw-capture = { path = "crates/pw-capture" }
