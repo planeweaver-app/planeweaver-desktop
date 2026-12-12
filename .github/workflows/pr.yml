@@ -1,0 +1,86 @@
+name: PR
+
+# Per-pull-request checks for a public repository. The release workflows stay
+# tag- and dispatch-only; this one runs on a pull request and nothing else, so
+# a fork PR needs no secret and gets no write token. Cargo fetches
+# planeweaver-core over HTTPS because it is public too; no deploy key is
+# involved.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+# One run per pull request. A new push cancels the run it replaces, so a busy
+# PR does not bill a queue of stale test runs.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_NET_GIT_FETCH_WITH_CLI: "true"
+  GIT_TERMINAL_PROMPT: "0"
+  # No incremental state and no debug info: linux.yml sets the same for the
+  # release build, and a test reads none of those bytes.
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+
+jobs:
+  fmt:
+    name: fmt (1.100.1)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.100.1
+          components: rustfmt
+      - run: cargo fmt --all --check
+
+  test:
+    name: test (1.100.1)
+    runs-on: ubuntu-24.04
+    # The release workflow measures a cold test-and-AppImage run at under
+    # thirty minutes. This job compiles the dev/test profile only, with no
+    # AppImage and no release graph; forty is headroom, not a budget.
+    timeout-minutes: 40
+    env:
+      # The runner has four cores. The wrapper caps at two unless told
+      # otherwise, and two would double the billed wall time.
+      CARGO_BUILD_JOBS: "4"
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.100.1
+      # Registry and git checkouts plus the main target. The 7.6 GiB Windows
+      # cross target belongs to xwin.yml and is not cached here.
+      - uses: Swatinem/rust-cache@v2
+      - name: system libraries
+        run: |
+          sudo apt-get update
+          # Exactly what the test binaries need:
+          # * pipewire: pw-capture's pipewire-sys and libspa-sys build
+          #   scripts probe libpipewire with pkg-config.
+          # * fontconfig: zed-font-kit links it (RUST_FONTCONFIG_DLOPEN is
+          #   not set), and that package brings freetype's headers too.
+          # * xkbcommon and xkbcommon-x11: gpui's Linux backend names both
+          #   with #[link].
+          # * libxcb: x11rb's allow-unsafe-code feature links libxcb.
+          #
+          # Deliberately absent: xvfb, because no test opens a display -
+          # GPUI's window tests use TestAppContext, which is headless - and
+          # mesa-vulkan-drivers, because every test that asks wgpu for a
+          # device is #[ignore]d (brush_scaling, live_path,
+          # painting_performance, large_brush, open_large_map). libclang,
+          # which pipewire's bindgen needs, already ships on the runner.
+          sudo apt-get install -y \
+            libpipewire-0.3-dev libfontconfig1-dev \
+            libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev
+      # The workspace, as linux.yml runs it, in the dev/test profile: no
+      # --release, no AppImage, no artifact. The GPU benchmarks are ignored,
+      # so the runner needs no GPU.
+      - run: tools/dev/cargo.sh test --workspace --locked
