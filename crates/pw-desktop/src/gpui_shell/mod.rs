@@ -195,9 +195,9 @@ use std::process::Command;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use controls::{Button, Checkbox};
 use gpui_kit::base::input::{InputEvent, InputState, TextareaState};
-use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::checkbox::Checkbox;
+use gpui_kit::component::button::ButtonVariants;
 use gpui_kit::component::color_picker::{ColorPicker, ColorPickerEvent, ColorPickerState};
 use gpui_kit::component::form::Field;
 use gpui_kit::component::input::{Input, Textarea};
@@ -206,7 +206,7 @@ use gpui_kit::component::list::ListItem;
 use gpui_kit::component::scroll::{ScrollableElement as _, ScrollbarMode};
 use gpui_kit::component::separator::Separator;
 use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, Icon, Selectable as _, Theme, ThemeMode, ThemeRegistry,
+    ActiveTheme as _, Disableable as _, Icon, Theme, ThemeMode, ThemeRegistry,
 };
 use gpui_kit::prelude::*;
 use gpui_kit::*;
@@ -749,6 +749,7 @@ pub fn run(args: Args) -> Result<(), String> {
 
 mod audio;
 mod chrome;
+mod controls;
 mod dialog;
 mod dump;
 mod floating;
