@@ -1,20 +1,18 @@
 //! The app's shared button and checkbox.
 //!
-//! The gpui-kit Button lays its label out in the button's 1.25 line box. That
-//! box reserves the font's descent and leaves the visible caps about two
-//! points above the row's centre; `chrome_text` tightens the box and lifts the
-//! glyphs back onto the centre. The new labelled buttons talk to the kit
-//! directly and bypass `chrome_text`, so they sit lower than the chrome's own
-//! labels. This module is the one control every button in the shell uses: its
-//! `label` is drawn through `chrome_text`, and a new button gets the centring
-//! by using this `Button` instead of the kit's.
+//! The gpui-kit Button lays its label out in the button's 1.25 line box, and
+//! the caps sit low in it. The shared `Button` draws its `label` through
+//! `chrome_button_text`, which measures the font's ascent and cap height and
+//! shifts the text by half their difference, so every button gets the same
+//! centring without a call site adding padding. The chrome's own chips and
+//! segmented controls keep `chrome_text`, their existing label path.
 //!
 //! The checkbox keeps the kit's own label path: its indicator is positioned
-//! for the label's first line, and the component already measures within a
-//! pixel of the text's cap band. The wrapper exists so both controls have one
-//! import and a new checkbox cannot quietly reach around the shared control.
+//! for the label's first line, and the wrapper exists so both controls have
+//! one import and a new checkbox cannot quietly reach around the shared
+//! control.
 
-use super::chrome::chrome_text;
+use super::chrome::chrome_button_text;
 use super::*;
 use gpui_kit::base::Placement as TooltipPlacement;
 use gpui_kit::component::button::{Button as ComponentButton, ButtonVariants};
@@ -44,7 +42,11 @@ impl Button {
     /// The visible label. Unlike the kit's `label`, this is drawn through the
     /// chrome's tight line box, so it is centred on the row's caps.
     pub(crate) fn label(mut self, label: impl Into<SharedString>) -> Self {
-        self.label = Some(label.into());
+        let label = label.into();
+        // Add the label exactly where a custom child would sit, so the
+        // wrapper's path and the chrome's own children share one layout.
+        self.inner = self.inner.child(chrome_button_text(label.clone()));
+        self.label = Some(label);
         self
     }
 
@@ -206,9 +208,6 @@ impl ParentElement for Button {
 impl RenderOnce for Button {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let mut inner = self.inner;
-        if let Some(label) = self.label.clone() {
-            inner = inner.child(chrome_text(label).text_ellipsis());
-        }
         for child in self.children {
             inner = inner.child(child);
         }

@@ -117,23 +117,154 @@ pub(crate) const PANEL_INSET: f32 = 16.0;
 
 const TOKEN_TILE: f32 = 96.0;
 
-/// A chrome label whose line box is the font's own height.
+/// The label of a gpui-kit button, whose own label path sits the caps low.
 ///
-/// The component library lays a button's text out with a 1.25 line box and
-/// centres that box, which reserves the descent and leaves the visible
-/// letters about two pixels above the row's centre. A tight box puts the
-/// caps on the centre, beside the icon they share the row with.
+/// The line box is centred as a box, but the caps inside it are not: the font
+/// reserves more above its caps than below them. This measures the font's
+/// ascent and cap height in the style the button resolved and moves the text
+/// by half that difference, so the caps sit on the row's centre. No call site
+/// adds padding of its own; `chrome_text` remains the label of the chrome's
+/// own chips and segmented controls.
+pub(crate) struct ButtonLabel {
+    text: SharedString,
+    style: StyleRefinement,
+}
+
+impl ButtonLabel {
+    fn new(text: impl Into<SharedString>) -> Self {
+        Self {
+            text: text.into(),
+            style: StyleRefinement::default(),
+        }
+    }
+}
+
+impl Styled for ButtonLabel {
+    fn style(&mut self) -> &mut StyleRefinement {
+        &mut self.style
+    }
+}
+
+/// What the label's layout pass keeps for prepaint and paint.
+pub(crate) struct ButtonLabelLayout {
+    leaf: Div,
+    frame: DivFrameState,
+}
+
+impl Element for ButtonLabel {
+    type RequestLayoutState = ButtonLabelLayout;
+    type PrepaintState = Option<Hitbox>;
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        global_id: Option<&GlobalElementId>,
+        inspector_id: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, Self::RequestLayoutState) {
+        // The parent's text style is on the stack here, so the shift is
+        // measured from the font and size the control actually paints.
+        let shift = label_shift(window);
+        let mut leaf = div()
+            .debug_selector(|| "pw-shared-label".into())
+            .relative()
+            .top(px(shift))
+            .min_w_0()
+            .whitespace_nowrap()
+            .text_ellipsis()
+            .child(self.text.clone());
+        leaf.style().refine(&self.style);
+        let (layout_id, frame) = leaf.request_layout(global_id, inspector_id, window, cx);
+        (layout_id, ButtonLabelLayout { leaf, frame })
+    }
+
+    fn prepaint(
+        &mut self,
+        global_id: Option<&GlobalElementId>,
+        inspector_id: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        state: &mut Self::RequestLayoutState,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Self::PrepaintState {
+        state.leaf.prepaint(
+            global_id,
+            inspector_id,
+            bounds,
+            &mut state.frame,
+            window,
+            cx,
+        )
+    }
+
+    fn paint(
+        &mut self,
+        global_id: Option<&GlobalElementId>,
+        inspector_id: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        state: &mut Self::RequestLayoutState,
+        prepaint: &mut Self::PrepaintState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        state.leaf.paint(
+            global_id,
+            inspector_id,
+            bounds,
+            &mut state.frame,
+            prepaint,
+            window,
+            cx,
+        );
+    }
+}
+
 pub(crate) fn chrome_text(text: impl Into<SharedString>) -> Div {
     div()
         .line_height(relative(1.0))
-        // The tight line box still leaves the caps half a pixel high; this
-        // puts the glyphs' centre on the row's centre without moving the
-        // element's layout box.
         .relative()
         .top(px(1.0))
         .min_w_0()
         .whitespace_nowrap()
         .child(text.into())
+}
+
+/// The label of a gpui-kit button, whose own label path sits the caps low.
+pub(crate) fn chrome_button_text(text: impl Into<SharedString>) -> ButtonLabel {
+    ButtonLabel::new(text)
+}
+
+/// The value carried while the Notes panel's divider is dragged.
+pub(crate) struct NotesDividerDrag;
+
+/// The empty ghost GPUI paints for the divider drag; the divider itself
+/// follows the pointer, so there is nothing else to draw.
+pub(crate) struct NotesDividerGhost;
+
+impl Render for NotesDividerGhost {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+    }
+}
+
+/// The half of the font's above-cap space that the line box does not remove.
+fn label_shift(window: &Window) -> f32 {
+    let style = window.text_style();
+    let rem = window.rem_size();
+    let font_size = style.font_size.to_pixels(rem);
+    let text_system = window.text_system();
+    let font_id = text_system.resolve_font(&style.font());
+    let ascent = text_system.ascent(font_id, font_size).as_f32();
+    let cap = text_system.cap_height(font_id, font_size).as_f32();
+    (cap - ascent) / 2.0
 }
 
 /// A rectangle in logical pixels.

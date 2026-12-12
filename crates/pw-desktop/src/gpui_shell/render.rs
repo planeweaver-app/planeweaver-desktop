@@ -40,7 +40,7 @@ impl DmView {
     /// release. It is on the root rather than the card because a card is an
     /// occluding surface: as soon as the pointer left it, a move handler on
     /// the card would stop hearing it.
-    fn floating_drag_root(root: Div, cx: &mut Context<Self>) -> Div {
+    fn floating_drag_root(root: Div, model: &Entity<Model>, cx: &mut Context<Self>) -> Div {
         let drag_view = cx.entity();
         let root = root.on_drag_move::<CardDrag>(move |event, window, cx| {
             let pointer = (
@@ -49,6 +49,13 @@ impl DmView {
             );
             drag_view.update(cx, |view, cx| view.drag_floating(pointer, window, cx));
         });
+        let notes_model = model.clone();
+        let root =
+            root.on_drag_move::<super::chrome::NotesDividerDrag>(move |event, window, cx| {
+                let y = event.event.position.y.as_f32();
+                let height = window.viewport_size().height.as_f32();
+                notes_model.update(cx, |model, cx| model.notes_split_drag(y, height, cx));
+            });
         let drag_view = cx.entity();
         root.capture_any_mouse_up(move |_, _, cx| {
             drag_view.update(cx, |view, cx| view.end_floating_drag(cx));
@@ -124,7 +131,7 @@ impl Render for DmView {
                     .child(self.media_viewer_layer(window, cx))
                     .child(self.media_delete_layer(cx))
                     .child(self.toast_layer(cx));
-                return Self::floating_drag_root(root, cx).into_any_element();
+                return Self::floating_drag_root(root, &self.model, cx).into_any_element();
             }
             let root = div()
                 .size_full()
@@ -133,7 +140,7 @@ impl Render for DmView {
                 .child(self.media_viewer_layer(window, cx))
                 .child(self.media_delete_layer(cx))
                 .child(self.toast_layer(cx));
-            return Self::floating_drag_root(root, cx).into_any_element();
+            return Self::floating_drag_root(root, &self.model, cx).into_any_element();
         }
 
         let viewport = window.viewport_size();
@@ -509,7 +516,7 @@ impl Render for DmView {
                 });
             }
         });
-        Self::floating_drag_root(root, cx).into_any_element()
+        Self::floating_drag_root(root, &self.model, cx).into_any_element()
     }
 }
 

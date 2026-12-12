@@ -1644,6 +1644,29 @@ mod tests {
     }
 
     #[test]
+    fn a_divider_drag_changes_the_share_and_a_move_with_no_press_does_nothing() {
+        let directory = temporary("split-drag-model");
+        let mut app = editor_at(&directory);
+        app.open_notes_panel();
+        let available = notes_panel_body_height(720.0);
+        let before = app.notes_panel_split(available).top;
+
+        // A move that was never preceded by a press is not a drag.
+        app.notes_panel_drag_split(400.0, available);
+        assert_eq!(app.notes_panel_split(available).top, before);
+        assert!(!app.notes_panel_dragging_split());
+
+        // Down, move, up: the pointer's 60 px become the share's 60 px.
+        app.notes_panel_begin_split_drag(300.0);
+        app.notes_panel_drag_split(360.0, available);
+        assert!((app.notes_panel_split(available).top - (before + 60.0)).abs() < 0.01);
+        app.notes_panel_end_split_drag();
+        assert!(!app.notes_panel_dragging_split());
+
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
     fn deleting_a_map_note_uses_the_tabs_trash_and_the_notice_restores_it() {
         let directory = temporary("trash");
         let mut app = editor_at(&directory);

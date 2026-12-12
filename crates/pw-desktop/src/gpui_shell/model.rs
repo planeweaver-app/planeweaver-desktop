@@ -991,6 +991,21 @@ impl Model {
         cx.notify();
     }
 
+    /// Continue the Notes panel's divider drag from a pointer at `y`.
+    ///
+    /// The gesture is driven by the drag listener on the window root, not by
+    /// the hover-gated move path: the Notes sheet occludes the root, so a
+    /// move handler behind it would stop hearing the pointer as soon as the
+    /// divider's own row was left.
+    pub(crate) fn notes_split_drag(&mut self, y: f32, window_height: f32, cx: &mut Context<Self>) {
+        if self.app.notes_panel.split_drag.is_none() {
+            return;
+        }
+        let available = crate::notes_panel_body_height(window_height);
+        self.app.notes_panel_drag_split(y, available);
+        cx.notify();
+    }
+
     pub(crate) fn mouse_move(
         &mut self,
         position: Point<Pixels>,
@@ -1009,9 +1024,7 @@ impl Model {
         // must see, and it ends on the next release.
         if self.app.notes_panel.split_drag.is_some() {
             let y = position.y.as_f32();
-            let available = crate::notes_panel_body_height(self.last_logical.1);
-            self.app.notes_panel_drag_split(y, available);
-            cx.notify();
+            self.notes_split_drag(y, self.last_logical.1, cx);
             return;
         }
         if pressed.is_some() || modifiers.alt {

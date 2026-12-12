@@ -399,6 +399,12 @@ impl DmView {
                     cx.notify();
                 });
             })
+            // The sheet is an occluding surface, so a move handler on the
+            // window root is never hovered over it. The drag gesture is what
+            // hears the pointer after it leaves the divider's own row.
+            .on_drag(super::NotesDividerDrag, |_, _, _, cx| {
+                cx.new(|_| super::NotesDividerGhost)
+            })
             .child(handle)
             .into_any_element()
     }
