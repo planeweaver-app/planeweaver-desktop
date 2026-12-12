@@ -1,11 +1,14 @@
 name: macOS
 
-# Dispatch only until a macOS download is part of a release, then add the tag
-# trigger back (and nothing else). macOS bills at ten times the Linux rate, so
-# a tag that pays for it on every release pays ~80 Linux-equivalent minutes for
-# an unsigned, unverified `.app` that `continue-on-error` lets the release ship
-# without. Dispatching it by hand is the same build for the same minutes, at
-# the moment a release actually promises the file.
+# Dispatch only until a macOS download is part of a release. At that point add
+# `workflow_call` here and call this workflow from release.yml; do not add a
+# second tag trigger, because release.yml is the one tag entry point and a
+# second workflow would race it for the release. macOS bills at ten times the
+# Linux rate, so a tag that pays for it on every release pays ~80
+# Linux-equivalent minutes for an unsigned, unverified `.app` that
+# `continue-on-error` lets the release ship without. Dispatching it by hand is
+# the same build for the same minutes, at the moment a release actually
+# promises the file.
 #
 # It builds the `.app` only: no test suite runs here, because the tests gate on
 # Linux (linux.yml) and a macOS test run would be a second ten-times-priced
