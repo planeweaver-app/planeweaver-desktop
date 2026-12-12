@@ -639,12 +639,11 @@ mod tests {
             .y;
         let label = cx.debug_bounds("pw-text-label").expect("the label");
         // The tight line box is the font's own height, not 1.25 of it; that
-        // is what keeps the glyphs off the descent.
+        // is what keeps the glyphs off the descent. Its box is centred in the
+        // row; the button-label path adds its measured ink shift separately.
         assert_eq!(label.size.height, px(12.0), "the label's line box is tight");
-        // The label is centred in the row and nudged one point down to put
-        // the caps, not the line box, on the row's centre.
         assert!(
-            (label.center().y - row - px(1.0)).abs() <= px(0.5),
+            (label.center().y - row).abs() <= px(0.5),
             "the label's painted centre is {:?}, the row's is {row:?}",
             label.center().y
         );
