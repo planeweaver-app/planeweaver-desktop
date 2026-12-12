@@ -177,7 +177,9 @@ fn the_arrows_choose_a_map_and_enter_opens_it() {
     assert_eq!(names, vec!["first", "second"]);
 
     // Opening the campaign is the first Enter; the arrows then choose one of
-    // its maps, wrapping at both ends.
+    // its maps, wrapping at both ends. A cold start selects nothing, so the
+    // first Down picks the only campaign.
+    app.handle_key(Key::ArrowDown);
     app.handle_key(Key::Enter);
     assert_eq!(app.screen, Screen::Home, "a campaign opened, not a map");
     assert!(app.home().unwrap().is_campaign_open());
@@ -242,7 +244,9 @@ fn the_editing_keys_are_inert_until_a_map_is_open() {
     assert_eq!(format!("{:?}", app.document.fog_resolution()), fog);
 
     // Opening the campaign, then opening a map, is the one transition; the
-    // same keys now do their work.
+    // same keys now do their work. The cold list points at no row, so an
+    // arrow selects one before Enter opens it.
+    app.handle_key(Key::ArrowDown);
     app.handle_key(Key::Enter);
     assert_eq!(app.screen, Screen::Home, "the campaign opened");
     app.handle_key(Key::Enter);
@@ -331,7 +335,11 @@ fn a_modal_owns_the_arrows_and_enter_until_it_closes() {
     // opens the campaign the list points at, and the next Enter opens its
     // first map.
     app.handle_home_key(Key::ArrowDown);
-    assert_eq!(app.home().unwrap().campaign_selection, 0, "one campaign");
+    assert_eq!(
+        app.home().unwrap().campaign_selection,
+        Some(0),
+        "one campaign"
+    );
     app.handle_home_key(Key::Enter);
     assert!(app.home().unwrap().is_campaign_open());
     assert_eq!(app.screen, Screen::Home);
@@ -367,6 +375,100 @@ fn the_tool_palette_is_unreachable_under_a_modal() {
     }
     app.home_path_cancelled(id);
     assert_eq!(app.screen, Screen::Home);
+}
+
+#[test]
+fn a_cold_start_and_a_return_to_the_library_leave_no_campaign_selected() {
+    let directory = TempDir::new("no-selection");
+    let root = directory.path().join("campaigns");
+    write_image(&root.join("Tomb/maps/crypt.png"), 700, 500, 90);
+    write_image(&root.join("Keep/maps/hall.png"), 600, 400, 140);
+    let library = CampaignLibrary::new(vec![root.clone()], directory.path().join("thumbs"));
+
+    // Opening the window selects nothing, and a second cold start over the
+    // same library restores nothing: the rail is not a session file.
+    for _ in 0..2 {
+        let app = home_app(library.clone());
+        let home = app.home().expect("the start screen");
+        assert!(home.campaign_selection.is_none(), "no row is selected");
+        assert!(
+            home.selected_campaign().is_none(),
+            "the rail points at no campaign"
+        );
+    }
+
+    let mut app = home_app(library.clone());
+    // The first arrow picks a row instead of moving from a row the DM never
+    // chose: Down the first, Up the last.
+    app.handle_home_key(Key::ArrowDown);
+    assert_eq!(app.home().unwrap().campaign_selection, Some(0));
+    assert_eq!(
+        app.home()
+            .unwrap()
+            .selected_campaign()
+            .map(|c| c.name.as_str()),
+        Some("Keep")
+    );
+    app.handle_home_key(Key::ArrowUp);
+    assert_eq!(app.home().unwrap().campaign_selection, Some(1));
+    assert_eq!(
+        app.home()
+            .unwrap()
+            .selected_campaign()
+            .map(|c| c.name.as_str()),
+        Some("Tomb"),
+        "Up wraps to the last campaign"
+    );
+
+    // Enter with nothing selected does nothing; a press opens the campaign
+    // it lands on, and closing it returns the list with nothing selected.
+    let mut cold = home_app(library);
+    assert!(!cold.home_open_selected_campaign());
+    assert!(!cold.home().unwrap().is_campaign_open());
+    assert!(cold.home_open_campaign(0));
+    assert!(cold.home().unwrap().is_campaign_open());
+    cold.home_close_campaign();
+    let home = cold.home().unwrap();
+    assert!(!home.is_campaign_open());
+    assert!(
+        home.campaign_selection.is_none(),
+        "a closed campaign leaves no selected row"
+    );
+    assert!(home.selected_campaign().is_none());
+}
+
+#[test]
+fn the_start_screen_draws_no_bottom_status_row() {
+    let source = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/src/gpui_shell/home/panes.rs"
+    ))
+    .expect("the start screen's source");
+    let production = source.split("#[cfg(test)]").next().unwrap_or(&source);
+    assert!(
+        !production.contains("home_hint"),
+        "the start screen still draws a bottom hint row"
+    );
+    assert!(
+        !production.contains("home.hint.") && !production.contains("home.note.hint."),
+        "the bottom row's sentences are still drawn"
+    );
+    // Its catalogue keys are gone too, so no later change can bring the row
+    // back by reintroducing a sentence from the catalogue.
+    for key in [
+        "home.hint.actions",
+        "home.hint.campaigns",
+        "home.hint.maps",
+        "home.hint.sections",
+        "home.note.hint.list",
+        "home.note.hint.read",
+        "home.note.hint.edit",
+    ] {
+        assert!(
+            pw_i18n::value_for(pw_i18n::Language::English, key).is_none(),
+            "{key} is still in the catalogue"
+        );
+    }
 }
 
 #[test]

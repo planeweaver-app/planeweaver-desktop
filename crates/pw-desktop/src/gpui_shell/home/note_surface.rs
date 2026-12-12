@@ -1401,14 +1401,6 @@ fn percent_decode(text: &str) -> String {
     String::from_utf8_lossy(&decoded).into_owned()
 }
 
-pub(super) fn save_key_label() -> &'static str {
-    if cfg!(target_os = "macos") {
-        "⌘S"
-    } else {
-        "Ctrl+S"
-    }
-}
-
 pub(super) fn note_updated(path: &std::path::Path) -> String {
     let Ok(metadata) = std::fs::metadata(path) else {
         return String::new();

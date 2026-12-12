@@ -394,6 +394,27 @@ fn the_settings_footer_holds_apply_and_reset() {
 }
 
 #[test]
+fn the_about_column_holds_its_labels() {
+    // Each row is a 150 point label column at 12 px and no control chrome of
+    // its own; the value has the rest of the 640 point Settings column.
+    line("about label column", 150.0, 12.0, MEDIUM, |language| {
+        [
+            "settings.about.version",
+            "settings.about.core",
+            "settings.about.gpui",
+            "settings.about.gpui_kit",
+            "settings.about.wgpu",
+            "settings.about.ffmpeg",
+            "settings.about.tvpipe",
+            "settings.about.projects",
+        ]
+        .iter()
+        .map(|key| t_for(language, key).to_string())
+        .collect()
+    });
+}
+
+#[test]
 fn the_measure_card_holds_two_rows_of_equal_mode_tiles() {
     // The card is 216 points: 2*6 padding and a 6-point gap leave 198 for
     // two 99-point tiles. A mode tile spends 15 icon + 8 gap + 2*10 padding
@@ -684,6 +705,14 @@ fn every_fit_case_names_a_real_key() {
         "home.note.details.characters",
         "settings.apply",
         "settings.reset",
+        "settings.about.version",
+        "settings.about.core",
+        "settings.about.gpui",
+        "settings.about.gpui_kit",
+        "settings.about.wgpu",
+        "settings.about.ffmpeg",
+        "settings.about.tvpipe",
+        "settings.about.projects",
         "locale.english.name",
         "locale.spanish.name",
         "locale.chinese.name",

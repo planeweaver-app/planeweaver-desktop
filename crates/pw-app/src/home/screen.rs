@@ -702,7 +702,16 @@ impl App {
                 .get(home.selection)
                 .copied()
                 .is_some_and(|row| self.home_open_map_menu(row)),
-            _ => self.home_open_campaign_menu(home.campaign_selection),
+            HomeFocus::Campaigns => home
+                .campaign_selection
+                .is_some_and(|index| self.home_open_campaign_menu(index)),
+            // The tabs and the top bar have no row of their own; their menu
+            // is the selected campaign's, or the open campaign's when the
+            // rail points at nothing.
+            _ => home
+                .campaign_selection
+                .or_else(|| home.opened_index())
+                .is_some_and(|index| self.home_open_campaign_menu(index)),
         }
     }
 
@@ -1498,14 +1507,16 @@ impl App {
             // The Settings entry. The editor's own `,` never sees a key while
             // the start screen is up, so the screen handles it here.
             Key::Comma => self.home_open_settings(),
-            // Rename the campaign the rail points at.
+            // Rename the campaign the rail points at, or the open one when
+            // the rail points at no row.
             Key::F2 => {
                 let index = self
                     .home
                     .as_ref()
-                    .map(|home| home.campaign_selection)
-                    .unwrap_or(0);
-                self.home_open_rename(index);
+                    .and_then(|home| home.campaign_selection.or_else(|| home.opened_index()));
+                if let Some(index) = index {
+                    self.home_open_rename(index);
+                }
             }
             // Delete the selected map card, never a file behind a menu. On
             // the Media tab it asks to delete the selected media item.

@@ -1363,6 +1363,17 @@ mod tests {
             temp.path().join("thumbnails"),
         );
         let mut app = crate::App::new_with_library(args(), library);
+        // The preference file belongs to the person running the app. A test
+        // reads the same default from the temporary directory instead, so a
+        // machine whose own notes.json says "double click" does not decide
+        // what a fresh install means here.
+        let preferences = temp.path().join("notes.json");
+        let loaded = notes_view::load(&preferences);
+        if let Some(home) = app.home_mut() {
+            home.note_view_path = Some(preferences);
+            home.note_view = loaded.view;
+            home.note_open = loaded.open;
+        }
         assert!(app.home_open_campaign(0));
         (app, temp)
     }

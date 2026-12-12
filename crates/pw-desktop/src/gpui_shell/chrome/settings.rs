@@ -51,6 +51,51 @@ const SETTINGS_COLUMN: f32 = 640.0;
 const SETTINGS_SECTION_GAP: f32 = 28.0;
 const SETTINGS_FIELD: f32 = 520.0;
 
+/// The build's version facts, read from the files that pin them.
+///
+/// `crates/pw-desktop/build.rs` resolves each one at build time: the app's
+/// own version from Cargo, the core rev from the workspace manifest, the
+/// three libraries from `Cargo.lock`, and the two video runners from their
+/// own pins. None is typed here, so About cannot drift from what is linked.
+const ABOUT_APP_VERSION: &str = env!("CARGO_PKG_VERSION");
+const ABOUT_CORE_REV: &str = env!("PLANEWEAVER_CORE_REV");
+const ABOUT_GPUI_VERSION: &str = env!("PLANEWEAVER_GPUI_VERSION");
+const ABOUT_GPUI_KIT_VERSION: &str = env!("PLANEWEAVER_GPUI_KIT_VERSION");
+const ABOUT_WGPU_VERSION: &str = env!("PLANEWEAVER_WGPU_VERSION");
+const ABOUT_FFMPEG_VERSION: &str = env!("PLANEWEAVER_FFMPEG_VERSION");
+const ABOUT_TVPIPE_VERSION: &str = env!("PLANEWEAVER_TVPIPE_VERSION");
+
+/// The projects About links to, each with the repository its own manifest
+/// declares: the two Planeweaver repositories, `gpui-kit`, the GPUI snapshot
+/// under Zed, wgpu, and the two video projects.
+const ABOUT_PROJECTS: [(&str, &str); 7] = [
+    (
+        "settings.about.project.desktop",
+        "https://github.com/planeweaver-app/planeweaver-desktop",
+    ),
+    (
+        "settings.about.project.core",
+        "https://github.com/planeweaver-app/planeweaver-core",
+    ),
+    (
+        "settings.about.project.gpui_kit",
+        "https://github.com/longbridge/gpui-kit",
+    ),
+    (
+        "settings.about.project.gpui",
+        "https://github.com/zed-industries/zed",
+    ),
+    (
+        "settings.about.project.wgpu",
+        "https://github.com/gfx-rs/wgpu",
+    ),
+    ("settings.about.project.ffmpeg", "https://ffmpeg.org/"),
+    (
+        "settings.about.project.tvpipe",
+        "https://github.com/mitsuhiko/tvpipe",
+    ),
+];
+
 /// Load every theme gpui-kit ships into the registry.
 ///
 /// A file that does not parse is not silently dropped: it is kept with the
@@ -948,6 +993,7 @@ impl DmView {
         if scope == crate::SettingsScope::Global {
             return body
                 .child(self.library_roots_section(model, cx))
+                .child(self.about_section(model, cx))
                 .into_any_element();
         }
 
@@ -1206,6 +1252,148 @@ impl DmView {
         ));
 
         body.into_any_element()
+    }
+
+    /// About: the version this window is and the projects it is built from.
+    ///
+    /// A global fact, so it lives on the global Settings screen's 640 px
+    /// column; the document Settings sheet is 380 px and reports the map, not
+    /// the build. The values are monospace, one per line, each with its own
+    /// copy control; the links are the projects' own pages opened by the
+    /// platform's browser.
+    fn about_section(&self, model: &Entity<Model>, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme().clone();
+        let rows = [
+            ("settings.about.version", ABOUT_APP_VERSION),
+            ("settings.about.core", ABOUT_CORE_REV),
+            ("settings.about.gpui", ABOUT_GPUI_VERSION),
+            ("settings.about.gpui_kit", ABOUT_GPUI_KIT_VERSION),
+            ("settings.about.wgpu", ABOUT_WGPU_VERSION),
+            ("settings.about.ffmpeg", ABOUT_FFMPEG_VERSION),
+            ("settings.about.tvpipe", ABOUT_TVPIPE_VERSION),
+        ];
+        let mut values = div().flex().flex_col();
+        for (index, (key, value)) in rows.into_iter().enumerate() {
+            let label = pw_i18n::t(key).to_string();
+            let copy_model = model.clone();
+            let copied = value.to_string();
+            let tooltip = pw_i18n::t_args("settings.about.copy.tooltip", &[("name", &label)]);
+            let copy = Button::new(("pw-about-copy", index))
+                .ghost()
+                .w(px(26.0))
+                .h(px(26.0))
+                .icon(
+                    Icon::default()
+                        .path("icons/copy.svg")
+                        .w(px(13.0))
+                        .h(px(13.0))
+                        .text_color(theme.muted_foreground),
+                )
+                .tooltip(tooltip.clone())
+                .accessibility_label(tooltip)
+                .on_click(move |_, _, cx| {
+                    cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(copied.clone()));
+                    copy_model.update(cx, |model, cx| {
+                        model.toast(
+                            ToastSeverity::Success,
+                            pw_i18n::t("settings.about.copied").to_string(),
+                            None,
+                            cx,
+                        );
+                    });
+                });
+            values = values.child(
+                div()
+                    .id(("pw-about-row", index))
+                    .h(px(30.0))
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .when(index > 0, |row| row.border_t_1().border_color(theme.border))
+                    .child(
+                        div()
+                            .w(px(150.0))
+                            .flex_shrink_0()
+                            .truncate()
+                            .text_size(px(12.0))
+                            .text_color(theme.muted_foreground)
+                            .child(label),
+                    )
+                    .child(
+                        div()
+                            .id(("pw-about-value", index))
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .font_family(theme.mono_font_family.clone())
+                            .text_size(px(12.0))
+                            .text_color(theme.foreground)
+                            .child(value),
+                    )
+                    .child(copy),
+            );
+        }
+
+        let mut links = div().flex().flex_wrap().gap(px(4.0));
+        for (index, (key, url)) in ABOUT_PROJECTS.into_iter().enumerate() {
+            let label = pw_i18n::t(key);
+            let open_model = model.clone();
+            let tooltip = pw_i18n::t_args("settings.about.open.tooltip", &[("name", label)]);
+            let link = Button::new(("pw-about-link", index))
+                .ghost()
+                .h(px(28.0))
+                .icon(
+                    Icon::default()
+                        .path("icons/external-link.svg")
+                        .w(px(13.0))
+                        .h(px(13.0))
+                        .text_color(theme.muted_foreground),
+                )
+                .label(label)
+                .tooltip(tooltip.clone())
+                .accessibility_label(tooltip)
+                .on_click(move |_, _, cx| {
+                    if let Err(error) = crate::gpui_shell::dialog::open_in_browser(url) {
+                        open_model.update(cx, |model, cx| {
+                            model.toast(
+                                ToastSeverity::Error,
+                                pw_i18n::t_args(
+                                    "settings.about.open.failed",
+                                    &[("reason", &error)],
+                                ),
+                                None,
+                                cx,
+                            );
+                        });
+                    }
+                });
+            links = links.child(link);
+        }
+
+        panel_section(
+            pw_i18n::t("settings.about.title"),
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(12.0))
+                .child(values)
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(6.0))
+                        .child(
+                            div()
+                                .text_size(px(12.0))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(theme.foreground)
+                                .child(pw_i18n::t("settings.about.projects")),
+                        )
+                        .child(links),
+                )
+                .into_any_element(),
+            cx,
+        )
     }
 
     /// The screen's foot: the one primary action and Reset, in the bar that
@@ -1814,6 +2002,48 @@ mod tests {
                 "the reset accent is the light theme's own"
             );
         });
+    }
+
+    #[::core::prelude::v1::test]
+    fn about_names_the_build_from_its_pins() {
+        // The values are the build script's, so this catches a pin that
+        // stopped being readable far earlier; what it proves here is that
+        // every one is a real, short release string and that each project
+        // link is an https address the platform opener can take.
+        for (what, value) in [
+            ("app", ABOUT_APP_VERSION),
+            ("core", ABOUT_CORE_REV),
+            ("gpui", ABOUT_GPUI_VERSION),
+            ("gpui-kit", ABOUT_GPUI_KIT_VERSION),
+            ("wgpu", ABOUT_WGPU_VERSION),
+            ("ffmpeg", ABOUT_FFMPEG_VERSION),
+            ("tvpipe", ABOUT_TVPIPE_VERSION),
+        ] {
+            assert!(!value.is_empty(), "{what} has no version");
+            assert!(
+                value.len() <= 64,
+                "{what} is too long for the About column: {value}"
+            );
+            assert!(
+                value
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || ".+-_".contains(c)),
+                "{what} is not a version string: {value}"
+            );
+        }
+        for (key, url) in ABOUT_PROJECTS {
+            assert!(
+                url.starts_with("https://"),
+                "{key} does not link to an https address: {url}"
+            );
+            for language in pw_i18n::Language::ALL {
+                assert!(
+                    pw_i18n::value_for(language, key).is_some(),
+                    "{key} is missing from {}",
+                    language.tag()
+                );
+            }
+        }
     }
 
     #[::core::prelude::v1::test]

@@ -452,8 +452,14 @@ pub struct HomeState {
     pub section: HomeSection,
     /// Which group has the keyboard's arrows.
     pub focus: HomeFocus,
-    /// The campaign the campaign list is pointing at.
-    pub campaign_selection: usize,
+    /// The campaign the campaign list is pointing at, when it points at one.
+    ///
+    /// A cold start and a return from a closed campaign leave the list with
+    /// nothing selected: the rail is a list of projects, not a restore of the
+    /// last session, and the empty list must not pretend the DM chose a row.
+    /// Opening a campaign selects it while it is open; the arrows select a
+    /// row to open, and a press selects the row it opens.
+    pub campaign_selection: Option<usize>,
     /// Every map of the open campaign, in display order, for the keyboard.
     pub rows: Vec<HomeRow>,
     /// Which row the keyboard is on.
@@ -559,7 +565,7 @@ impl HomeState {
             opened: None,
             section: HomeSection::Maps,
             focus: HomeFocus::Campaigns,
-            campaign_selection: 0,
+            campaign_selection: None,
             rows: Vec::new(),
             selection: 0,
             characters: Vec::new(),
@@ -654,9 +660,9 @@ impl HomeState {
             }
         }
         if self.index.campaigns.is_empty() {
-            self.campaign_selection = 0;
-        } else {
-            self.campaign_selection = self.campaign_selection.min(self.index.campaigns.len() - 1);
+            self.campaign_selection = None;
+        } else if let Some(index) = self.campaign_selection {
+            self.campaign_selection = Some(index.min(self.index.campaigns.len() - 1));
         }
         self.rebuild_opened(previous_map.as_deref());
     }
@@ -776,9 +782,10 @@ impl HomeState {
         self.opened_index().is_some()
     }
 
-    /// The campaign the list is pointing at.
+    /// The campaign the list is pointing at, when it points at one.
     pub fn selected_campaign(&self) -> Option<&Campaign> {
-        self.index.campaigns.get(self.campaign_selection)
+        self.campaign_selection
+            .and_then(|index| self.index.campaigns.get(index))
     }
 
     /// Open one campaign: its maps, characters and notes become the screen.
@@ -800,7 +807,7 @@ impl HomeState {
         self.item_rename = None;
         self.icon_picker = None;
         self.icon_picker_error = None;
-        self.campaign_selection = index;
+        self.campaign_selection = Some(index);
         self.reset_category_view();
         if changed {
             self.section = HomeSection::Maps;
@@ -819,9 +826,10 @@ impl HomeState {
         true
     }
 
-    /// Open the campaign the list is pointing at.
+    /// Open the campaign the list is pointing at, if it points at one.
     pub fn open_selected_campaign(&mut self) -> bool {
-        self.open_campaign(self.campaign_selection)
+        self.campaign_selection
+            .is_some_and(|index| self.open_campaign(index))
     }
 
     /// Close the open campaign and return to the list.
@@ -851,6 +859,9 @@ impl HomeState {
         self.selection = 0;
         self.section = HomeSection::Maps;
         self.focus = HomeFocus::Campaigns;
+        // A return to the library is a fresh list: no row is selected, so
+        // the start screen never looks like the campaign is still open.
+        self.campaign_selection = None;
         self.error = None;
         self.reset_category_view();
     }
@@ -994,19 +1005,32 @@ impl HomeState {
     /// Point the campaign list at one row.
     pub fn select_campaign(&mut self, index: usize) {
         if index < self.index.campaigns.len() {
-            self.campaign_selection = index;
+            self.campaign_selection = Some(index);
         }
     }
 
     /// Move the campaign list's highlight by `delta`, wrapping at both ends.
+    ///
+    /// With nothing selected, the first step selects the first row in the
+    /// direction it moves (Down the first, Up the last) instead of jumping
+    /// from a row the DM never chose.
     pub fn move_campaign(&mut self, delta: isize) {
         if self.index.campaigns.is_empty() {
-            self.campaign_selection = 0;
+            self.campaign_selection = None;
             return;
         }
         let count = self.index.campaigns.len() as isize;
-        let current = self.campaign_selection.min(self.index.campaigns.len() - 1) as isize;
-        self.campaign_selection = (current + delta).rem_euclid(count) as usize;
+        let current = match self.campaign_selection {
+            Some(index) => index.min(self.index.campaigns.len() - 1) as isize,
+            None => {
+                if delta > 0 {
+                    -1
+                } else {
+                    count
+                }
+            }
+        };
+        self.campaign_selection = Some((current + delta).rem_euclid(count) as usize);
     }
 
     /// Whether no campaign was found at all: the empty state.
@@ -1808,7 +1832,7 @@ impl HomeState {
             self.rebuild_opened(None);
         }
         if let Some(index) = self.campaign_position(&renamed) {
-            self.campaign_selection = index;
+            self.campaign_selection = Some(index);
         }
         let message = pw_i18n::t_args(
             "home.notice.renamed",
@@ -1922,7 +1946,7 @@ impl HomeState {
             self.missing_campaign = None;
         }
         if let Some(index) = self.opened_index() {
-            self.campaign_selection = index;
+            self.campaign_selection = Some(index);
         }
         self.section = HomeSection::Maps;
         self.rebuild_opened(None);
@@ -2125,7 +2149,7 @@ mod tests {
             opened: None,
             section: HomeSection::Maps,
             focus: HomeFocus::Campaigns,
-            campaign_selection: 0,
+            campaign_selection: None,
             rows: vec![
                 HomeRow {
                     campaign: 0,

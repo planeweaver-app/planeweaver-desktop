@@ -152,6 +152,37 @@ fn helper_in_path() -> bool {
         .any(|directory| directory.join("zenity").is_file() || directory.join("kdialog").is_file())
 }
 
+/// Open one project's page in the person's browser.
+///
+/// Settings' About lists the projects this build is made of; a link is the
+/// platform's own opener, started and not waited on, so a slow browser never
+/// holds a frame. The application owns no part of that process.
+pub(crate) fn open_in_browser(url: &str) -> Result<(), String> {
+    let mut command = if cfg!(target_os = "windows") {
+        // `start` needs its empty title argument before a URL, or a quoted
+        // address is taken for the window title.
+        let mut command = Command::new("cmd");
+        command.args(["/C", "start", "", url]);
+        command
+    } else if cfg!(target_os = "macos") {
+        let mut command = Command::new("open");
+        command.arg(url);
+        command
+    } else {
+        let mut command = Command::new("xdg-open");
+        command.arg(url);
+        command
+    };
+    let mut child = command.spawn().map_err(|error| error.to_string())?;
+    // The opener is a short-lived child of a long-lived window. Reap it off
+    // the UI thread so a browser that takes its time never holds a frame and
+    // no finished opener stays a zombie for the life of the app.
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(())
+}
+
 /// Open the platform's file manager on a folder, or select a file in it.
 ///
 /// This is the bridge that makes "delete this folder" honest: before a DM

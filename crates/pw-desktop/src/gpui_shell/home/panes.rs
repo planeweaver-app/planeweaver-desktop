@@ -114,13 +114,9 @@ struct CharacterLine {
     avatar: Option<std::path::PathBuf>,
 }
 
-/// The open campaign's identity and counts, for its header.
+/// The open campaign's name, for its header.
 struct OpenedLine {
     name: String,
-    kind: &'static str,
-    maps: usize,
-    characters: usize,
-    notes: usize,
 }
 
 /// The campaign whose folder the last scan could not find.
@@ -172,7 +168,8 @@ struct RecentMapLine {
 pub(crate) struct HomeSnapshot {
     campaigns: Vec<CampaignLine>,
     opened: Option<usize>,
-    selection: usize,
+    /// The campaign the rail points at, when it points at one.
+    selection: Option<usize>,
     section: HomeSection,
     focus: HomeFocus,
     maps: Vec<MapLine>,
@@ -1247,50 +1244,40 @@ impl DmView {
                         date: note_updated(&entry.path),
                     })
                     .collect(),
-                preview: home
-                    .opened_index()
-                    .is_none()
-                    .then(|| home.selected_campaign())
-                    .flatten()
-                    .map(|campaign| CampaignPreview {
-                        index: home.campaign_selection,
-                        name: campaign.name.clone(),
-                        maps: campaign.maps.len(),
-                        meta: pw_i18n::t_args(
-                            "home.campaign.meta",
-                            &[
-                                (
-                                    "kind",
-                                    match campaign.kind {
-                                        pw_store::library::CampaignKind::Campaign => {
-                                            pw_i18n::t("home.kind.campaign")
-                                        }
-                                        pw_store::library::CampaignKind::LooseFolder => {
-                                            pw_i18n::t("home.kind.loose_folder")
-                                        }
-                                    },
-                                ),
-                                ("count", &count_label(campaign.maps.len(), "home.count.map")),
-                            ],
-                        ),
-                        row: (!campaign.maps.is_empty()).then_some(crate::HomeRow {
-                            campaign: home.campaign_selection,
-                            map: 0,
-                        }),
-                    }),
+                preview: if home.opened_index().is_none() {
+                    home.campaign_selection.and_then(|index| {
+                        home.campaigns().get(index).map(|campaign| CampaignPreview {
+                            index,
+                            name: campaign.name.clone(),
+                            maps: campaign.maps.len(),
+                            meta: pw_i18n::t_args(
+                                "home.campaign.meta",
+                                &[
+                                    (
+                                        "kind",
+                                        match campaign.kind {
+                                            pw_store::library::CampaignKind::Campaign => {
+                                                pw_i18n::t("home.kind.campaign")
+                                            }
+                                            pw_store::library::CampaignKind::LooseFolder => {
+                                                pw_i18n::t("home.kind.loose_folder")
+                                            }
+                                        },
+                                    ),
+                                    ("count", &count_label(campaign.maps.len(), "home.count.map")),
+                                ],
+                            ),
+                            row: (!campaign.maps.is_empty()).then_some(crate::HomeRow {
+                                campaign: index,
+                                map: 0,
+                            }),
+                        })
+                    })
+                } else {
+                    None
+                },
                 opened_line: home.opened_campaign().map(|campaign| OpenedLine {
                     name: campaign.name.clone(),
-                    kind: match campaign.kind {
-                        pw_store::library::CampaignKind::Campaign => {
-                            pw_i18n::t("home.kind.campaign")
-                        }
-                        pw_store::library::CampaignKind::LooseFolder => {
-                            pw_i18n::t("home.kind.loose_folder")
-                        }
-                    },
-                    maps: campaign.maps.len(),
-                    characters: home.characters().len(),
-                    notes: home.notes().len(),
                 }),
                 missing: home.missing_campaign.as_ref().map(|path| MissingLine {
                     name: path
@@ -1419,7 +1406,6 @@ impl DmView {
             .track_focus(&self.focus)
             .child(self.home_top_bar(&snapshot, cx))
             .child(body)
-            .child(self.home_hint(&snapshot, cx))
             .child(note_window);
 
         // Focus follows the modal, not every frame: a field the DM clicked
@@ -1674,7 +1660,9 @@ impl DmView {
                 match (before, after) {
                     (Some(before), after) if before.0 == after.0 => match after.0 {
                         HomeFocus::Campaigns if before.1 != after.1 => {
-                            campaign_scroll.scroll_to_item(after.1)
+                            if let Some(selected) = after.1 {
+                                campaign_scroll.scroll_to_item(selected);
+                            }
                         }
                         HomeFocus::Cards if before.2 != after.2 => {
                             content_scroll.scroll_to_item(after.2)
@@ -2096,40 +2084,25 @@ impl DmView {
         let model = self.model.clone();
         let row_focus = self.focus.clone();
         let open = snapshot.opened == Some(index) && !campaign.missing;
-        let selected = !campaign.missing && snapshot.selection == index;
+        let selected = !campaign.missing && snapshot.selection == Some(index);
         let focused = selected && snapshot.focus == HomeFocus::Campaigns;
         let hovered = !campaign.missing && self.campaign_hover == Some(index) && !selected;
         // Selection and hover are two different facts, so they are two
         // different surfaces and inks: the selected row is the filled,
-        // bordered slot (with the open dot as its marker); the hovered row
-        // is a lighter tint with raised ink and no edge. The pointer does
-        // not move the selection any more, or the row under it would always
-        // be wearing the selected treatment.
+        // bordered slot; the hovered row is a lighter tint with raised ink
+        // and no edge. The pointer does not move the selection any more, or
+        // the row under it would always be wearing the selected treatment.
+        //
+        // An open campaign has no mark of its own in the rail: the pane
+        // beside it is the campaign, so a dot or a second fill would say the
+        // same thing twice.
         let style = campaign_row_style(cx.theme(), selected, hovered, focused);
-        let resting_border = if open && !selected {
-            cx.theme().muted
-        } else {
-            style.border
-        };
-        let resting_surface = if selected || hovered {
-            style.surface
-        } else if open {
-            cx.theme().muted
-        } else {
-            style.surface
-        };
-        let icon_ink = if open || selected {
+        let icon_ink = if selected {
             cx.theme().primary
         } else {
             cx.theme().muted_foreground
         };
-        // The open row keeps its second line readable on the quiet fill it
-        // wears when the rail points somewhere else.
-        let meta_ink = if open {
-            cx.theme().foreground
-        } else {
-            style.meta_ink
-        };
+        let meta_ink = style.meta_ink;
         let (icon, icon_color) = if campaign.missing {
             ("icons/triangle-alert.svg", cx.theme().warning)
         } else {
@@ -2191,9 +2164,9 @@ impl DmView {
             .gap(px(10.0))
             .px(px(10.0))
             .rounded(px(8.0))
-            .bg(resting_surface)
+            .bg(style.surface)
             .border_1()
-            .border_color(resting_border)
+            .border_color(style.border)
             .role(gpui_kit::Role::Button)
             .aria_label(label)
             .aria_description(description)
@@ -2219,41 +2192,24 @@ impl DmView {
                             .child(campaign.name.clone()),
                     )
                     .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(4.0))
-                            .when(open, |line| {
-                                line.child(
-                                    div()
-                                        .debug_selector(|| "pw-home-open-indicator".into())
-                                        .child(
-                                            Icon::default()
-                                                .path("icons/circle-dot.svg")
-                                                .w(px(11.0))
-                                                .h(px(11.0))
-                                                .text_color(cx.theme().primary),
-                                        ),
-                                )
-                            })
-                            .child(
-                                div()
-                                    .id(("pw-home-campaign-meta", index))
-                                    .min_w_0()
-                                    .text_size(px(11.0))
-                                    .text_color(meta_ink)
-                                    .truncate()
-                                    .tooltip(text_tooltip(campaign.meta.clone()))
-                                    .child(campaign.meta.clone()),
-                            ),
+                        div().flex().items_center().gap(px(4.0)).child(
+                            div()
+                                .id(("pw-home-campaign-meta", index))
+                                .min_w_0()
+                                .text_size(px(11.0))
+                                .text_color(meta_ink)
+                                .truncate()
+                                .tooltip(text_tooltip(campaign.meta.clone()))
+                                .child(campaign.meta.clone()),
+                        ),
                     ),
             );
         if !campaign.missing {
             // The overflow button is on every campaign row, and always
             // present for the row the keyboard is on, so its menu is never
-            // pointer-only. It carries the row's selected state too: the
-            // menu belongs to the campaign the rail points at, and an
-            // unmarked button read as belonging to no row in particular.
+            // pointer-only. On the selected row it sits on that row's own
+            // surface with no outline: an edge and a second fill would cut
+            // the button out of the row it belongs to.
             let menu_model = self.model.clone();
             let right_model = self.model.clone();
             let selected_mark = selected;
@@ -2267,7 +2223,7 @@ impl DmView {
                         .path("icons/ellipsis.svg")
                         .w(px(15.0))
                         .h(px(15.0))
-                        .text_color(if selected_mark || open {
+                        .text_color(if selected_mark {
                             cx.theme().primary
                         } else {
                             cx.theme().muted_foreground
@@ -2275,9 +2231,7 @@ impl DmView {
                 )
                 .when(selected_mark, |button| {
                     button
-                        .bg(cx.theme().popover)
-                        .border_1()
-                        .border_color(cx.theme().primary)
+                        .bg(style.surface)
                         .debug_selector(|| "pw-home-campaign-more-selected".into())
                 })
                 .tooltip(pw_i18n::t_args(
@@ -2974,21 +2928,9 @@ impl DmView {
             .into_any_element()
     }
 
-    /// The open campaign's name, its size and its one action: close the
-    /// campaign. Adding a map belongs to the Maps section's own header.
+    /// The open campaign's name and its one action: close the campaign.
+    /// Adding a map belongs to the Maps section's own header.
     fn home_campaign_header(&self, opened: &OpenedLine, cx: &mut Context<Self>) -> AnyElement {
-        let meta = pw_i18n::t_args(
-            "home.campaign.header.meta",
-            &[
-                ("kind", opened.kind),
-                ("maps", &count_label(opened.maps, "home.count.map")),
-                (
-                    "characters",
-                    &count_label(opened.characters, "home.count.character"),
-                ),
-                ("notes", &count_label(opened.notes, "home.count.note")),
-            ],
-        );
         let close_model = self.model.clone();
         let close_focus = self.focus.clone();
         let close = Button::new("pw-home-close-campaign")
@@ -3033,13 +2975,6 @@ impl DmView {
                             .role(gpui_kit::Role::Heading)
                             .aria_level(1)
                             .child(opened.name.clone()),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(12.0))
-                            .text_color(cx.theme().muted_foreground)
-                            .truncate()
-                            .child(meta),
                     ),
             )
             .child(
@@ -3083,11 +3018,10 @@ impl DmView {
             .rounded(px(10.0))
             .bg(cx.theme().popover)
             .border_1()
-            .border_color(if snapshot.focus == HomeFocus::Sections {
-                cx.theme().primary
-            } else {
-                cx.theme().border
-            })
+            // The group keeps its quiet edge in every state: the filled
+            // segment already says which section is showing, so an accent
+            // ring around the group would trace a second selection.
+            .border_color(cx.theme().border)
             .role(gpui_kit::Role::TabList)
             .aria_label(pw_i18n::t("home.sections.label"))
             .child(div().flex().items_center().gap(px(4.0)).children(segments))
@@ -5106,86 +5040,6 @@ impl DmView {
             .child(rename)
             .child(menu_separator())
             .child(delete)
-            .into_any_element()
-    }
-
-    /// The bottom row: what the pointer and keys mean right now.
-    ///
-    /// The shortcuts themselves live in the controls' tooltips and in the
-    /// menu bar; a status bar that repeats every keycap is noise in a dim
-    /// room. It keeps only the sentence that says where the DM is.
-    fn home_hint(&self, snapshot: &HomeSnapshot, cx: &App) -> AnyElement {
-        if let Some(note) = self.model.read(cx).app.home().and_then(HomeState::note) {
-            let key = match note.mode {
-                crate::NoteMode::Reader => "home.note.hint.read",
-                crate::NoteMode::Editor => "home.note.hint.edit",
-            };
-            let save = super::note_surface::save_key_label();
-            return div()
-                .h(px(32.0))
-                .flex_shrink_0()
-                .flex()
-                .items_center()
-                .gap(px(16.0))
-                .px(px(20.0))
-                .border_t_1()
-                .border_color(cx.theme().border)
-                .child(
-                    div()
-                        .text_size(px(11.0))
-                        .text_color(cx.theme().muted_foreground)
-                        .child(pw_i18n::t_args(key, &[("save", save)])),
-                )
-                .into_any_element();
-        }
-        if snapshot.section == HomeSection::Notes {
-            return div()
-                .h(px(32.0))
-                .flex_shrink_0()
-                .flex()
-                .items_center()
-                .gap(px(16.0))
-                .px(px(20.0))
-                .border_t_1()
-                .border_color(cx.theme().border)
-                .child(
-                    div()
-                        .text_size(px(11.0))
-                        .text_color(cx.theme().muted_foreground)
-                        .child(pw_i18n::t("home.note.hint.list")),
-                )
-                .into_any_element();
-        }
-        let context = match (snapshot.opened_line.is_some(), snapshot.focus) {
-            // Nothing to choose yet: the keys on the right are the whole
-            // instruction, and the sentence is already in the pane.
-            (false, _) if snapshot.campaigns.is_empty() => String::new(),
-            (false, HomeFocus::Actions) => pw_i18n::t("home.hint.actions").to_string(),
-            (false, _) => pw_i18n::t("home.hint.campaigns").to_string(),
-            (true, HomeFocus::Actions) => pw_i18n::t("home.hint.actions").to_string(),
-            (true, HomeFocus::Campaigns) => pw_i18n::t("home.hint.campaigns").to_string(),
-            (true, HomeFocus::Sections) => pw_i18n::t_args(
-                "home.hint.sections",
-                &[("section", snapshot.section.label())],
-            ),
-            (true, HomeFocus::Cards) => pw_i18n::t("home.hint.maps").to_string(),
-        };
-
-        div()
-            .h(px(32.0))
-            .flex_shrink_0()
-            .flex()
-            .items_center()
-            .gap(px(16.0))
-            .px(px(20.0))
-            .border_t_1()
-            .border_color(cx.theme().border)
-            .child(
-                div()
-                    .text_size(px(11.0))
-                    .text_color(cx.theme().muted_foreground)
-                    .child(context),
-            )
             .into_any_element()
     }
 

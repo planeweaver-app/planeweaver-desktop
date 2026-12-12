@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
+repository = "https://github.com/planeweaver-app/planeweaver-desktop"
 description = "The Planeweaver desktop client."
 
 [features]
