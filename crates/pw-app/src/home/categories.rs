@@ -20,12 +20,33 @@ pub const FOLDERS_FILE: &str = "folders.json";
 struct FolderOrder {
     #[serde(default = "order_version")]
     version: u32,
+    /// The map categories, in display order.
     #[serde(default)]
     order: Vec<String>,
+    /// The character categories, in display order. The two sections share
+    /// one preference file so a category change is one shape of write, and a
+    /// file written before this field existed still reads as maps-only.
+    #[serde(default)]
+    characters: Vec<String>,
 }
 
 fn order_version() -> u32 {
     1
+}
+
+/// The files inside `.planeweaver/` that record the items' own order. A
+/// renamed category must rewrite the keys that name it, or the preference
+/// silently falls back to the scan's order.
+const MAP_ORDER_FILE: &str = "order.json";
+const CHARACTER_ORDER_FILE: &str = "characters-order.json";
+
+/// One order file's shape, as the store writes it.
+#[derive(Serialize, Deserialize)]
+struct OrderFile {
+    #[serde(default = "order_version")]
+    version: u32,
+    #[serde(default)]
+    order: Vec<String>,
 }
 
 /// Where the category order lives.
@@ -37,12 +58,23 @@ pub fn order_path(campaign: &Campaign) -> PathBuf {
 /// own alphabetical order is the fallback, so a bad preference never hides a
 /// folder.
 pub fn read_order(campaign: &Campaign) -> Vec<String> {
+    read_folder_order(campaign).order
+}
+
+/// The whole preference file, or its empty shape when it is missing or bad.
+fn read_folder_order(campaign: &Campaign) -> FolderOrder {
     let Ok(body) = std::fs::read_to_string(order_path(campaign)) else {
-        return Vec::new();
+        return FolderOrder {
+            version: 1,
+            order: Vec::new(),
+            characters: Vec::new(),
+        };
     };
-    serde_json::from_str::<FolderOrder>(&body)
-        .map(|file| file.order)
-        .unwrap_or_default()
+    serde_json::from_str::<FolderOrder>(&body).unwrap_or(FolderOrder {
+        version: 1,
+        order: Vec::new(),
+        characters: Vec::new(),
+    })
 }
 
 /// The folders in display order: the stored ones first, then any folder the
@@ -65,12 +97,16 @@ pub fn ordered_folders(campaign: &Campaign) -> Vec<String> {
 /// Persist a category order. Names that no longer exist are harmless: the
 /// scan ignores them, and `ordered_folders` drops them.
 pub fn write_order(campaign: &Campaign, order: &[String]) -> Result<(), String> {
+    let mut file = read_folder_order(campaign);
+    file.version = 1;
+    file.order = order.to_vec();
+    write_folder_order(campaign, &file)
+}
+
+/// Write the whole preference file, map order and character order together.
+fn write_folder_order(campaign: &Campaign, file: &FolderOrder) -> Result<(), String> {
     let path = order_path(campaign);
-    let body = serde_json::to_string_pretty(&FolderOrder {
-        version: 1,
-        order: order.to_vec(),
-    })
-    .map_err(|error| error.to_string())?;
+    let body = serde_json::to_string_pretty(file).map_err(|error| error.to_string())?;
     let parent = path
         .parent()
         .ok_or_else(|| format!("{} has no parent", path.display()))?;
@@ -98,6 +134,67 @@ pub fn write_order(campaign: &Campaign, order: &[String]) -> Result<(), String> 
         return Err(format!("{}: {error}", path.display()));
     }
     Ok(())
+}
+
+/// The character category order: the stored names first, then any folder the
+/// scan found that the file does not name, alphabetically.
+pub fn ordered_character_folders(campaign: &Campaign, folders: &[String]) -> Vec<String> {
+    let mut ordered: Vec<String> = Vec::new();
+    for name in read_folder_order(campaign).characters {
+        if folders.contains(&name) && !ordered.contains(&name) {
+            ordered.push(name);
+        }
+    }
+    for name in folders {
+        if !ordered.contains(name) {
+            ordered.push(name.clone());
+        }
+    }
+    ordered
+}
+
+/// Put a new character category at the end of its order.
+pub fn append_character_folder(campaign: &Campaign, name: &str) -> Result<String, String> {
+    let name = name.trim().to_string();
+    let mut file = read_folder_order(campaign);
+    file.version = 1;
+    file.characters.retain(|existing| existing != &name);
+    file.characters.push(name.clone());
+    write_folder_order(campaign, &file)?;
+    Ok(name)
+}
+
+/// Drop a character category from its order.
+pub fn remove_character_folder(campaign: &Campaign, folder: &str) -> Result<(), String> {
+    let mut file = read_folder_order(campaign);
+    file.version = 1;
+    file.characters.retain(|name| name != folder);
+    write_folder_order(campaign, &file)
+}
+
+/// Move a character category from one place in the order to another.
+pub fn reorder_character(
+    campaign: &Campaign,
+    folders: &[String],
+    from: usize,
+    to: usize,
+) -> Result<(), String> {
+    let mut order = ordered_character_folders(campaign, folders);
+    if from >= order.len() || to >= order.len() {
+        return Err(format!(
+            "category {from} or {to} is not in a list of {}",
+            order.len()
+        ));
+    }
+    if from == to {
+        return Ok(());
+    }
+    let name = order.remove(from);
+    order.insert(to, name);
+    let mut file = read_folder_order(campaign);
+    file.version = 1;
+    file.characters = order;
+    write_folder_order(campaign, &file)
 }
 
 /// Create a category folder and put it at the end of the order.
@@ -207,6 +304,136 @@ pub fn reorder(campaign: &Campaign, from: usize, to: usize) -> Result<(), String
     let name = order.remove(from);
     order.insert(to, name);
     write_order(campaign, &order)
+}
+
+/// Rename one map category's folder, keeping every map, session and the
+/// category's place in the order.
+pub fn rename_map_folder(
+    campaign: &Campaign,
+    folder: &str,
+    new_name: &str,
+) -> Result<String, String> {
+    if !campaign.folders.iter().any(|name| name == folder) {
+        return Err(format!("{folder:?} is not a category of this campaign"));
+    }
+    let renamed = rename_category_dir(&campaign.maps_dir, folder, new_name, &["tokens"])?;
+    let mut file = read_folder_order(campaign);
+    file.version = 1;
+    file.order = rename_in_order(&file.order, folder, &renamed);
+    write_folder_order(campaign, &file)?;
+    rename_order_keys(campaign, MAP_ORDER_FILE, folder, &renamed)?;
+    Ok(renamed)
+}
+
+/// Rename one character category's folder, keeping every character file and
+/// the category's place in the order.
+pub fn rename_character_folder(
+    campaign: &Campaign,
+    folder: &str,
+    new_name: &str,
+) -> Result<String, String> {
+    let characters_dir = campaign.path.join("characters");
+    if !characters_dir.join(folder).is_dir() {
+        return Err(format!("{folder:?} is not a category of this campaign"));
+    }
+    let renamed = rename_category_dir(&characters_dir, folder, new_name, &["avatars", "imports"])?;
+    let mut file = read_folder_order(campaign);
+    file.version = 1;
+    file.characters = rename_in_order(&file.characters, folder, &renamed);
+    write_folder_order(campaign, &file)?;
+    rename_order_keys(campaign, CHARACTER_ORDER_FILE, folder, &renamed)?;
+    Ok(renamed)
+}
+
+/// Rename a category directory after checking that the name is a plain,
+/// unused folder name. The contents move with the directory.
+fn rename_category_dir(
+    parent: &Path,
+    folder: &str,
+    new_name: &str,
+    reserved: &[&str],
+) -> Result<String, String> {
+    let name = validate_category_name(new_name, reserved)?;
+    let source = parent.join(folder);
+    if !source.is_dir() {
+        return Err(format!("{} is not a category folder", source.display()));
+    }
+    if name == folder {
+        return Ok(name);
+    }
+    let destination = parent.join(&name);
+    if destination.exists() {
+        return Err(format!("{} already exists", destination.display()));
+    }
+    std::fs::rename(&source, &destination)
+        .map_err(|error| format!("{}: {error}", destination.display()))?;
+    Ok(name)
+}
+
+/// A category name is one folder name: no path, no reserved folder, no
+/// hidden directory.
+fn validate_category_name(name: &str, reserved: &[&str]) -> Result<String, String> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err("a category name cannot be empty".to_string());
+    }
+    if name == "." || name == ".." {
+        return Err(format!("{name:?} is not a usable category name"));
+    }
+    if name.starts_with('.') {
+        return Err("a category name cannot start with a dot".to_string());
+    }
+    if name.contains(['/', '\\', '\0']) {
+        return Err(format!("{name:?} is not a single folder name"));
+    }
+    if reserved.contains(&name) {
+        return Err(format!("{name:?} is reserved for token or attachment art"));
+    }
+    Ok(name.to_string())
+}
+
+fn rename_in_order(order: &[String], folder: &str, renamed: &str) -> Vec<String> {
+    let mut changed: Vec<String> = Vec::new();
+    for name in order {
+        let name = if name == folder {
+            renamed
+        } else {
+            name.as_str()
+        };
+        if !changed.iter().any(|existing| existing == name) {
+            changed.push(name.to_string());
+        }
+    }
+    changed
+}
+
+/// Move every order key under one category to its new name. A key is either
+/// the category itself or `<category>/<file>`.
+fn rename_order_keys(
+    campaign: &Campaign,
+    file: &str,
+    folder: &str,
+    renamed: &str,
+) -> Result<(), String> {
+    let path = campaign.path.join(CAMPAIGN_META_DIR).join(file);
+    if !path.is_file() {
+        return Ok(());
+    }
+    let body =
+        std::fs::read_to_string(&path).map_err(|error| format!("{}: {error}", path.display()))?;
+    let mut order = serde_json::from_str::<OrderFile>(&body)
+        .map_err(|error| format!("{}: {error}", path.display()))?;
+    for key in order.order.iter_mut() {
+        if key == folder {
+            *key = renamed.to_string();
+        } else if let Some(rest) = key.strip_prefix(&format!("{folder}/")) {
+            *key = format!("{renamed}/{rest}");
+        }
+    }
+    order.version = 1;
+    let body = serde_json::to_string_pretty(&order).map_err(|error| error.to_string())?;
+    std::fs::write(&path, format!("{body}\n"))
+        .map_err(|error| format!("{}: {error}", path.display()))
 }
 
 fn next_temporary() -> u64 {

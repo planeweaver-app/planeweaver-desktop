@@ -212,24 +212,14 @@ pub(crate) struct HomeSnapshot {
     action: usize,
     /// The map cards' preview height, shorter at the minimum window.
     preview_height: f32,
-    /// The open campaign's category folders, in display order.
+    /// The open campaign's map category folders, in display order.
     folders: Vec<String>,
-    /// The character category folders, sorted.
+    /// The character category folders, in display order.
     character_folders: Vec<String>,
-    /// Whether the Maps tab is in category-edit mode.
-    categories_editing: bool,
-    /// Whether the top-level group is folded away.
-    all_maps_collapsed: bool,
-    /// The category folders folded away.
-    collapsed: Vec<String>,
-    /// The character category folders folded away.
-    character_collapsed: Vec<String>,
-    /// Whether the Characters tab is in category-edit mode.
-    character_categories_editing: bool,
-    /// Whether the new character-category field is showing.
-    new_character_category_open: bool,
-    /// Whether the new-category field is showing.
-    new_category_open: bool,
+    /// The Maps tab's category view.
+    map_categories: crate::CategoryView,
+    /// The Characters tab's category view, with the same rules.
+    character_categories: crate::CategoryView,
     /// Campaigns with the newest map changes, newest first.
     recent_campaigns: Vec<RecentCampaignLine>,
     /// Maps with the newest changes across the library, newest first.
@@ -544,106 +534,6 @@ pub(crate) fn section_header(
         .into_any_element()
 }
 
-/// The one collapsible category header, for Maps and Characters.
-fn category_header(
-    kind: CategoryKind,
-    folder: Option<String>,
-    label: String,
-    count: usize,
-    collapsed: bool,
-    model: &Entity<Model>,
-    cx: &App,
-) -> gpui_kit::Stateful<Div> {
-    let toggle_model = model.clone();
-    let toggle_folder = folder.clone();
-    div()
-        .id(match (&folder, kind) {
-            (Some(folder), CategoryKind::Maps) => format!("pw-home-category-{folder}"),
-            (None, CategoryKind::Maps) => "pw-home-category-all".to_string(),
-            (Some(folder), CategoryKind::Characters) => {
-                format!("pw-home-character-category-{folder}")
-            }
-            (None, CategoryKind::Characters) => "pw-home-character-category-all".to_string(),
-            _ => "pw-home-note-category".to_string(),
-        })
-        .h(px(34.0))
-        .flex()
-        .items_center()
-        .gap(px(8.0))
-        .px(px(4.0))
-        .rounded(px(6.0))
-        .border_1()
-        .border_color(cx.theme().background)
-        .cursor_pointer()
-        // The control is the header, not the grid: it sizes to its own
-        // content so edit mode's grip and delete sit beside the count instead
-        // of being pushed to the collection's far edge.
-        .self_start()
-        .debug_selector(move || match kind {
-            CategoryKind::Maps => "pw-home-category-header".to_string(),
-            CategoryKind::Characters => "pw-home-character-category-header".to_string(),
-            CategoryKind::Notes => "pw-home-note-category-header".to_string(),
-        })
-        .hover(|style| style.border_color(cx.theme().muted_foreground))
-        .role(gpui_kit::Role::Button)
-        .aria_label(pw_i18n::t_args(
-            "home.categories.toggle",
-            &[("category", &label)],
-        ))
-        .aria_expanded(!collapsed)
-        .on_click(move |_, _, cx| {
-            let folder = toggle_folder.clone();
-            toggle_model.update(cx, |model, cx| {
-                let Some(home) = model.app.home_mut() else {
-                    return;
-                };
-                match kind {
-                    CategoryKind::Maps => home.toggle_category(folder.as_deref()),
-                    CategoryKind::Characters => {
-                        home.toggle_character_category(folder.as_deref());
-                    }
-                    CategoryKind::Notes => {}
-                }
-                cx.notify();
-            });
-        })
-        .child(
-            Icon::default()
-                .path(if collapsed {
-                    "icons/chevron-right.svg"
-                } else {
-                    "icons/chevron-down.svg"
-                })
-                .w(px(14.0))
-                .h(px(14.0))
-                .text_color(cx.theme().muted_foreground),
-        )
-        .child(
-            Icon::default()
-                .path(if folder.is_some() {
-                    "icons/folder.svg"
-                } else {
-                    "icons/layers.svg"
-                })
-                .w(px(15.0))
-                .h(px(15.0))
-                .text_color(cx.theme().muted_foreground),
-        )
-        .child(
-            div()
-                .text_size(px(13.0))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(cx.theme().foreground)
-                .child(label.clone()),
-        )
-        .child(
-            div()
-                .text_size(px(11.0))
-                .text_color(cx.theme().muted_foreground)
-                .child(count.to_string()),
-        )
-}
-
 /// One of the welcome screen's two ways in: the button and one line about
 /// what it does.
 fn home_action_column(button: AnyElement, description: &'static str, cx: &App) -> AnyElement {
@@ -828,6 +718,8 @@ pub(crate) type MapCardContext = std::rc::Rc<dyn Fn((f32, f32), &mut App)>;
 pub(crate) type CategoryReorder = std::rc::Rc<dyn Fn(usize, usize, &mut App)>;
 /// A press on a category header, folding or unfolding it.
 pub(crate) type CategoryToggle = std::rc::Rc<dyn Fn(&mut App)>;
+/// A press on a category header's `…`, with the pointer's window position.
+pub(crate) type CategoryMenuOpen = std::rc::Rc<dyn Fn((f32, f32), &mut App)>;
 
 /// One map card's drawing inputs.
 pub(crate) struct MapCardView<'a> {
@@ -979,20 +871,50 @@ pub(crate) struct CategoryEdit {
     pub(crate) on_delete: CategoryToggle,
 }
 
-/// One collapsible map category header: chevron, folder (or layers) icon,
-/// name and count. The two map surfaces fold the same groups with it, and
-/// both draw the same edit controls when `editing` is present.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn map_category_header(
-    id: String,
-    label: String,
-    folder: Option<&str>,
-    count: usize,
-    collapsed: bool,
-    editing: Option<CategoryEdit>,
-    on_toggle: CategoryToggle,
-    cx: &App,
-) -> gpui_kit::Stateful<Div> {
+/// The `…` control a category header carries for its menu.
+///
+/// The header does not own the menu: the start screen draws it over the tab,
+/// the same as a card's. This is only the anchor and the press.
+pub(crate) struct CategoryMenuButton {
+    pub(crate) id: String,
+    pub(crate) on_open: CategoryMenuOpen,
+}
+
+/// One collapsible category header: chevron, folder (or layers) icon, name
+/// and count.
+///
+/// Maps and Characters both build their headers here, so a fold, a drag, a
+/// rename, a move and a delete read and behave the same in both sections.
+/// The editor's Maps sheet builds the same header; it passes no menu button
+/// because its menu lives in the sheet's own layer, but the fold and the edit
+/// controls are the tab's.
+pub(crate) struct CategoryHeader<'a> {
+    pub(crate) kind: CategoryKind,
+    pub(crate) id: String,
+    pub(crate) folder: Option<&'a str>,
+    pub(crate) label: &'a str,
+    pub(crate) count: usize,
+    pub(crate) collapsed: bool,
+    /// The grip and delete controls, present only in edit mode.
+    pub(crate) edit: Option<CategoryEdit>,
+    /// The `…` menu, present when the surface has a menu layer.
+    pub(crate) menu: Option<CategoryMenuButton>,
+    pub(crate) on_toggle: CategoryToggle,
+}
+
+/// The one category header Maps and Characters draw.
+pub(crate) fn category_header(view: CategoryHeader, cx: &App) -> gpui_kit::Stateful<Div> {
+    let CategoryHeader {
+        kind,
+        id,
+        folder,
+        label,
+        count,
+        collapsed,
+        edit,
+        menu,
+        on_toggle,
+    } = view;
     let mut header = div()
         .id(id)
         .h(px(34.0))
@@ -1004,12 +926,20 @@ pub(crate) fn map_category_header(
         .border_1()
         .border_color(cx.theme().background)
         .cursor_pointer()
-        .debug_selector(|| "pw-map-category-header".into())
+        // The control is the header, not the grid: it sizes to its own
+        // content so edit mode's grip and delete sit beside the count instead
+        // of being pushed to the collection's far edge.
+        .self_start()
+        .debug_selector(move || match kind {
+            CategoryKind::Maps => "pw-home-category-header".to_string(),
+            CategoryKind::Characters => "pw-home-character-category-header".to_string(),
+            CategoryKind::Notes => "pw-home-note-category-header".to_string(),
+        })
         .hover(|style| style.border_color(cx.theme().muted_foreground))
         .role(gpui_kit::Role::Button)
         .aria_label(pw_i18n::t_args(
             "home.categories.toggle",
-            &[("category", &label)],
+            &[("category", label)],
         ))
         .aria_expanded(!collapsed)
         .on_click(move |_, _, cx| on_toggle(cx))
@@ -1040,7 +970,7 @@ pub(crate) fn map_category_header(
                 .text_size(px(13.0))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(cx.theme().foreground)
-                .child(label.clone()),
+                .child(label.to_string()),
         )
         .child(
             div()
@@ -1048,10 +978,10 @@ pub(crate) fn map_category_header(
                 .text_color(cx.theme().muted_foreground)
                 .child(count.to_string()),
         );
-    if let Some(edit) = editing.filter(|_| folder.is_some()) {
+    if let Some(edit) = edit.filter(|_| folder.is_some()) {
         let index = edit.index;
         let drag = CategoryDrag {
-            name: label.clone(),
+            name: label.to_string(),
             from: index,
         };
         let grip = div()
@@ -1086,7 +1016,7 @@ pub(crate) fn map_category_header(
                 }
             });
         let on_delete = edit.on_delete;
-        let delete_label = pw_i18n::t_args("home.categories.delete.label", &[("category", &label)]);
+        let delete_label = pw_i18n::t_args("home.categories.delete.label", &[("category", label)]);
         header = header.child(
             Button::new(format!("{}-delete-{index}", edit.id))
                 .ghost()
@@ -1108,7 +1038,51 @@ pub(crate) fn map_category_header(
                 }),
         );
     }
+    if let Some(menu) = menu.filter(|_| folder.is_some()) {
+        let on_open = menu.on_open;
+        header = header.child(
+            Button::new(menu.id)
+                .ghost()
+                .w(px(24.0))
+                .h(px(24.0))
+                .tab_stop(false)
+                .icon(
+                    Icon::default()
+                        .path("icons/ellipsis.svg")
+                        .w(px(13.0))
+                        .h(px(13.0))
+                        .text_color(cx.theme().muted_foreground),
+                )
+                .tooltip(pw_i18n::t_args("home.more_actions", &[("name", label)]))
+                .accessibility_label(pw_i18n::t_args("home.more_actions", &[("name", label)]))
+                .on_click(move |event, _, cx| {
+                    cx.stop_propagation();
+                    let at = event.position();
+                    on_open((at.x.as_f32(), at.y.as_f32()), cx);
+                }),
+        );
+    }
     header
+}
+
+/// One collapsible category group: the header and, unless folded, its
+/// contents. The header is the same control in both sections; only the
+/// contents differ (a map grid, a character card).
+pub(crate) fn category_group(
+    header: gpui_kit::Stateful<Div>,
+    collapsed: bool,
+    content: AnyElement,
+) -> AnyElement {
+    let mut group = div()
+        .flex()
+        .flex_col()
+        .gap(px(0.0))
+        .debug_selector(|| "pw-map-category-group".into())
+        .child(header);
+    if !collapsed {
+        group = group.child(content);
+    }
+    group.into_any_element()
 }
 
 /// One collapsible map group: the header and, unless folded, its cards. The
@@ -1119,29 +1093,20 @@ pub(crate) fn map_category_group(
     cards: Vec<AnyElement>,
     empty: AnyElement,
 ) -> AnyElement {
-    let mut group = div()
+    let has_cards = !cards.is_empty();
+    let mut grid = div()
         .flex()
-        .flex_col()
-        .gap(px(0.0))
-        .debug_selector(|| "pw-map-category-group".into())
-        .child(header);
-    if !collapsed {
-        let has_cards = !cards.is_empty();
-        let mut grid = div()
-            .flex()
-            .flex_wrap()
-            .items_start()
-            .gap(px(14.0))
-            .pt(px(10.0));
-        for card in cards {
-            grid = grid.child(card);
-        }
-        if !has_cards {
-            grid = grid.child(empty);
-        }
-        group = group.child(grid);
+        .flex_wrap()
+        .items_start()
+        .gap(px(14.0))
+        .pt(px(10.0));
+    for card in cards {
+        grid = grid.child(card);
     }
-    group.into_any_element()
+    if !has_cards {
+        grid = grid.child(empty);
+    }
+    category_group(header, collapsed, grid.into_any_element())
 }
 
 /// Where a menu opens: at the pointer when it has one, else at the anchor the
@@ -1368,13 +1333,8 @@ impl DmView {
                 },
                 folders: home.ordered_folders(),
                 character_folders: home.character_folders().to_vec(),
-                character_collapsed: home.character_collapsed.clone(),
-                character_categories_editing: home.character_categories_editing,
-                new_character_category_open: home.new_character_category_open,
-                categories_editing: home.categories_editing,
-                all_maps_collapsed: home.all_maps_collapsed,
-                collapsed: home.collapsed_categories.clone(),
-                new_category_open: home.new_category_open,
+                map_categories: home.map_categories.clone(),
+                character_categories: home.character_categories.clone(),
                 note_view: home.note_view(),
                 note_rows: home.note_rows(),
                 note_move: home.note_move.clone(),
@@ -1580,7 +1540,7 @@ impl DmView {
             || snapshot.item_rename.is_some()
             || snapshot.icon_picker.is_some();
         if !modal {
-            if snapshot.new_category_open {
+            if snapshot.map_categories.new_open || snapshot.character_categories.new_open {
                 if !self.home_category_shown {
                     self.home_category_shown = true;
                     self.home_category_input.update(cx, |state, cx| {
@@ -3250,8 +3210,8 @@ impl DmView {
             .flex_1()
             .min_h_0()
             .child(self.home_maps_header(snapshot, cx));
-        if snapshot.new_category_open {
-            column = column.child(self.home_new_category_form(snapshot, cx));
+        if snapshot.map_categories.new_open {
+            column = column.child(self.home_new_category_form(CategoryKind::Maps));
         }
         let mut groups = div()
             .id("pw-home-maps")
@@ -3292,10 +3252,11 @@ impl DmView {
                         return;
                     };
                     match kind {
-                        CategoryKind::Maps => home.set_categories_editing(!editing),
-                        CategoryKind::Characters => {
-                            home.set_character_categories_editing(!editing);
+                        CategoryKind::Maps => {
+                            home.set_categories_editing(crate::CategorySection::Maps, !editing)
                         }
+                        CategoryKind::Characters => home
+                            .set_categories_editing(crate::CategorySection::Characters, !editing),
                         CategoryKind::Notes => {}
                     }
                     cx.notify();
@@ -3308,12 +3269,12 @@ impl DmView {
                     };
                     match kind {
                         CategoryKind::Maps => {
-                            home.set_categories_editing(true);
-                            home.set_new_category_open(true);
+                            home.set_categories_editing(crate::CategorySection::Maps, true);
+                            home.set_new_category_open(crate::CategorySection::Maps, true);
                         }
                         CategoryKind::Characters => {
-                            home.set_character_categories_editing(true);
-                            home.set_new_character_category_open(true);
+                            home.set_categories_editing(crate::CategorySection::Characters, true);
+                            home.set_new_category_open(crate::CategorySection::Characters, true);
                         }
                         CategoryKind::Notes => {
                             model.app.home_open_note_folder_field();
@@ -3353,45 +3314,69 @@ impl DmView {
         section_header(
             add,
             None,
-            self.home_category_tools(CategoryKind::Maps, snapshot.categories_editing, cx),
+            self.home_category_tools(CategoryKind::Maps, snapshot.map_categories.editing, cx),
         )
     }
 
     /// The inline new-category field, shown only in edit mode.
-    fn home_new_category_form(
-        &self,
-        _snapshot: &HomeSnapshot,
-        _cx: &mut Context<Self>,
-    ) -> AnyElement {
+    ///
+    /// Maps and Characters open the same 240 px field and hand the name to
+    /// their own section, so where the folder is created is the only thing
+    /// that differs.
+    fn home_new_category_form(&self, kind: CategoryKind) -> AnyElement {
         let create_model = self.model.clone();
         let input = self.home_category_input.clone();
-        let create = Button::new("pw-home-category-create")
-            .primary()
-            .h(px(30.0))
-            .label(pw_i18n::t("home.categories.create"))
-            .accessibility_label(pw_i18n::t("home.categories.create"))
-            .on_click(move |_, _, cx| {
-                let name = input.read(cx).value().to_string();
-                create_model.update(cx, |model, cx| {
-                    let _ = model.app.home_create_category(&name);
-                    cx.notify();
-                });
-            })
-            .into_any_element();
+        let create = Button::new(match kind {
+            CategoryKind::Characters => "pw-home-character-category-create",
+            _ => "pw-home-category-create",
+        })
+        .primary()
+        .h(px(30.0))
+        .label(pw_i18n::t("home.categories.create"))
+        .accessibility_label(pw_i18n::t("home.categories.create"))
+        .on_click(move |_, _, cx| {
+            let name = input.read(cx).value().to_string();
+            create_model.update(cx, |model, cx| {
+                let Some(home) = model.app.home_mut() else {
+                    return;
+                };
+                match kind {
+                    CategoryKind::Characters => {
+                        let _ = home.create_character_category(&name);
+                    }
+                    _ => {
+                        let _ = model.app.home_create_category(&name);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .into_any_element();
         let cancel_model = self.model.clone();
-        let cancel = Button::new("pw-home-category-cancel")
-            .ghost()
-            .h(px(30.0))
-            .label(pw_i18n::t("modal.cancel"))
-            .accessibility_label(pw_i18n::t("modal.cancel"))
-            .on_click(move |_, _, cx| {
-                cancel_model.update(cx, |model, cx| {
-                    model.app.home_set_new_category_open(false);
-                    cx.notify();
-                });
-            })
-            .into_any_element();
+        let cancel = Button::new(match kind {
+            CategoryKind::Characters => "pw-home-character-category-cancel",
+            _ => "pw-home-category-cancel",
+        })
+        .ghost()
+        .h(px(30.0))
+        .label(pw_i18n::t("modal.cancel"))
+        .accessibility_label(pw_i18n::t("modal.cancel"))
+        .on_click(move |_, _, cx| {
+            cancel_model.update(cx, |model, cx| {
+                let section = match kind {
+                    CategoryKind::Characters => crate::CategorySection::Characters,
+                    _ => crate::CategorySection::Maps,
+                };
+                model.app.home_set_new_category_open(section, false);
+                cx.notify();
+            });
+        })
+        .into_any_element();
         div()
+            .id(match kind {
+                CategoryKind::Characters => "pw-home-new-character-category",
+                _ => "pw-home-new-map-category",
+            })
             .flex()
             .items_center()
             .gap(px(8.0))
@@ -3405,8 +3390,8 @@ impl DmView {
             .into_any_element()
     }
 
-    /// One category group: its collapsible header and, unless folded, its
-    /// cards. `None` is the top-level "All maps" group.
+    /// One Maps category group: its collapsible header and, unless folded,
+    /// its cards. `None` is the top-level "All maps" group.
     fn home_category_group(
         &mut self,
         category: Option<(usize, &str)>,
@@ -3418,10 +3403,7 @@ impl DmView {
             Some(folder) => folder.to_string(),
             None => pw_i18n::t("home.categories.all").to_string(),
         };
-        let collapsed = match folder {
-            Some(folder) => snapshot.collapsed.iter().any(|name| name == folder),
-            None => snapshot.all_maps_collapsed,
-        };
+        let collapsed = snapshot.map_categories.is_collapsed(folder);
         let maps: Vec<&MapLine> = snapshot
             .maps
             .iter()
@@ -3432,7 +3414,7 @@ impl DmView {
             .collect();
 
         let editing = category.and_then(|(index, _)| {
-            snapshot.categories_editing.then(|| {
+            snapshot.map_categories.editing.then(|| {
                 let reorder_model = self.model.clone();
                 let delete_model = self.model.clone();
                 let delete_folder = label.clone();
@@ -3441,41 +3423,68 @@ impl DmView {
                     index,
                     on_reorder: std::rc::Rc::new(move |from, to, cx| {
                         reorder_model.update(cx, |model, cx| {
-                            let _ = model.app.home_reorder_categories(from, to);
+                            let _ = model.app.home_move_category(
+                                crate::CategorySection::Maps,
+                                from,
+                                to,
+                            );
                             cx.notify();
                         });
                     }),
                     on_delete: std::rc::Rc::new(move |cx: &mut App| {
                         delete_model.update(cx, |model, cx| {
-                            let _ = model.app.home_delete_category(&delete_folder);
+                            let _ = model.app.home_delete_category_for(
+                                crate::CategorySection::Maps,
+                                &delete_folder,
+                            );
                             cx.notify();
                         });
                     }),
                 }
             })
         });
-        let header = map_category_header(
-            match folder {
-                Some(folder) => format!("pw-home-category-{folder}"),
-                None => "pw-home-category-all".to_string(),
-            },
-            label.clone(),
-            folder,
-            maps.len(),
-            collapsed,
-            editing,
-            {
-                let toggle_model = self.model.clone();
-                let toggle_folder = folder.map(str::to_string);
-                std::rc::Rc::new(move |cx: &mut App| {
-                    toggle_model.update(cx, |model, cx| {
-                        let Some(home) = model.app.home_mut() else {
-                            return;
-                        };
-                        home.toggle_category(toggle_folder.as_deref());
+        let menu = category.map(|(index, _)| {
+            let menu_model = self.model.clone();
+            CategoryMenuButton {
+                id: format!("pw-home-category-menu-{index}"),
+                on_open: std::rc::Rc::new(move |at, cx| {
+                    menu_model.update(cx, |model, cx| {
+                        model.app.home_open_category_menu_at(
+                            crate::CategorySection::Maps,
+                            index,
+                            at,
+                        );
                         cx.notify();
                     });
-                })
+                }),
+            }
+        });
+        let header = category_header(
+            CategoryHeader {
+                kind: CategoryKind::Maps,
+                id: match folder {
+                    Some(folder) => format!("pw-home-category-{folder}"),
+                    None => "pw-home-category-all".to_string(),
+                },
+                folder,
+                label: &label,
+                count: maps.len(),
+                collapsed,
+                edit: editing,
+                menu,
+                on_toggle: {
+                    let toggle_model = self.model.clone();
+                    let toggle_folder = folder.map(str::to_string);
+                    std::rc::Rc::new(move |cx: &mut App| {
+                        toggle_model.update(cx, |model, cx| {
+                            model.app.home_toggle_category(
+                                crate::CategorySection::Maps,
+                                toggle_folder.as_deref(),
+                            );
+                            cx.notify();
+                        });
+                    })
+                },
             },
             cx,
         );
@@ -3676,12 +3685,12 @@ impl DmView {
                 None,
                 self.home_category_tools(
                     CategoryKind::Characters,
-                    snapshot.character_categories_editing,
+                    snapshot.character_categories.editing,
                     cx,
                 ),
             ));
-        if snapshot.new_character_category_open {
-            column = column.child(self.home_new_character_category_form(snapshot, cx));
+        if snapshot.character_categories.new_open {
+            column = column.child(self.home_new_category_form(CategoryKind::Characters));
         }
         let mut groups = div()
             .id("pw-home-characters-scroll")
@@ -3700,53 +3709,6 @@ impl DmView {
         column.child(groups).into_any_element()
     }
 
-    fn home_new_character_category_form(
-        &self,
-        _snapshot: &HomeSnapshot,
-        _cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let create_model = self.model.clone();
-        let input = self.home_category_input.clone();
-        let create = Button::new("pw-home-character-category-create")
-            .primary()
-            .h(px(30.0))
-            .label(pw_i18n::t("home.categories.create"))
-            .on_click(move |_, _, cx| {
-                let name = input.read(cx).value().to_string();
-                create_model.update(cx, |model, cx| {
-                    if let Some(home) = model.app.home_mut() {
-                        let _ = home.create_character_category(&name);
-                    }
-                    cx.notify();
-                });
-            });
-        let cancel_model = self.model.clone();
-        let cancel = Button::new("pw-home-character-category-cancel")
-            .ghost()
-            .h(px(30.0))
-            .label(pw_i18n::t("modal.cancel"))
-            .on_click(move |_, _, cx| {
-                cancel_model.update(cx, |model, cx| {
-                    if let Some(home) = model.app.home_mut() {
-                        home.set_new_character_category_open(false);
-                    }
-                    cx.notify();
-                });
-            });
-        div()
-            .flex()
-            .items_center()
-            .gap(px(8.0))
-            .child(
-                div()
-                    .w(px(240.0))
-                    .child(Input::new(&self.home_category_input).into_any_element()),
-            )
-            .child(create)
-            .child(cancel)
-            .into_any_element()
-    }
-
     fn home_character_group(
         &mut self,
         category: Option<&str>,
@@ -3756,10 +3718,7 @@ impl DmView {
         let label = category
             .map(str::to_string)
             .unwrap_or_else(|| pw_i18n::t("home.character.category.all").to_string());
-        let collapsed = snapshot
-            .character_collapsed
-            .iter()
-            .any(|name| category.is_some_and(|folder| name == folder));
+        let collapsed = snapshot.character_categories.is_collapsed(category);
         let indices: Vec<usize> = snapshot
             .characters
             .iter()
@@ -3767,52 +3726,87 @@ impl DmView {
             .filter(|(_, character)| character.folder.as_deref() == category)
             .map(|(index, _)| index)
             .collect();
-        let mut header = category_header(
-            CategoryKind::Characters,
-            category.map(str::to_string),
-            label.clone(),
-            indices.len(),
-            collapsed,
-            &self.model,
+        let order_index = category.and_then(|folder| {
+            snapshot
+                .character_folders
+                .iter()
+                .position(|name| name == folder)
+        });
+        let editing = order_index.and_then(|index| {
+            snapshot.character_categories.editing.then(|| {
+                let reorder_model = self.model.clone();
+                let delete_model = self.model.clone();
+                let delete_folder = label.clone();
+                CategoryEdit {
+                    id: "pw-home-character-category",
+                    index,
+                    on_reorder: std::rc::Rc::new(move |from, to, cx| {
+                        reorder_model.update(cx, |model, cx| {
+                            let _ = model.app.home_move_category(
+                                crate::CategorySection::Characters,
+                                from,
+                                to,
+                            );
+                            cx.notify();
+                        });
+                    }),
+                    on_delete: std::rc::Rc::new(move |cx: &mut App| {
+                        delete_model.update(cx, |model, cx| {
+                            let _ = model.app.home_delete_category_for(
+                                crate::CategorySection::Characters,
+                                &delete_folder,
+                            );
+                            cx.notify();
+                        });
+                    }),
+                }
+            })
+        });
+        let menu = order_index.map(|index| {
+            let menu_model = self.model.clone();
+            CategoryMenuButton {
+                id: format!("pw-home-character-category-menu-{index}"),
+                on_open: std::rc::Rc::new(move |at, cx| {
+                    menu_model.update(cx, |model, cx| {
+                        model.app.home_open_category_menu_at(
+                            crate::CategorySection::Characters,
+                            index,
+                            at,
+                        );
+                        cx.notify();
+                    });
+                }),
+            }
+        });
+        let header = category_header(
+            CategoryHeader {
+                kind: CategoryKind::Characters,
+                id: match category {
+                    Some(folder) => format!("pw-home-character-category-{folder}"),
+                    None => "pw-home-character-category-all".to_string(),
+                },
+                folder: category,
+                label: &label,
+                count: indices.len(),
+                collapsed,
+                edit: editing,
+                menu,
+                on_toggle: {
+                    let toggle_model = self.model.clone();
+                    let toggle_folder = category.map(str::to_string);
+                    std::rc::Rc::new(move |cx: &mut App| {
+                        toggle_model.update(cx, |model, cx| {
+                            model.app.home_toggle_category(
+                                crate::CategorySection::Characters,
+                                toggle_folder.as_deref(),
+                            );
+                            cx.notify();
+                        });
+                    })
+                },
+            },
             cx,
         );
-        if let Some(folder) = category {
-            if snapshot.character_categories_editing {
-                let delete_model = self.model.clone();
-                let folder_owned = folder.to_string();
-                header = header.child(
-                    Button::new(format!("pw-home-character-category-delete-{folder}"))
-                        .ghost()
-                        .w(px(24.0))
-                        .h(px(24.0))
-                        .icon(
-                            Icon::default()
-                                .path("icons/trash.svg")
-                                .w(px(13.0))
-                                .h(px(13.0))
-                                .text_color(cx.theme().danger),
-                        )
-                        .tooltip(pw_i18n::t("home.character.categories.delete.tooltip"))
-                        .accessibility_label(pw_i18n::t_args(
-                            "home.character.categories.delete.label",
-                            &[("category", folder)],
-                        ))
-                        .on_click(move |_, _, cx| {
-                            cx.stop_propagation();
-                            let folder = folder_owned.clone();
-                            delete_model.update(cx, |model, cx| {
-                                if let Some(home) = model.app.home_mut() {
-                                    let _ = home.delete_character_category(&folder);
-                                }
-                                cx.notify();
-                            });
-                        }),
-                );
-            }
-        }
-        if collapsed {
-            return header.into_any_element();
-        }
         let mut card = div()
             .id(match category {
                 Some(folder) => format!("pw-home-character-group-{folder}"),
@@ -3842,13 +3836,7 @@ impl DmView {
                     .child(pw_i18n::t("home.character.category.empty")),
             );
         }
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(4.0))
-            .child(header)
-            .child(card)
-            .into_any_element()
+        category_group(header, collapsed, card.into_any_element())
     }
 
     fn home_character_row(
@@ -3956,7 +3944,7 @@ impl DmView {
                     cx.notify();
                 });
             });
-        if snapshot.character_categories_editing {
+        if snapshot.character_categories.editing {
             let up_model = self.model.clone();
             let down_model = self.model.clone();
             let delete_model = self.model.clone();
@@ -4091,7 +4079,7 @@ impl DmView {
         let header = section_header(
             new_note,
             Some(self.note_tree_view_toggle(snapshot.note_view, NoteTreeSurface::Home, cx)),
-            self.home_category_tools(CategoryKind::Notes, snapshot.categories_editing, cx),
+            self.home_category_tools(CategoryKind::Notes, false, cx),
         );
         // The tab's header stays above the tree; the breadcrumb and the one
         // scroll region belong to the shared component both screens draw.
@@ -4285,7 +4273,8 @@ impl DmView {
                 }
                 crate::HomeMenu::Character { .. }
                 | crate::HomeMenu::Note { .. }
-                | crate::HomeMenu::Folder { .. } => menu_origin(
+                | crate::HomeMenu::Folder { .. }
+                | crate::HomeMenu::Category { .. } => menu_origin(
                     snapshot.menu_at,
                     (window.0 * 0.5, window.1 * 0.4),
                     window,
@@ -4323,6 +4312,9 @@ impl DmView {
             crate::HomeMenu::Character { index } => self.character_menu(index, snapshot, cx),
             crate::HomeMenu::Note { index } => self.note_menu(index, snapshot, cx),
             crate::HomeMenu::Folder { row } => self.folder_menu(row, snapshot, cx),
+            crate::HomeMenu::Category { section, index } => {
+                self.category_menu(section, index, snapshot, cx)
+            }
         };
         div()
             .absolute()
@@ -4667,6 +4659,109 @@ impl DmView {
             }
         }
         menu.child(menu_separator())
+            .child(delete)
+            .into_any_element()
+    }
+
+    /// A category header's menu: rename, move and delete.
+    ///
+    /// The menu is the same for Maps and Characters; only the words that
+    /// name the contents differ in the notice a delete writes.
+    fn category_menu(
+        &self,
+        section: crate::CategorySection,
+        index: usize,
+        snapshot: &HomeSnapshot,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let folders = match section {
+            crate::CategorySection::Maps => &snapshot.folders,
+            crate::CategorySection::Characters => &snapshot.character_folders,
+        };
+        let Some(label) = folders.get(index).cloned() else {
+            return div().into_any_element();
+        };
+        let model = self.model.clone();
+        let rename_model = model.clone();
+        let rename = menu_item(
+            ("pw-home-category-menu-rename", index),
+            "icons/pencil.svg",
+            pw_i18n::t("home.categories.menu.rename"),
+            Some(pw_i18n::t("home.categories.menu.rename.tooltip").to_string()),
+            false,
+            cx,
+            move |_, _, cx| {
+                rename_model.update(cx, |model, cx| {
+                    if let Some(home) = model.app.home_mut() {
+                        home.open_category_rename(section, index);
+                    }
+                    cx.notify();
+                });
+            },
+        );
+        let up_model = model.clone();
+        let up = menu_item_enabled(
+            ("pw-home-category-menu-up", index),
+            "icons/chevron-up.svg",
+            pw_i18n::t("home.categories.menu.up"),
+            None,
+            false,
+            index > 0,
+            cx,
+            move |_, _, cx| {
+                up_model.update(cx, |model, cx| {
+                    let _ = model
+                        .app
+                        .home_move_category(section, index, index.saturating_sub(1));
+                    model.app.home_close_menu();
+                    cx.notify();
+                });
+            },
+        );
+        let down_model = model.clone();
+        let down = menu_item_enabled(
+            ("pw-home-category-menu-down", index),
+            "icons/chevron-down.svg",
+            pw_i18n::t("home.categories.menu.down"),
+            None,
+            false,
+            index + 1 < folders.len(),
+            cx,
+            move |_, _, cx| {
+                down_model.update(cx, |model, cx| {
+                    let _ = model.app.home_move_category(section, index, index + 1);
+                    model.app.home_close_menu();
+                    cx.notify();
+                });
+            },
+        );
+        let delete_model = model.clone();
+        let delete_folder = label.clone();
+        let delete = menu_item(
+            ("pw-home-category-menu-delete", index),
+            "icons/trash.svg",
+            pw_i18n::t("home.categories.menu.delete"),
+            Some(pw_i18n::t("home.categories.menu.delete.tooltip").to_string()),
+            true,
+            cx,
+            move |_, _, cx| {
+                let folder = delete_folder.clone();
+                delete_model.update(cx, |model, cx| {
+                    let _ = model.app.home_delete_category_for(section, &folder);
+                    model.app.home_close_menu();
+                    cx.notify();
+                });
+            },
+        );
+        menu_panel(cx)
+            .aria_label(pw_i18n::t_args("home.more_actions", &[("name", &label)]))
+            .max_h(px(260.0))
+            .overflow_y_scrollbar()
+            .child(rename)
+            .child(menu_separator())
+            .child(up)
+            .child(down)
+            .child(menu_separator())
             .child(delete)
             .into_any_element()
     }

@@ -148,71 +148,90 @@ impl HomeState {
         }
     }
 
-    /// The character category folders under `characters/`.
+    /// The character category folders under `characters/`, in display order.
     pub fn character_folders(&self) -> &[String] {
         &self.character_folders
     }
 
     pub fn set_character_categories_editing(&mut self, editing: bool) {
-        self.character_categories_editing = editing;
-        if !editing {
-            self.new_character_category_open = false;
-        }
+        self.set_categories_editing(CategorySection::Characters, editing);
     }
 
     pub fn toggle_character_category(&mut self, folder: Option<&str>) {
-        match folder {
-            None => {}
-            Some(folder) => {
-                if let Some(index) = self
-                    .character_collapsed
-                    .iter()
-                    .position(|name| name == folder)
-                {
-                    self.character_collapsed.remove(index);
-                } else {
-                    self.character_collapsed.push(folder.to_string());
-                }
-            }
-        }
+        self.toggle_category(CategorySection::Characters, folder);
     }
 
     pub fn is_character_collapsed(&self, folder: Option<&str>) -> bool {
-        match folder {
-            None => false,
-            Some(folder) => self.character_collapsed.iter().any(|name| name == folder),
-        }
+        self.is_collapsed(CategorySection::Characters, folder)
     }
 
     pub fn set_new_character_category_open(&mut self, open: bool) {
-        self.new_character_category_open = open;
+        self.set_new_category_open(CategorySection::Characters, open);
     }
 
     pub fn create_character_category(&mut self, name: &str) -> Result<(), String> {
-        let store = self
-            .character_store()
+        let campaign = self
+            .opened_campaign()
+            .cloned()
             .ok_or_else(|| pw_i18n::t("home.error.open_campaign").to_string())?;
-        store
+        let store = CharacterStore::from_campaign(&campaign);
+        let created = store
             .create_folder(name)
             .map_err(|error| error.to_string())?;
+        let created_name = created
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let created =
+            categories::append_character_folder(&campaign, &created_name).unwrap_or(created_name);
         self.rebuild_opened(None);
-        self.new_character_category_open = false;
+        self.set_new_character_category_open(false);
+        self.character_categories
+            .collapsed
+            .retain(|folder| folder != &created);
+        self.notice = Some(pw_i18n::t_args(
+            "home.notice.category_created",
+            &[("category", &created)],
+        ));
+        self.notice_action = None;
         Ok(())
     }
 
-    pub fn delete_character_category(&mut self, folder: &str) -> Result<(), String> {
-        let store = self
-            .character_store()
+    pub fn delete_character_category(&mut self, folder: &str) -> Result<usize, String> {
+        let campaign = self
+            .opened_campaign()
+            .cloned()
             .ok_or_else(|| pw_i18n::t("home.error.open_campaign").to_string())?;
+        let store = CharacterStore::from_campaign(&campaign);
         let moved = store
             .delete_folder(folder)
             .map_err(|error| error.to_string())?;
+        let _ = categories::remove_character_folder(&campaign, folder);
+        self.character_categories
+            .collapsed
+            .retain(|name| name != folder);
         self.rebuild_opened(None);
         self.notice = Some(pw_i18n::t_args(
             "home.character.category.deleted",
             &[("count", &moved.to_string())],
         ));
         self.notice_action = None;
+        Ok(moved)
+    }
+
+    /// Move a character category one place earlier or later.
+    pub fn move_character_category(&mut self, from: usize, to: usize) -> Result<(), String> {
+        let campaign = self
+            .opened_campaign()
+            .cloned()
+            .ok_or_else(|| pw_i18n::t("home.error.open_campaign").to_string())?;
+        let folders = self.character_folders.clone();
+        categories::reorder_character(&campaign, &folders, from, to).map_err(|reason| {
+            let message = pw_i18n::t_args("home.error.category", &[("reason", &reason)]);
+            self.error = Some(message.clone());
+            message
+        })?;
+        self.rebuild_opened(None);
         Ok(())
     }
 
@@ -855,16 +874,17 @@ mod tests {
     fn deleting_a_character_placed_on_the_map_keeps_the_token_and_closes_its_sheet() {
         let (mut app, _temp) = home_with_character("delete-placed-token");
         open(&mut app);
-        let character = app.home().unwrap().characters()[0].character.id;
-        let token_id = app.home_place_character_token().unwrap();
-        assert_eq!(
-            app.document
-                .tokens
-                .iter()
-                .find(|token| token.id == token_id)
-                .and_then(|token| token.character),
-            Some(character)
+        let sheet = app.home().unwrap().characters()[0].character.clone();
+        let character = sheet.id;
+        // A map's Characters panel places the token; this test starts from a
+        // token already on the map, as that panel would leave it.
+        let token = sheet.token_at(
+            Uuid::new_v4(),
+            pw_core::Point::new(16.0, 16.0),
+            pw_core::token::TokenSize::ONE,
         );
+        let token_id = token.id;
+        app.document.tokens.push(token);
         {
             let home = app.home_mut().unwrap();
             assert!(home.open_delete_character_confirm(0));
@@ -881,7 +901,6 @@ mod tests {
             .find(|candidate| candidate.id == token_id)
             .expect("the placed token stays on the map");
         assert_eq!(kept.character, Some(character));
-        assert!(app.home_place_character_token().is_err());
     }
 
     #[test]
@@ -1061,43 +1080,6 @@ mod tests {
         let home = app.home_mut().unwrap();
         assert!(home.character_set_avatar(&missing).is_err());
         assert_eq!(home.character().unwrap().character.avatar(), None);
-    }
-
-    #[test]
-    fn choosing_an_avatar_feeds_the_token_place_on_map_creates() {
-        let (mut app, temp) = home_with_character("avatar-token");
-        open(&mut app);
-        let source = temp.path().join("rowan.png");
-        png_at(&source);
-        {
-            let home = app.home_mut().unwrap();
-            home.character_set_avatar(&source).unwrap();
-        }
-        let id = app.home_place_character_token().unwrap();
-        let token = app
-            .document
-            .tokens
-            .iter()
-            .find(|token| token.id == id)
-            .expect("the token was placed");
-        assert!(token.image.is_some(), "the token draws the avatar");
-    }
-
-    #[test]
-    fn placing_a_character_token_links_the_id_name_and_avatar() {
-        let (mut app, _temp) = home_with_character("token");
-        open(&mut app);
-        let id = app.home_place_character_token().unwrap();
-        let token = app
-            .document
-            .tokens
-            .iter()
-            .find(|token| token.id == id)
-            .expect("the token was placed");
-        let character = &app.home().unwrap().character().unwrap().character;
-        assert_eq!(token.character, Some(character.id));
-        assert_eq!(token.label, character.name());
-        assert_eq!(token.image, character.avatar_asset());
     }
 }
 

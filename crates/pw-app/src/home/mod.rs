@@ -161,6 +161,11 @@ pub enum HomeMenu {
     Note { index: usize },
     /// One note folder's menu: the row it is drawn on.
     Folder { row: usize },
+    /// One category header's menu, by its place in the section's order.
+    Category {
+        section: CategorySection,
+        index: usize,
+    },
 }
 
 /// What the start screen is asking the DM to confirm.
@@ -328,6 +333,8 @@ pub enum RenameTarget {
     Map,
     /// A note folder, named by its row in the tree.
     Folder,
+    /// A category folder of the Maps or Characters tab.
+    Category,
 }
 
 /// The inline rename form for a character, a note or a note folder.
@@ -336,13 +343,97 @@ pub struct ItemRename {
     pub target: RenameTarget,
     /// The item's place in `characters()`, `notes()` or the tree's rows.
     pub index: usize,
-    /// Its path under `notes/`, for a note or a folder.
+    /// Its path under `notes/`, for a note or a folder, or its name for a
+    /// category.
     pub relative_path: String,
     /// The map file, for a map.
     pub path: Option<PathBuf>,
+    /// Which tab's categories a category rename acts on.
+    pub section: Option<CategorySection>,
     /// What the DM has typed.
     pub name: String,
     pub error: Option<String>,
+}
+
+/// Which collection's categories a shared control acts on.
+///
+/// The Maps and Characters tabs group their cards and rows under real folders
+/// with the same rules: a header folds, a drag reorders, the menu renames,
+/// moves and deletes, and deleting a category moves its contents up. The one
+/// enum keeps the two sections from growing two versions of that rule.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum CategorySection {
+    /// A folder directly under the campaign's `maps/`.
+    #[default]
+    Maps,
+    /// A folder directly under the campaign's `characters/`.
+    Characters,
+}
+
+impl CategorySection {
+    /// Which collection the section's cards are in.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Maps => pw_i18n::t("home.section.maps"),
+            Self::Characters => pw_i18n::t("home.section.characters"),
+        }
+    }
+}
+
+/// One section's category view: the state the header, the drag and the menu
+/// share.
+///
+/// A category is a folder on disk; this is only how the tab shows it. The
+/// state is kept per section so switching tabs never folds one collection's
+/// groups because the other was left folded.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CategoryView {
+    /// Whether edit mode is on: drag grips, delete controls and the
+    /// new-category form.
+    pub editing: bool,
+    /// Whether the top-level group is folded away.
+    pub all_collapsed: bool,
+    /// The category folders folded away, by name.
+    pub collapsed: Vec<String>,
+    /// Whether the inline new-category field is showing.
+    pub new_open: bool,
+}
+
+impl CategoryView {
+    /// Turn category editing on or off. Off closes the new-category field.
+    pub fn set_editing(&mut self, editing: bool) {
+        self.editing = editing;
+        if !editing {
+            self.new_open = false;
+        }
+    }
+
+    /// Fold or unfold one category, or the top-level group.
+    pub fn toggle(&mut self, folder: Option<&str>) {
+        match folder {
+            None => self.all_collapsed = !self.all_collapsed,
+            Some(folder) => {
+                if let Some(index) = self.collapsed.iter().position(|name| name == folder) {
+                    self.collapsed.remove(index);
+                } else {
+                    self.collapsed.push(folder.to_string());
+                }
+            }
+        }
+    }
+
+    /// Whether a category is folded away.
+    pub fn is_collapsed(&self, folder: Option<&str>) -> bool {
+        match folder {
+            None => self.all_collapsed,
+            Some(folder) => self.collapsed.iter().any(|name| name == folder),
+        }
+    }
+
+    /// Show or hide the new-category field.
+    pub fn set_new_open(&mut self, open: bool) {
+        self.new_open = open;
+    }
 }
 
 /// The start screen's state.
@@ -369,7 +460,7 @@ pub struct HomeState {
     pub selection: usize,
     /// The open campaign's characters, read once when it opens.
     pub characters: Vec<CharacterEntry>,
-    /// The character category folders under `characters/`, sorted.
+    /// The character category folders under `characters/`, in display order.
     pub character_folders: Vec<String>,
     /// The open campaign's notes, read once when it opens.
     pub notes: Vec<NoteEntry>,
@@ -422,23 +513,12 @@ pub struct HomeState {
     /// How many times the refresh control was pressed. The number keys the
     /// spin animation, so a new press starts a new one.
     pub refresh_count: u64,
-    /// Whether the Maps tab is in category-edit mode: drag handles, delete
-    /// controls and the new-category form are visible.
-    pub categories_editing: bool,
-    /// Whether the top-level "All maps" group is folded away.
-    pub all_maps_collapsed: bool,
-    /// The category folders folded away, by name.
-    pub collapsed_categories: Vec<String>,
-    /// Whether the Characters tab is in category-edit mode.
-    pub character_categories_editing: bool,
-    /// The character category folders folded away, by name.
-    pub character_collapsed: Vec<String>,
-    /// Whether the new character-category field is showing.
-    pub new_character_category_open: bool,
-    /// Whether the new-category field is showing.
-    pub new_category_open: bool,
-    /// The open campaign's category folders, in display order. Read once per
-    /// scan, not once per frame.
+    /// The Maps tab's category view: edit mode, folds and the new field.
+    pub map_categories: CategoryView,
+    /// The Characters tab's category view, with the same rules.
+    pub character_categories: CategoryView,
+    /// The open campaign's map category folders, in display order. Read once
+    /// per scan, not once per frame.
     pub ordered_folders: Vec<String>,
     /// The character open in the document screen, if any.
     pub open_character: Option<OpenCharacter>,
@@ -503,13 +583,8 @@ impl HomeState {
             action: 0,
             next_path_id: 0,
             refresh_count: 0,
-            categories_editing: false,
-            all_maps_collapsed: false,
-            collapsed_categories: Vec::new(),
-            character_categories_editing: false,
-            character_collapsed: Vec::new(),
-            new_character_category_open: false,
-            new_category_open: false,
+            map_categories: CategoryView::default(),
+            character_categories: CategoryView::default(),
             ordered_folders: Vec::new(),
             open_character: None,
             open_note: None,
@@ -648,7 +723,8 @@ impl HomeState {
         let campaign = self.index.campaigns[index].clone();
         let character_scan = CharacterStore::from_campaign(&campaign).scan();
         self.characters = character_scan.characters;
-        self.character_folders = character_scan.folders;
+        self.character_folders =
+            categories::ordered_character_folders(&campaign, &character_scan.folders);
         // The open sheet is one character in this list. A scan that no
         // longer finds it (the file was deleted outside this screen, or the
         // list was rebuilt after the deletion) closes the sheet instead of
@@ -779,15 +855,10 @@ impl HomeState {
         self.reset_category_view();
     }
 
-    /// Fold the Maps tab's category view back to its resting state.
+    /// Fold both tabs' category views back to their resting state.
     fn reset_category_view(&mut self) {
-        self.categories_editing = false;
-        self.all_maps_collapsed = false;
-        self.collapsed_categories.clear();
-        self.new_category_open = false;
-        self.character_categories_editing = false;
-        self.character_collapsed.clear();
-        self.new_character_category_open = false;
+        self.map_categories = CategoryView::default();
+        self.character_categories = CategoryView::default();
     }
 
     /// Which collection the open campaign is showing.
@@ -827,44 +898,49 @@ impl HomeState {
         self.focus
     }
 
-    /// Turn category editing on or off. Turning it off also closes the
-    /// new-category form.
-    pub fn set_categories_editing(&mut self, editing: bool) {
-        self.categories_editing = editing;
-        if !editing {
-            self.new_category_open = false;
+    /// One section's category view.
+    pub fn categories(&self, section: CategorySection) -> &CategoryView {
+        match section {
+            CategorySection::Maps => &self.map_categories,
+            CategorySection::Characters => &self.character_categories,
         }
     }
 
-    /// Fold or unfold one category, or the top-level group.
-    pub fn toggle_category(&mut self, folder: Option<&str>) {
-        match folder {
-            None => self.all_maps_collapsed = !self.all_maps_collapsed,
-            Some(folder) => {
-                if let Some(index) = self
-                    .collapsed_categories
-                    .iter()
-                    .position(|name| name == folder)
-                {
-                    self.collapsed_categories.remove(index);
-                } else {
-                    self.collapsed_categories.push(folder.to_string());
-                }
-            }
+    /// One section's category view, for a change.
+    pub fn categories_mut(&mut self, section: CategorySection) -> &mut CategoryView {
+        match section {
+            CategorySection::Maps => &mut self.map_categories,
+            CategorySection::Characters => &mut self.character_categories,
         }
     }
 
-    /// Whether a category is folded away.
-    pub fn is_collapsed(&self, folder: Option<&str>) -> bool {
-        match folder {
-            None => self.all_maps_collapsed,
-            Some(folder) => self.collapsed_categories.iter().any(|name| name == folder),
-        }
+    /// Turn one section's category editing on or off. Turning it off also
+    /// closes the new-category form.
+    pub fn set_categories_editing(&mut self, section: CategorySection, editing: bool) {
+        self.categories_mut(section).set_editing(editing);
     }
 
-    /// Show or hide the new-category field.
-    pub fn set_new_category_open(&mut self, open: bool) {
-        self.new_category_open = open;
+    /// Fold or unfold one category, or the top-level group, in one section.
+    pub fn toggle_category(&mut self, section: CategorySection, folder: Option<&str>) {
+        self.categories_mut(section).toggle(folder);
+    }
+
+    /// Whether a category is folded away in one section.
+    pub fn is_collapsed(&self, section: CategorySection, folder: Option<&str>) -> bool {
+        self.categories(section).is_collapsed(folder)
+    }
+
+    /// Show or hide one section's new-category field.
+    pub fn set_new_category_open(&mut self, section: CategorySection, open: bool) {
+        self.categories_mut(section).set_new_open(open);
+    }
+
+    /// The category folders of one section, in display order.
+    pub fn category_folders(&self, section: CategorySection) -> &[String] {
+        match section {
+            CategorySection::Maps => &self.ordered_folders,
+            CategorySection::Characters => &self.character_folders,
+        }
     }
 
     /// The open campaign's characters.
@@ -980,6 +1056,36 @@ impl HomeState {
         self.rename = None;
         self.item_rename = None;
         true
+    }
+
+    /// Open one category header's menu, by its place in the section's order.
+    pub fn open_category_menu(
+        &mut self,
+        section: CategorySection,
+        index: usize,
+        at: Option<(f32, f32)>,
+    ) -> bool {
+        if index >= self.category_folders(section).len() {
+            return false;
+        }
+        self.menu = Some(HomeMenu::Category { section, index });
+        self.menu_at = at;
+        self.confirm = None;
+        self.rename = None;
+        self.item_rename = None;
+        true
+    }
+
+    /// The folder a category menu is pointing at, when one is open.
+    pub fn open_category_folder(&self) -> Option<(CategorySection, usize, String)> {
+        match self.menu {
+            Some(HomeMenu::Category { section, index }) => Some((
+                section,
+                index,
+                self.category_folders(section).get(index)?.clone(),
+            )),
+            _ => None,
+        }
     }
 
     /// Dismiss whichever menu is open.
@@ -1180,12 +1286,38 @@ impl HomeState {
                     None,
                 )
             }
+            // A category needs its section, which this call does not carry;
+            // the menu opens it through `open_category_rename`.
+            RenameTarget::Category => return false,
         };
         self.item_rename = Some(ItemRename {
             target,
             index,
             relative_path,
             path,
+            section: None,
+            name,
+            error: None,
+        });
+        self.menu = None;
+        self.menu_at = None;
+        self.confirm = None;
+        self.rename = None;
+        self.error = None;
+        true
+    }
+
+    /// Open the rename form for one category of a section.
+    pub fn open_category_rename(&mut self, section: CategorySection, index: usize) -> bool {
+        let Some(name) = self.category_folders(section).get(index).cloned() else {
+            return false;
+        };
+        self.item_rename = Some(ItemRename {
+            target: RenameTarget::Category,
+            index,
+            relative_path: name.clone(),
+            path: None,
+            section: Some(section),
             name,
             error: None,
         });
@@ -1210,6 +1342,13 @@ impl HomeState {
             RenameTarget::Note => self.rename_note(rename.index, &name),
             RenameTarget::Map => self.rename_map(rename.path.as_deref(), &name),
             RenameTarget::Folder => self.rename_note_folder(&rename.relative_path, &name),
+            RenameTarget::Category => self.rename_category(
+                rename
+                    .section
+                    .ok_or_else(|| pw_i18n::t("home.error.category_rename").to_string())?,
+                &rename.relative_path,
+                &name,
+            ),
         };
         match &result {
             Ok(_) => {
@@ -1304,6 +1443,50 @@ impl HomeState {
             self.selection = index;
         }
         let message = pw_i18n::t_args("home.notice.map_renamed", &[("name", name)]);
+        self.notice = Some(message.clone());
+        self.notice_action = None;
+        self.error = None;
+        Ok(message)
+    }
+
+    /// Rename one category's folder, keeping its place in the order and its
+    /// contents.
+    ///
+    /// A category is a folder: the rename is one `fs::rename` underneath, so
+    /// the maps (or characters) inside move with it. The order preferences
+    /// follow the new name, and a failed write is reported without undoing
+    /// the rename the disk already made.
+    pub fn rename_category(
+        &mut self,
+        section: CategorySection,
+        folder: &str,
+        name: &str,
+    ) -> Result<String, String> {
+        let campaign = self
+            .opened_campaign()
+            .cloned()
+            .ok_or_else(|| pw_i18n::t("home.error.open_campaign").to_string())?;
+        let renamed = match section {
+            CategorySection::Maps => categories::rename_map_folder(&campaign, folder, name),
+            CategorySection::Characters => {
+                categories::rename_character_folder(&campaign, folder, name)
+            }
+        }
+        .map_err(|reason| {
+            let message = pw_i18n::t_args("home.error.category", &[("reason", &reason)]);
+            self.error = Some(message.clone());
+            message
+        })?;
+        if let Some(view) = self
+            .categories_mut(section)
+            .collapsed
+            .iter_mut()
+            .find(|name| *name == folder)
+        {
+            *view = renamed.clone();
+        }
+        self.refresh();
+        let message = pw_i18n::t_args("home.notice.category_renamed", &[("category", &renamed)]);
         self.notice = Some(message.clone());
         self.notice_action = None;
         self.error = None;
@@ -1975,13 +2158,8 @@ mod tests {
             action: 0,
             next_path_id: 0,
             refresh_count: 0,
-            categories_editing: false,
-            all_maps_collapsed: false,
-            collapsed_categories: Vec::new(),
-            character_categories_editing: false,
-            character_collapsed: Vec::new(),
-            new_character_category_open: false,
-            new_category_open: false,
+            map_categories: CategoryView::default(),
+            character_categories: CategoryView::default(),
             ordered_folders: Vec::new(),
             open_character: None,
             open_note: None,
@@ -2011,6 +2189,18 @@ mod tests {
             .unwrap()
             .save(path)
             .unwrap();
+    }
+
+    fn write_character(path: &Path, name: &str) {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).unwrap();
+        }
+        let body = format!(
+            "{{\n  \"format\": 3,\n  \"id\": \"{}\",\n  \"blocks\": [\n    {{ \"id\": \"{}\", \"type\": \"common\", \"data\": {{ \"name\": \"{name}\" }} }}\n  ]\n}}\n",
+            uuid::Uuid::new_v4(),
+            uuid::Uuid::new_v4()
+        );
+        std::fs::write(path, body).unwrap();
     }
 
     struct TempDir(PathBuf);
@@ -2046,6 +2236,122 @@ mod tests {
             crate::Args::parse(std::iter::empty()).unwrap().unwrap(),
             CampaignLibrary::new(vec![root.to_path_buf()], thumbs.to_path_buf()),
         )
+    }
+
+    #[test]
+    fn maps_and_characters_fold_with_one_state_and_keep_it() {
+        let directory = TempDir::new("category-fold");
+        let root = directory.path().join("campaigns");
+        write_image(&root.join("Tomb/maps/Ruins/altar.png"));
+        write_image(&root.join("Tomb/maps/Wilds/forest.png"));
+        write_character(&root.join("Tomb/characters/Ruins/mira.json"), "Mira");
+        write_character(&root.join("Tomb/characters/rowan.json"), "Rowan");
+        let mut app = app_with_library(&root, &directory.path().join("thumbs"));
+        assert!(app.home_open_campaign(0));
+        app.home_set_section(HomeSection::Characters);
+
+        {
+            let home = app.home_mut().unwrap();
+            home.toggle_category(CategorySection::Characters, Some("Ruins"));
+            home.toggle_category(CategorySection::Maps, Some("Wilds"));
+            home.toggle_category(CategorySection::Maps, None);
+            assert!(home.is_collapsed(CategorySection::Characters, Some("Ruins")));
+            assert!(!home.is_collapsed(CategorySection::Characters, None));
+            assert!(home.is_collapsed(CategorySection::Maps, Some("Wilds")));
+            assert!(home.is_collapsed(CategorySection::Maps, None));
+        }
+
+        // Switching tabs and scanning again must not lose a fold: that is
+        // the "remembered state" the two sections share.
+        app.home_set_section(HomeSection::Maps);
+        app.home_set_section(HomeSection::Characters);
+        app.refresh_home();
+        let home = app.home().unwrap();
+        assert!(home.is_collapsed(CategorySection::Characters, Some("Ruins")));
+        assert!(home.is_collapsed(CategorySection::Maps, Some("Wilds")));
+        assert!(
+            !home.is_collapsed(CategorySection::Characters, Some("Wilds")),
+            "one section's fold never folds the other's group"
+        );
+        assert!(!home.is_collapsed(CategorySection::Maps, Some("Ruins")));
+    }
+
+    #[test]
+    fn the_category_menu_renames_moves_and_deletes_in_both_sections() {
+        for section in [CategorySection::Maps, CategorySection::Characters] {
+            let name = match section {
+                CategorySection::Maps => "category-menu-maps",
+                CategorySection::Characters => "category-menu-characters",
+            };
+            let directory = TempDir::new(name);
+            let root = directory.path().join("campaigns");
+            let campaign = root.join("Tomb");
+            write_image(&campaign.join("maps/Caves/altar.png"));
+            write_image(&campaign.join("maps/Ruins/top.png"));
+            write_character(&campaign.join("characters/Caves/mira.json"), "Mira");
+            write_character(&campaign.join("characters/Ruins/vale.json"), "Vale");
+            write_character(&campaign.join("characters/rowan.json"), "Rowan");
+            let mut app = app_with_library(&root, &directory.path().join("thumbs"));
+            assert!(app.home_open_campaign(0));
+            app.home_set_section(match section {
+                CategorySection::Maps => HomeSection::Maps,
+                CategorySection::Characters => HomeSection::Characters,
+            });
+            let folders = app.home().unwrap().category_folders(section).to_vec();
+            assert_eq!(folders, vec!["Caves", "Ruins"]);
+
+            assert!(app.home_open_category_menu_at(section, 0, (400.0, 200.0)));
+            assert_eq!(
+                app.home().unwrap().open_category_folder(),
+                Some((section, 0, "Caves".to_string()))
+            );
+
+            // Rename through the same item form the row menus use.
+            {
+                let home = app.home_mut().unwrap();
+                assert!(home.open_category_rename(section, 0));
+                home.set_item_rename_name("Crypts");
+                home.submit_item_rename().unwrap();
+            }
+            assert_eq!(
+                app.home().unwrap().category_folders(section),
+                &["Crypts".to_string(), "Ruins".to_string()]
+            );
+            assert!(!campaign
+                .join(match section {
+                    CategorySection::Maps => "maps/Caves",
+                    CategorySection::Characters => "characters/Caves",
+                })
+                .exists());
+
+            // Move down, then back up through the same model action.
+            app.home_move_category(section, 0, 1).unwrap();
+            assert_eq!(
+                app.home().unwrap().category_folders(section),
+                &["Ruins".to_string(), "Crypts".to_string()]
+            );
+            app.home_move_category(section, 1, 0).unwrap();
+            assert_eq!(
+                app.home().unwrap().category_folders(section),
+                &["Crypts".to_string(), "Ruins".to_string()]
+            );
+
+            // Delete: its contents move up, the folder goes, nothing is lost.
+            let moved = app.home_delete_category_for(section, "Crypts").unwrap();
+            assert_eq!(moved, 1);
+            assert!(!campaign
+                .join(match section {
+                    CategorySection::Maps => "maps/Crypts",
+                    CategorySection::Characters => "characters/Crypts",
+                })
+                .exists());
+            match section {
+                CategorySection::Maps => assert!(campaign.join("maps/altar.png").is_file()),
+                CategorySection::Characters => {
+                    assert!(campaign.join("characters/mira.json").is_file())
+                }
+            }
+        }
     }
 
     /// The start screen with a library whose deleted campaigns go to a

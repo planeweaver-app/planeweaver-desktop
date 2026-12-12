@@ -20,9 +20,9 @@ use super::panel::*;
 use super::*;
 use crate::gpui_shell::home::modal::modal_frame;
 use crate::gpui_shell::home::panes::{
-    category_tools, map_card, map_category_group, map_category_header, map_meta, menu_item,
+    category_header, category_tools, map_card, map_category_group, map_meta, menu_item,
     menu_item_enabled, menu_origin, menu_panel, menu_separator, section_header, CategoryEdit,
-    CategoryKind, MapCardFace, MapCardView,
+    CategoryHeader, CategoryKind, MapCardFace, MapCardView,
 };
 
 /// One map card in the sheet: the panel body's own width and a preview a
@@ -323,25 +323,29 @@ impl DmView {
                         }
                     })
                 });
-                let header = map_category_header(
-                    match folder {
-                        Some(folder) => format!("pw-library-category-{folder}"),
-                        None => "pw-library-category-all".to_string(),
-                    },
-                    label,
-                    folder,
-                    indices.len(),
-                    folded,
-                    edit,
-                    {
-                        let toggle_model = model.clone();
-                        let toggle_folder = folder.map(str::to_string);
-                        std::rc::Rc::new(move |cx: &mut App| {
-                            toggle_model.update(cx, |model, cx| {
-                                model.app.library_toggle_category(toggle_folder.as_deref());
-                                cx.notify();
-                            });
-                        })
+                let header = category_header(
+                    CategoryHeader {
+                        kind: CategoryKind::Maps,
+                        id: match folder {
+                            Some(folder) => format!("pw-library-category-{folder}"),
+                            None => "pw-library-category-all".to_string(),
+                        },
+                        folder,
+                        label: &label,
+                        count: indices.len(),
+                        collapsed: folded,
+                        edit,
+                        menu: None,
+                        on_toggle: {
+                            let toggle_model = model.clone();
+                            let toggle_folder = folder.map(str::to_string);
+                            std::rc::Rc::new(move |cx: &mut App| {
+                                toggle_model.update(cx, |model, cx| {
+                                    model.app.library_toggle_category(toggle_folder.as_deref());
+                                    cx.notify();
+                                });
+                            })
+                        },
                     },
                     cx,
                 );

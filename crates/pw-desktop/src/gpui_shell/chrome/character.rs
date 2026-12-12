@@ -297,25 +297,6 @@ impl DmView {
             .label(pw_i18n::t("character.share.button"))
             .tooltip(pw_i18n::t("character.share.later"))
             .accessibility_label(pw_i18n::t("character.share.later"));
-        let place_model = self.model.clone();
-        let place = Button::new("pw-character-place")
-            .primary()
-            .h(px(CHARACTER_CONTROL))
-            .icon(
-                Icon::default()
-                    .path("icons/map-pin.svg")
-                    .w(px(14.0))
-                    .h(px(14.0)),
-            )
-            .label(pw_i18n::t("character.place_on_map"))
-            .tooltip(pw_i18n::t("character.place_on_map.tooltip"))
-            .accessibility_label(pw_i18n::t("character.place_on_map"))
-            .on_click(move |_, _, cx| {
-                place_model.update(cx, |model, cx| {
-                    let _ = model.app.home_place_character_token();
-                    cx.notify();
-                });
-            });
         div()
             .h(px(60.0))
             .flex_shrink_0()
@@ -366,8 +347,7 @@ impl DmView {
                     .items_center()
                     .gap(px(10.0))
                     .child(status)
-                    .child(share)
-                    .child(place),
+                    .child(share),
             )
             .into_any_element()
     }

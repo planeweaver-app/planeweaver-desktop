@@ -166,25 +166,37 @@ impl App {
         }
     }
 
-    /// Turn category editing on or off.
-    pub fn home_set_categories_editing(&mut self, editing: bool) {
+    /// Turn one section's category editing on or off.
+    pub fn home_set_categories_editing(&mut self, section: super::CategorySection, editing: bool) {
         if let Some(home) = self.home.as_mut() {
-            home.set_categories_editing(editing);
+            home.set_categories_editing(section, editing);
         }
     }
 
-    /// Fold or unfold one category, or the top-level group.
-    pub fn home_toggle_category(&mut self, folder: Option<&str>) {
+    /// Fold or unfold one category, or the top-level group, in one section.
+    pub fn home_toggle_category(&mut self, section: super::CategorySection, folder: Option<&str>) {
         if let Some(home) = self.home.as_mut() {
-            home.toggle_category(folder);
+            home.toggle_category(section, folder);
         }
     }
 
-    /// Show or hide the new-category field.
-    pub fn home_set_new_category_open(&mut self, open: bool) {
+    /// Show or hide one section's new-category field.
+    pub fn home_set_new_category_open(&mut self, section: super::CategorySection, open: bool) {
         if let Some(home) = self.home.as_mut() {
-            home.set_new_category_open(open);
+            home.set_new_category_open(section, open);
         }
+    }
+
+    /// Open one category header's menu, by its place in the section's order.
+    pub fn home_open_category_menu_at(
+        &mut self,
+        section: super::CategorySection,
+        index: usize,
+        at: (f32, f32),
+    ) -> bool {
+        self.home
+            .as_mut()
+            .is_some_and(|home| home.open_category_menu(section, index, Some(at)))
     }
 
     /// Create a category folder in the open campaign and put it last.
@@ -210,9 +222,10 @@ impl App {
             }
         };
         if let Some(home) = self.home.as_mut() {
-            home.set_categories_editing(true);
-            home.set_new_category_open(false);
-            home.collapsed_categories
+            home.set_categories_editing(super::CategorySection::Maps, true);
+            home.set_new_category_open(super::CategorySection::Maps, false);
+            home.map_categories
+                .collapsed
                 .retain(|folder| folder != &created);
             home.notice = Some(pw_i18n::t_args(
                 "home.notice.category_created",
@@ -269,7 +282,7 @@ impl App {
             }
         };
         if let Some(home) = self.home.as_mut() {
-            home.collapsed_categories.retain(|name| name != folder);
+            home.map_categories.collapsed.retain(|name| name != folder);
             home.notice = Some(if moved == 0 {
                 pw_i18n::t_args(
                     "home.notice.category_deleted_empty",
@@ -286,6 +299,50 @@ impl App {
             home.refresh();
         }
         Ok(moved)
+    }
+
+    /// Rename one category, whichever section it belongs to.
+    pub fn home_rename_category(
+        &mut self,
+        section: super::CategorySection,
+        folder: &str,
+        name: &str,
+    ) -> Result<String, String> {
+        match self.home.as_mut() {
+            Some(home) => home.rename_category(section, folder, name),
+            None => Err(pw_i18n::t("home.error.open_campaign").to_string()),
+        }
+    }
+
+    /// Move one category to another place in its section's order.
+    pub fn home_move_category(
+        &mut self,
+        section: super::CategorySection,
+        from: usize,
+        to: usize,
+    ) -> Result<(), String> {
+        match section {
+            super::CategorySection::Maps => self.home_reorder_categories(from, to),
+            super::CategorySection::Characters => match self.home.as_mut() {
+                Some(home) => home.move_character_category(from, to),
+                None => Err(pw_i18n::t("home.error.open_campaign").to_string()),
+            },
+        }
+    }
+
+    /// Delete one category of either section: its contents move up first.
+    pub fn home_delete_category_for(
+        &mut self,
+        section: super::CategorySection,
+        folder: &str,
+    ) -> Result<usize, String> {
+        match section {
+            super::CategorySection::Maps => self.home_delete_category(folder),
+            super::CategorySection::Characters => match self.home.as_mut() {
+                Some(home) => home.delete_character_category(folder),
+                None => Err(pw_i18n::t("home.error.open_campaign").to_string()),
+            },
+        }
     }
 
     /// Move one map into a category, or back to the top level.
@@ -1899,32 +1956,6 @@ impl App {
         if let Some(home) = self.home.as_mut() {
             home.note_remove_character(character);
         }
-    }
-
-    /// Put the open character on the current map.
-    ///
-    /// The token carries the id, the name and the avatar, and is visible to
-    /// the players only when the DM later says so in the Tokens panel: a
-    /// character is not published by being placed.
-    pub fn home_place_character_token(&mut self) -> Result<uuid::Uuid, String> {
-        let Some(open) = self.home.as_ref().and_then(HomeState::character) else {
-            return Err(pw_i18n::t("character.error.missing").to_string());
-        };
-        let (width, height) = self.document.size();
-        let position = pw_core::Point::new(width / 2.0, height / 2.0);
-        let token = open.character.token_at(
-            uuid::Uuid::new_v4(),
-            position,
-            pw_core::token::TokenSize::ONE,
-        );
-        let id = token.id;
-        self.document.tokens.push(token);
-        let at = pw_core::hlc::Hlc::new(self.next_stamp(), 0, [0; 16]);
-        self.document.touch(at);
-        self.record_token_step(crate::history::TokenStep::Added { ids: vec![id] });
-        self.request_publish();
-        self.schedule_save();
-        Ok(id)
     }
 }
 

@@ -632,15 +632,8 @@ fn the_character_top_bar_holds_both_groups_at_the_minimum_window() {
         40.0,
         0.0,
     );
-    let (place, ..) = row_width(
-        |language| vec![t_for(language, "character.place_on_map").to_string()],
-        12.0,
-        REGULAR,
-        40.0,
-        0.0,
-    );
     let left = 320.0 + back;
-    let right = status + show + place + 20.0;
+    let right = status + show + 20.0;
     assert!(
         left + 12.0 + right <= 960.0,
         "the character top bar needs {:.1} points but the window leaves 960 \
@@ -718,7 +711,6 @@ fn every_fit_case_names_a_real_key() {
         "character.back",
         "character.status.saved",
         "character.share.button",
-        "character.place_on_map",
         "character.block.common",
         "character.block.dnd5e",
         "character.block.notes",

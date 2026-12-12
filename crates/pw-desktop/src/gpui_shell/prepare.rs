@@ -279,20 +279,39 @@ pub(crate) fn prepare_app(args: Args) -> crate::App {
         }
     }
 
-    // Proof hooks for the Maps tab's categories: edit mode, the open
-    // new-category form, and a folded category, so the captures do not
-    // depend on a pointer.
+    // Proof hooks for the active tab's categories: edit mode, the open
+    // new-category form, a folded category and an open header menu, so the
+    // captures do not depend on a pointer. They act on the section the screen
+    // is showing, which is why one set serves both Maps and Characters.
     if start_at_home {
+        let section = app
+            .home()
+            .map(|home| match home.section() {
+                crate::HomeSection::Characters => crate::CategorySection::Characters,
+                _ => crate::CategorySection::Maps,
+            })
+            .unwrap_or(crate::CategorySection::Maps);
         if std::env::var("PLANEWEAVER_GPUI_CATEGORIES_EDIT").is_ok_and(|value| value != "0") {
-            app.home_set_categories_editing(true);
+            app.home_set_categories_editing(section, true);
         }
         if std::env::var("PLANEWEAVER_GPUI_CATEGORIES_NEW").is_ok_and(|value| value != "0") {
-            app.home_set_categories_editing(true);
-            app.home_set_new_category_open(true);
+            app.home_set_categories_editing(section, true);
+            app.home_set_new_category_open(section, true);
         }
         if let Ok(value) = std::env::var("PLANEWEAVER_GPUI_CATEGORIES_COLLAPSED") {
             for name in value.split(',').filter(|name| !name.is_empty()) {
-                app.home_toggle_category(Some(name));
+                let folder = (name != "all").then_some(name);
+                app.home_toggle_category(section, folder);
+            }
+        }
+        if let Ok(folder) = std::env::var("PLANEWEAVER_GPUI_CATEGORY_MENU") {
+            let index = app.home().and_then(|home| {
+                home.category_folders(section)
+                    .iter()
+                    .position(|name| name == &folder)
+            });
+            if let Some(index) = index {
+                app.home_open_category_menu_at(section, index, (640.0, 300.0));
             }
         }
     }
