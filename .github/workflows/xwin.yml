@@ -8,10 +8,10 @@ on:
   workflow_call:
 
 concurrency:
-  # `github.event_name` and `github.job` keep this job out of the caller's
-  # group and out of the Linux job's; a called workflow inherits the caller's
-  # `github.workflow`.
-  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.job }}-${{ github.ref }}
+  # The literal keeps this out of the caller's group and out of the Linux
+  # workflow's: a called workflow inherits the caller's `github.workflow`,
+  # and `github.job` is null at workflow level, so it separates nothing.
+  group: ${{ github.workflow }}-${{ github.event_name }}-xwin-${{ github.ref }}
   cancel-in-progress: false
 
 permissions:

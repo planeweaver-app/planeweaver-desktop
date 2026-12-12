@@ -190,10 +190,9 @@ install -Dm755 packaging/AppRun "$appdir/AppRun"
 # AppDir. The AppRun names it absolutely; nothing about video depends on a
 # system FFmpeg being on PATH.
 "$root/tools/dev/build-ffmpeg.sh"
-decoder_dir="$PLANEWEAVER_BUILD_DIR/vendor/ffmpeg"
-if [[ -z "${PLANEWEAVER_BUILD_DIR:-}" ]]; then
-    decoder_dir="$root/build/vendor/ffmpeg"
-fi
+# `build_dir` above already resolves the environment's value or `$root/build`
+# (`set -u` made reading the variable unguarded a hard error on a CI runner).
+decoder_dir="$build_dir/vendor/ffmpeg"
 install -Dm755 "$decoder_dir/planeweaver-ffmpeg" \
     "$appdir/usr/lib/planeweaver/planeweaver-ffmpeg"
 # Beside the decoder as well as in the documentation directory: the licence

@@ -8,11 +8,12 @@ on:
   workflow_call:
 
 concurrency:
-  # `github.event_name` and `github.job` keep a called run out of the
-  # caller's group and out of its sibling's: a reusable workflow inherits the
-  # caller's `github.workflow`, so the old workflow-only group could have
-  # serialised Linux and Windows (or deadlocked against release.yml).
-  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.job }}-${{ github.ref }}
+  # A called workflow inherits the caller's `github.workflow`, and
+  # `github.job` is null at workflow level, so the group names this workflow
+  # with a literal: the old `${{ github.job }}` evaluated to nothing and both
+  # called workflows shared one group, which serialised Linux and Windows on
+  # the first tagged run (Windows started 6 s after Linux ended).
+  group: ${{ github.workflow }}-${{ github.event_name }}-linux-${{ github.ref }}
   cancel-in-progress: false
 
 permissions:
