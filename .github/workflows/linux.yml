@@ -101,3 +101,7 @@ jobs:
           name: planeweaver-linux-x86_64
           path: target/dist/planeweaver-x86_64.AppImage
           if-no-files-found: error
+          # A rerun is the same release run, and v4 artifacts are immutable: a
+          # name that already exists would fail the build before publish even
+          # starts. Replace this attempt's artifact instead.
+          overwrite: true

@@ -86,3 +86,6 @@ jobs:
           name: planeweaver-windows-x64-static
           path: target/dist/planeweaver-windows-x64-static.zip
           if-no-files-found: error
+          # See linux.yml: a rerun must replace this run's artifact, not fail
+          # on the name v4 already holds.
+          overwrite: true
