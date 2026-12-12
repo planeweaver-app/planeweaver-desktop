@@ -69,6 +69,17 @@ pub(crate) enum ToastAction {
         trashed: std::path::PathBuf,
         original: std::path::PathBuf,
     },
+    /// Put a deleted media item back from the campaign's media trash.
+    RestoreMedia {
+        campaign: std::path::PathBuf,
+        id: String,
+    },
+    /// Put a media item back in the folder it came from.
+    MoveMedia {
+        campaign: std::path::PathBuf,
+        relative: String,
+        folder: Option<String>,
+    },
 }
 
 /// One notice waiting to become a toast: its severity, sentence and action.
@@ -147,6 +158,14 @@ impl Model {
     ) {
         if !self.toasts.push(severity, message, action) {
             return;
+        }
+        // A proof picture cannot wait out the success's six seconds; the hold
+        // keeps every toast it is asked to show on screen until the run ends.
+        if std::env::var("PLANEWEAVER_GPUI_TOAST_HOLD").is_ok_and(|value| value != "0") {
+            if let Some(last) = self.toasts.items.last_mut() {
+                last.remaining = Duration::from_secs(3600);
+                last.hovered = true;
+            }
         }
         if !self.toasts.ticking {
             self.toasts.ticking = true;
@@ -238,6 +257,34 @@ impl Model {
             }
             ToastAction::RestoreNote { trashed, original } => {
                 if let Err(error) = self.app.home_restore_note(&trashed, &original) {
+                    self.toast(ToastSeverity::Error, error, None, cx);
+                }
+            }
+            ToastAction::RestoreMedia { campaign, id } => {
+                if self.app.media.campaign.as_deref() != Some(campaign.as_path()) {
+                    self.toast(
+                        ToastSeverity::Error,
+                        pw_i18n::t("media.error.wrong_campaign").to_string(),
+                        None,
+                        cx,
+                    );
+                } else if let Err(error) = self.app.media_restore(&id) {
+                    self.toast(ToastSeverity::Error, error, None, cx);
+                }
+            }
+            ToastAction::MoveMedia {
+                campaign,
+                relative,
+                folder,
+            } => {
+                if self.app.media.campaign.as_deref() != Some(campaign.as_path()) {
+                    self.toast(
+                        ToastSeverity::Error,
+                        pw_i18n::t("media.error.wrong_campaign").to_string(),
+                        None,
+                        cx,
+                    );
+                } else if let Err(error) = self.app.media_move_to(&relative, folder.as_deref()) {
                     self.toast(ToastSeverity::Error, error, None, cx);
                 }
             }
@@ -334,6 +381,15 @@ impl Model {
                 .map(|action| (pw_i18n::t("toast.undo").to_string(), toast_action(action)));
             pending.push((ToastSeverity::Success, message, action));
         }
+        if let Some(message) = self.app.media.notice.take() {
+            let action = self
+                .app
+                .media
+                .notice_action
+                .take()
+                .map(|action| (pw_i18n::t("toast.undo").to_string(), toast_action(action)));
+            pending.push((ToastSeverity::Success, message, action));
+        }
         if let Some(message) = self.app.settings_notice.take() {
             pending.push((ToastSeverity::Success, message, None));
         }
@@ -375,6 +431,16 @@ fn toast_action(action: NoticeAction) -> ToastAction {
         NoticeAction::RestoreNote { trashed, original } => {
             ToastAction::RestoreNote { trashed, original }
         }
+        NoticeAction::RestoreMedia { campaign, id } => ToastAction::RestoreMedia { campaign, id },
+        NoticeAction::MoveMedia {
+            campaign,
+            relative,
+            folder,
+        } => ToastAction::MoveMedia {
+            campaign,
+            relative,
+            folder,
+        },
     }
 }
 
@@ -559,5 +625,31 @@ mod tests {
             stack.items[0].remaining < before,
             "leaving resumes the clock"
         );
+    }
+
+    #[::core::prelude::v1::test]
+    fn a_media_move_and_delete_keep_the_undo_they_need() {
+        let campaign = std::path::PathBuf::from("/tmp/campaign");
+        let moved = toast_action(crate::NoticeAction::MoveMedia {
+            campaign: campaign.clone(),
+            relative: "Chapter 1/keep.png".to_string(),
+            folder: None,
+        });
+        assert!(matches!(
+            moved,
+            ToastAction::MoveMedia {
+                relative,
+                folder: None,
+                ..
+            } if relative == "Chapter 1/keep.png"
+        ));
+        let restored = toast_action(crate::NoticeAction::RestoreMedia {
+            campaign,
+            id: "1789".to_string(),
+        });
+        assert!(matches!(
+            restored,
+            ToastAction::RestoreMedia { id, .. } if id == "1789"
+        ));
     }
 }

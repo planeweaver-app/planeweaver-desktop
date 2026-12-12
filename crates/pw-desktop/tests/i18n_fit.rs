@@ -513,21 +513,17 @@ fn the_notes_sheet_header_holds_the_heading_and_new_note() {
 #[test]
 fn the_media_sheet_header_holds_import_and_new_folder() {
     // 380 point sheet, 16 point inset each side plus the 2 point clearance
-    // for a centred view switch (346); 14 icon + 8 gap + 2*10 padding = 42
-    // per button.
+    // for a centred view switch (346). The layout pair takes 2*28 + 2 gap +
+    // 2*2 padding + 2 border = 64 and an 8 point gap; New folder is the same
+    // shared control in its icon-only form, 30. The import word has the rest.
     row(
         "media sheet header",
-        346.0,
+        346.0 - 64.0 - 8.0 - 30.0 - 8.0,
         12.0,
         REGULAR,
         42.0,
         8.0,
-        |language| {
-            vec![
-                t_for(language, "media.import").to_string(),
-                t_for(language, "home.media.folder.new").to_string(),
-            ]
-        },
+        |language| vec![t_for(language, "media.import").to_string()],
     );
 }
 

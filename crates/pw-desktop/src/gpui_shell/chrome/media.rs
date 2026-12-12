@@ -10,7 +10,7 @@ use super::panel::*;
 use super::*;
 
 use crate::gpui_shell::home::media::MediaSurface;
-use crate::{MediaRow, MediaView};
+use crate::MediaRow;
 use pw_store::media::{MediaEntry, MediaKind};
 
 impl DmView {
@@ -47,8 +47,8 @@ impl DmView {
             crumbs,
             rows,
             selected,
+            view,
             presenting,
-            notice,
             error,
             new_folder,
             moving,
@@ -74,8 +74,8 @@ impl DmView {
                 app.media.breadcrumb(),
                 rows,
                 app.media.selection,
+                app.media.view,
                 app.presenting().cloned(),
-                app.media.notice.clone(),
                 app.media.error.clone(),
                 app.media.new_folder.clone(),
                 app.media.moving.clone(),
@@ -83,6 +83,11 @@ impl DmView {
                 app.media_video_selected(),
             )
         };
+        let handler = crate::gpui_shell::home::media::media_handler(
+            MediaSurface::Sheet,
+            self.model.clone(),
+            self.focus.clone(),
+        );
 
         let mut body = div().flex().flex_col().gap(px(PANEL_SECTION_GAP));
 
@@ -95,14 +100,11 @@ impl DmView {
             ));
         } else {
             // The sheet is the tab's twin from here down: the same section
-            // header, breadcrumb, rows, selection menu, trash and viewer. It
-            // is 380 points wide, so the shared row folds the kind and date
-            // into its second line and the list/grid pair is not drawn.
-            body = body.child(self.media_header(MediaSurface::Sheet, model, MediaView::List, cx));
-            body = body.child(self.media_breadcrumb(MediaSurface::Sheet, &crumbs, cx));
-            if let Some(notice) = &notice {
-                body = body.child(panel_status(StatusTone::Success, notice.clone(), cx));
-            }
+            // header, path row, rows, selection menu, trash and viewer. It is
+            // 380 points wide, so the shared row folds the kind and date into
+            // its second line and the tiles are measured to fit.
+            body = body.child(self.media_header(MediaSurface::Sheet, model, view, cx));
+            body = body.child(self.media_breadcrumb(MediaSurface::Sheet, &crumbs, &handler, cx));
             if let Some(error) = &error {
                 body = body.child(panel_status(StatusTone::Error, error.clone(), cx));
             }
@@ -132,17 +134,18 @@ impl DmView {
             }
 
             if rows.is_empty() {
-                body = body.child(self.media_empty(MediaSurface::Sheet, model, cx));
+                body = body.child(self.media_empty(MediaSurface::Sheet, model, view, &handler, cx));
             } else {
                 body = body.child(self.media_list(
                     MediaSurface::Sheet,
                     &rows,
                     selected,
-                    MediaView::List,
+                    view,
+                    &handler,
                     cx,
                 ));
             }
-            if let Some(trash) = self.media_trash(MediaSurface::Sheet, cx) {
+            if let Some(trash) = self.media_trash(MediaSurface::Sheet, &handler, cx) {
                 body = body.child(trash);
             }
         }
@@ -207,6 +210,7 @@ impl DmView {
                             back_model.update(cx, |model, cx| {
                                 model.app.stop_presentation();
                                 model.app.media.notice = None;
+                                model.app.media.notice_action = None;
                                 cx.notify();
                             });
                         })

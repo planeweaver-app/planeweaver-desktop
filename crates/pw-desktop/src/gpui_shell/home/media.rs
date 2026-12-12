@@ -1,36 +1,39 @@
 //! The Media tab: a file manager over the campaign's `media/` folder.
 //!
 //! Folders come first, then the pictures, animations and video. The layout is
-//! rows or preview cards; the breadcrumb walks back up; a drag files an item
+//! rows or preview tiles; the path row walks back up; a drag files an item
 //! into a folder; the right-click menu acts on the row under the pointer.
 //! Add media copies the files the person chooses into the campaign without
 //! moving or overwriting anything (the store's rule), and a still becomes a
 //! lossless WebP on the way in.
 //!
-//! Nothing here scans or writes a file: the state and the rules are
-//! [`crate::MediaState`] and `pw_store::media`; this module draws them.
+//! The path row, New folder, row and tile anatomy, selection, menu, drag to
+//! move, layout switch, empty state and trash are the one file-manager surface
+//! in `file_surface.rs`, shared with the Notes screens. This module is the
+//! media adapter: what an entry is called, which preview it draws, and which
+//! store action a press means. Nothing here scans or writes a file: the state
+//! and the rules are [`crate::MediaState`] and `pw_store::media`.
 
+use super::file_surface::{
+    empty_state, file_breadcrumb, file_grid, file_head, file_list, file_row, file_tile,
+    file_view_toggle, grid_metrics, home_grid_width, new_folder_button, panel_grid_width,
+    trash_section, FileAction, FileActionHandler, FileActions, FileRowView, FileTileView,
+    FILE_GRID_MIN_TILE,
+};
 use super::*;
-
-/// The preview column's width: the 44-point thumbnail plus the room its
-/// head needs. Spanish's "Vista previa" is 65 points at 11 px; English's
-/// "Preview" and Chinese's "预览" fit in the same column on one line.
-const MEDIA_PREVIEW_COLUMN: f32 = 68.0;
 use crate::gpui_shell::home::panes::{
     home_status_line, menu_item, menu_origin, menu_panel, relative_time, HomeSnapshot, HOME_SIDEBAR,
 };
 use crate::{HomeFocus, MediaRow, MediaView, PathTarget};
-
 use pw_store::media::{MediaEntry, MediaKind};
+use std::rc::Rc;
 
-/// The surface that draws the shared media file manager.
+/// Where the shared surface is being drawn.
 ///
-/// The start screen's Media tab and the editor's Media sheet are one list with
-/// one set of actions. The tab is wide and can afford the preview *and* the
-/// kind and changed columns, a column head and the list/grid pair; the sheet is
-/// 380 points wide, so it keeps the same 44 px rows, preview, selection, menu,
-/// trash and viewer, but folds the kind and date into the row's second line and
-/// draws no layout toggle. Everything else is the same code, so the two cannot
+/// The start screen's Media tab and the editor's Media sheet are one library
+/// with one set of actions. The tab is wide and can afford the kind and
+/// changed columns; the sheet is 380 points wide, so it folds them into the
+/// row's second line. Everything else is the same code, so the two cannot
 /// drift apart.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum MediaSurface {
@@ -49,27 +52,28 @@ impl MediaSurface {
         }
     }
 
-    fn list_id(self) -> &'static str {
-        match self {
-            Self::Tab => "pw-home-media-list",
-            Self::Sheet => "pw-media-panel-list",
-        }
-    }
-
     /// Whether the surface has room for the kind and changed columns. The
     /// sheet folds both into the row's second line instead.
     fn has_columns(self) -> bool {
         matches!(self, Self::Tab)
     }
 
-    /// Whether the surface offers the list/grid pair. The 380-point sheet has
-    /// no room for a 180-point card, so it is always a list.
+    /// Whether the surface can draw the shared layout pair. Both can: the
+    /// 380-point sheet is why the tile width is measured rather than fixed.
     fn has_views(self) -> bool {
-        matches!(self, Self::Tab)
+        true
+    }
+
+    /// The content width a grid has on this surface.
+    fn grid_width(self, logical_width: f32) -> f32 {
+        match self {
+            Self::Tab => home_grid_width(logical_width),
+            Self::Sheet => panel_grid_width(),
+        }
     }
 }
 
-/// A folder name or item name's first letters, for a card without a picture.
+/// A folder name or item name's first letters, for a tile without a picture.
 fn media_initials(name: &str) -> String {
     let mut letters = name
         .split_whitespace()
@@ -97,6 +101,85 @@ fn media_kind_icon(kind: MediaKind) -> &'static str {
     }
 }
 
+/// The adapter's one press handler for the media library.
+pub(crate) fn media_handler(
+    surface: MediaSurface,
+    model: Entity<Model>,
+    focus: FocusHandle,
+) -> FileActionHandler {
+    Rc::new(move |action, window, cx| match action {
+        FileAction::Back => {
+            model.update(cx, |model, cx| {
+                model.app.media_go_up();
+                cx.notify();
+            });
+        }
+        FileAction::Navigate(folder) => {
+            model.update(cx, |model, cx| {
+                model.app.media_go_to(folder.as_deref());
+                cx.notify();
+            });
+        }
+        FileAction::Activate { index, double } => {
+            model.update(cx, |model, cx| {
+                model.app.media_select(index);
+                if surface == MediaSurface::Tab {
+                    model.app.home_set_focus(HomeFocus::Cards);
+                }
+                match model.app.media.rows.get(index).cloned() {
+                    Some(MediaRow::Folder { name, .. }) => {
+                        model.app.media_enter_folder(&name);
+                    }
+                    Some(MediaRow::Item { relative, .. }) if double => {
+                        let _ = model.app.media_open_viewer(&relative);
+                    }
+                    _ => {}
+                }
+                cx.notify();
+            });
+        }
+        FileAction::Menu { index, at } => {
+            let at = at.unwrap_or((0.0, 0.0));
+            model.update(cx, |model, cx| {
+                model.app.media_open_menu_at(index, at);
+                if surface == MediaSurface::Tab {
+                    model.app.home_set_focus(HomeFocus::Cards);
+                }
+                cx.notify();
+            });
+        }
+        FileAction::Move { index } => {
+            model.update(cx, |model, cx| {
+                if let Some(MediaRow::Item { relative, .. }) =
+                    model.app.media.rows.get(index).cloned()
+                {
+                    model.app.media_begin_move(&relative);
+                }
+                cx.notify();
+            });
+        }
+        FileAction::NewFolder => {
+            model.update(cx, |model, cx| {
+                model.app.media_open_new_folder();
+                cx.notify();
+            });
+        }
+        FileAction::ToggleView => {
+            model.update(cx, |model, cx| {
+                model.app.media_toggle_view();
+                cx.notify();
+            });
+            window.focus(&focus, cx);
+        }
+        FileAction::RestoreTrash(id) => {
+            model.update(cx, |model, cx| {
+                let _ = model.app.media_restore(&id);
+                cx.notify();
+            });
+        }
+    })
+}
+
 impl DmView {
     /// The open campaign's media, as a file manager.
     pub(crate) fn home_media(
@@ -105,7 +188,7 @@ impl DmView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let model = self.model.clone();
-        let (crumbs, rows, selected, view, notice, error, new_folder, moving, has_campaign) = {
+        let (crumbs, rows, selected, view, error, new_folder, moving, has_campaign) = {
             let model = self.model.read(cx);
             let app = &model.app;
             let rows: Vec<(usize, MediaRow, Option<MediaEntry>)> = app
@@ -126,7 +209,6 @@ impl DmView {
                 rows,
                 app.media.selection,
                 app.media.view,
-                app.media.notice.clone(),
                 app.media.error.clone(),
                 app.media.new_folder.clone(),
                 app.media.moving.clone(),
@@ -136,7 +218,7 @@ impl DmView {
         if !has_campaign {
             return div().into_any_element();
         }
-
+        let handler = media_handler(MediaSurface::Tab, self.model.clone(), self.focus.clone());
         let mut list = div()
             .id("pw-home-media-scroll")
             .flex_1()
@@ -147,10 +229,7 @@ impl DmView {
             .flex_col()
             .gap(px(10.0))
             .child(self.media_header(MediaSurface::Tab, &model, view, cx))
-            .child(self.media_breadcrumb(MediaSurface::Tab, &crumbs, cx));
-        if let Some(notice) = &notice {
-            list = list.child(home_status_line("pw-home-media-notice", notice, true, cx));
-        }
+            .child(self.media_breadcrumb(MediaSurface::Tab, &crumbs, &handler, cx));
         if let Some(error) = &error {
             list = list.child(home_status_line("pw-home-media-error", error, false, cx));
         }
@@ -161,11 +240,12 @@ impl DmView {
             list = list.child(self.home_media_move_field(moving, cx));
         }
         if rows.is_empty() {
-            list = list.child(self.media_empty(MediaSurface::Tab, &model, cx));
+            list = list.child(self.media_empty(MediaSurface::Tab, &model, view, &handler, cx));
         } else {
-            list = list.child(self.media_list(MediaSurface::Tab, &rows, selected, view, cx));
+            list =
+                list.child(self.media_list(MediaSurface::Tab, &rows, selected, view, &handler, cx));
         }
-        if let Some(trash) = self.media_trash(MediaSurface::Tab, cx) {
+        if let Some(trash) = self.media_trash(MediaSurface::Tab, &handler, cx) {
             list = list.child(trash);
         }
         list.into_any_element()
@@ -176,6 +256,7 @@ impl DmView {
     pub(crate) fn media_trash(
         &mut self,
         surface: MediaSurface,
+        handler: &FileActionHandler,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let trash = self.model.read(cx).app.media_trash();
@@ -183,83 +264,26 @@ impl DmView {
             return None;
         }
         let prefix = surface.prefix();
-        let mut rows = div().flex().flex_col().gap(px(2.0));
-        for (index, entry) in trash.into_iter().enumerate() {
-            let restore_model = self.model.clone();
-            let id = entry.id.clone();
-            let name = entry.name.clone();
-            let label = pw_i18n::t_args("library.trash.row", &[("name", &name)]);
-            let restore_label = pw_i18n::t_args("library.restore.label", &[("name", &name)]);
-            rows = rows.child(
-                div()
-                    .id(format!("{prefix}-trash-{index}"))
-                    .min_h(px(36.0))
-                    .flex()
-                    .items_center()
-                    .gap(px(8.0))
-                    .px(px(10.0))
-                    .when(index > 0, |row| {
-                        row.border_t_1().border_color(cx.theme().border)
-                    })
-                    .child(
-                        Icon::default()
-                            .path("icons/trash.svg")
-                            .w(px(14.0))
-                            .h(px(14.0))
-                            .text_color(cx.theme().muted_foreground),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .text_size(px(12.0))
-                            .text_color(cx.theme().foreground)
-                            .child(label),
-                    )
-                    .child(
-                        Button::new(format!("{prefix}-restore-{index}"))
-                            .ghost()
-                            .h(px(28.0))
-                            .label(pw_i18n::t("library.restore"))
-                            .accessibility_label(restore_label)
-                            .on_click(move |_, _, cx| {
-                                let id = id.clone();
-                                restore_model.update(cx, |model, cx| {
-                                    let _ = model.app.media_restore(&id);
-                                    cx.notify();
-                                });
-                            }),
-                    ),
-            );
-        }
-        Some(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(6.0))
-                .child(
-                    div()
-                        .text_size(px(11.0))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(cx.theme().muted_foreground)
-                        .child(pw_i18n::t("library.recently_deleted")),
+        let entries = trash
+            .into_iter()
+            .map(|entry| {
+                (
+                    entry.id,
+                    pw_i18n::t_args("library.trash.row", &[("name", &entry.name)]),
+                    pw_i18n::t_args("library.restore.label", &[("name", &entry.name)]),
                 )
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .rounded(px(10.0))
-                        .border_1()
-                        .border_color(cx.theme().border)
-                        .overflow_hidden()
-                        .child(rows),
-                )
-                .into_any_element(),
-        )
+            })
+            .collect();
+        Some(trash_section(
+            prefix,
+            pw_i18n::t("library.recently_deleted").to_string(),
+            entries,
+            handler,
+            cx,
+        ))
     }
 
-    /// Add media, the layout pair (on the tab) and New folder.
+    /// Add media, the layout pair and New folder.
     pub(crate) fn media_header(
         &self,
         surface: MediaSurface,
@@ -286,177 +310,55 @@ impl DmView {
                     MediaSurface::Tab => model.home_choose_path(PathTarget::ImportMedia, cx),
                     MediaSurface::Sheet => model.open_media_add_dialog(cx),
                 });
-            });
-        let folder_model = model.clone();
-        let new_folder = Button::new(format!("{prefix}-folder-new"))
-            .ghost()
-            .h(px(30.0))
-            .icon(
-                Icon::default()
-                    .path("icons/folder-plus.svg")
-                    .w(px(14.0))
-                    .h(px(14.0)),
-            )
-            .label(pw_i18n::t("home.media.folder.new"))
-            .tooltip(pw_i18n::t("home.media.folder.new.tooltip"))
-            .accessibility_label(pw_i18n::t("home.media.folder.new"))
-            .on_click(move |_, _, cx| {
-                folder_model.update(cx, |model, cx| {
-                    model.app.media_open_new_folder();
-                    cx.notify();
-                });
-            });
-        // The one section header, in the others' order: the primary action,
-        // then the layout pair, then the folder control at the far edge.
-        // Media used to carry New folder beside Add media and the pair on the
-        // far right, so the same three controls sat in two different places
-        // on two tabs. The sheet has no room for the pair, so its header is
-        // the same row without the middle control.
+            })
+            .into_any_element();
+        let handler = media_handler(surface, model.clone(), self.focus.clone());
         crate::gpui_shell::home::panes::section_header(
-            import.into_any_element(),
-            surface
-                .has_views()
-                .then(|| self.media_view_toggle(surface, model, view, cx)),
-            new_folder.into_any_element(),
+            import,
+            surface.has_views().then(|| {
+                file_view_toggle(prefix, view == MediaView::Grid, &handler, &self.focus, cx)
+            }),
+            new_folder_button(prefix, !surface.has_columns(), &handler),
         )
     }
 
-    /// The rows/cards pair.
-    fn media_view_toggle(
-        &self,
-        surface: MediaSurface,
-        model: &Entity<Model>,
-        view: MediaView,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let prefix = surface.prefix();
-        let mut group = div()
-            .id(format!("{prefix}-view"))
-            .flex()
-            .items_center()
-            .gap(px(2.0))
-            .p(px(2.0))
-            .rounded(px(8.0))
-            .bg(cx.theme().popover)
-            .border_1()
-            .border_color(cx.theme().border)
-            .role(gpui_kit::Role::TabList)
-            .aria_label(pw_i18n::t("home.media.view.label"));
-        for (candidate, icon, key) in [
-            (MediaView::List, "icons/list.svg", "home.media.view.list"),
-            (
-                MediaView::Grid,
-                "icons/layout-grid.svg",
-                "home.media.view.grid",
-            ),
-        ] {
-            let selected = view == candidate;
-            let model = model.clone();
-            let focus = self.focus.clone();
-            let label = pw_i18n::t(key);
-            group = group.child(
-                Button::new(format!("{prefix}-view-{key}"))
-                    .ghost()
-                    .w(px(30.0))
-                    .h(px(26.0))
-                    .tab_stop(false)
-                    .selected(selected)
-                    .icon(
-                        Icon::default()
-                            .path(icon)
-                            .w(px(14.0))
-                            .h(px(14.0))
-                            .text_color(if selected {
-                                cx.theme().primary
-                            } else {
-                                cx.theme().muted_foreground
-                            }),
-                    )
-                    .tooltip(label)
-                    .accessibility_label(label)
-                    .on_click(move |_, window, cx| {
-                        cx.stop_propagation();
-                        window.focus(&focus, cx);
-                        model.update(cx, |model, cx| {
-                            model.app.media_toggle_view();
-                            cx.notify();
-                        });
-                    }),
-            );
-        }
-        group.into_any_element()
-    }
-
-    /// The folder path, every segment a way back and the root a drop target.
+    /// The folder path, every segment a way back and the current folder a
+    /// drop target for a dragged item.
     pub(crate) fn media_breadcrumb(
         &self,
         surface: MediaSurface,
         crumbs: &[(String, Option<String>)],
+        handler: &FileActionHandler,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let prefix = surface.prefix();
+        let segments: Vec<String> = crumbs
+            .iter()
+            .skip(1)
+            .map(|(label, _)| label.clone())
+            .collect();
         let drop_model = self.model.clone();
         let drop_border = cx.theme().primary;
-        let mut row = div()
-            .id(format!("{prefix}-crumbs"))
-            .flex()
-            .items_center()
-            .flex_wrap()
-            .gap(px(2.0))
-            .debug_selector(move || format!("{prefix}-breadcrumb"))
-            .drag_over::<crate::gpui_shell::MediaDrag>(move |style, _, _, _| {
-                style.border_color(drop_border)
-            })
-            .on_drop::<crate::gpui_shell::MediaDrag>(move |drag, _, cx| {
-                drop_model.update(cx, |model, cx| {
-                    let _ = model.app.media_move_to(&drag.relative, None);
-                    cx.notify();
-                });
+        let current = self.model.read(cx).app.media.folder.clone();
+        file_breadcrumb(
+            prefix,
+            "icons/images.svg",
+            pw_i18n::t("home.media.root"),
+            &segments,
+            handler,
+            cx,
+        )
+        .drag_over::<crate::gpui_shell::MediaDrag>(move |style, _, _, _| {
+            style.border_color(drop_border)
+        })
+        .on_drop::<crate::gpui_shell::MediaDrag>(move |drag, _, cx| {
+            let folder = current.clone();
+            drop_model.update(cx, |model, cx| {
+                let _ = model.app.media_move_to(&drag.relative, folder.as_deref());
+                cx.notify();
             });
-        for (index, (label, target)) in crumbs.iter().enumerate() {
-            if index > 0 {
-                row = row.child(
-                    Icon::default()
-                        .path("icons/chevron-right.svg")
-                        .w(px(12.0))
-                        .h(px(12.0))
-                        .text_color(cx.theme().muted_foreground),
-                );
-            }
-            let current = index + 1 == crumbs.len();
-            if current {
-                row = row.child(
-                    div()
-                        .px(px(4.0))
-                        .text_size(px(12.0))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(cx.theme().foreground)
-                        .child(label.clone()),
-                );
-            } else {
-                let model = self.model.clone();
-                let target = target.clone();
-                row = row.child(
-                    Button::new(format!("{prefix}-crumb-{index}"))
-                        .ghost()
-                        .h(px(24.0))
-                        .px(px(4.0))
-                        .label(label.clone())
-                        .accessibility_label(pw_i18n::t_args(
-                            "media.breadcrumb.go",
-                            &[("folder", label)],
-                        ))
-                        .on_click(move |_, _, cx| {
-                            let target = target.clone();
-                            model.update(cx, |model, cx| {
-                                model.app.media_go_to(target.as_deref());
-                                cx.notify();
-                            });
-                        }),
-                );
-            }
-        }
-        row.into_any_element()
+        })
+        .into_any_element()
     }
 
     fn home_media_folder_field(&self, _draft: &str, _cx: &mut Context<Self>) -> AnyElement {
@@ -560,67 +462,49 @@ impl DmView {
         &self,
         surface: MediaSurface,
         model: &Entity<Model>,
+        view: MediaView,
+        handler: &FileActionHandler,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let prefix = surface.prefix();
         let import_model = model.clone();
-        div()
-            .id(format!("{prefix}-empty"))
-            .flex()
-            .flex_col()
-            .items_center()
-            .gap(px(8.0))
-            .py(px(28.0))
-            .child(
-                Icon::default()
-                    .path("icons/images.svg")
-                    .w(px(28.0))
-                    .h(px(28.0))
-                    .text_color(cx.theme().muted_foreground),
-            )
-            .child(
-                div()
-                    .text_size(px(13.0))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(cx.theme().foreground)
-                    .child(pw_i18n::t("media.empty.title")),
-            )
-            .child(
-                div()
-                    .text_size(px(11.0))
-                    .text_color(cx.theme().muted_foreground)
-                    .child(pw_i18n::t("media.empty.body")),
-            )
-            .child(
-                Button::new(format!("{prefix}-empty-import"))
-                    .outline()
-                    .h(px(30.0))
-                    .label(pw_i18n::t("media.import"))
-                    .accessibility_label(pw_i18n::t("media.import"))
-                    .on_click(move |_, _, cx| {
-                        import_model.update(cx, |model, cx| match surface {
-                            MediaSurface::Tab => {
-                                model.home_choose_path(PathTarget::ImportMedia, cx)
-                            }
-                            MediaSurface::Sheet => model.open_media_add_dialog(cx),
-                        });
-                    }),
-            )
-            .into_any_element()
+        let action = Button::new(format!("{prefix}-empty-import"))
+            .outline()
+            .h(px(30.0))
+            .label(pw_i18n::t("media.import"))
+            .accessibility_label(pw_i18n::t("media.import"))
+            .on_click(move |_, _, cx| {
+                import_model.update(cx, |model, cx| match surface {
+                    MediaSurface::Tab => model.home_choose_path(PathTarget::ImportMedia, cx),
+                    MediaSurface::Sheet => model.open_media_add_dialog(cx),
+                });
+            })
+            .into_any_element();
+        let _ = view;
+        let _ = handler;
+        empty_state(
+            prefix,
+            "icons/images.svg",
+            pw_i18n::t("media.folder.empty").to_string(),
+            pw_i18n::t("media.folder.empty.body").to_string(),
+            Some(action),
+            cx,
+        )
     }
 
-    /// The rows, or the preview cards on the tab.
+    /// The rows, or the preview tiles on the surface.
     pub(crate) fn media_list(
         &mut self,
         surface: MediaSurface,
         rows: &[(usize, MediaRow, Option<MediaEntry>)],
         selected: usize,
         view: MediaView,
+        handler: &FileActionHandler,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         match view {
-            MediaView::List => self.media_list_rows(surface, rows, selected, cx),
-            MediaView::Grid => self.media_grid(surface, rows, selected, cx),
+            MediaView::List => self.media_list_rows(surface, rows, selected, handler, cx),
+            MediaView::Grid => self.media_grid(surface, rows, selected, handler, cx),
         }
     }
 
@@ -629,83 +513,52 @@ impl DmView {
         surface: MediaSurface,
         rows: &[(usize, MediaRow, Option<MediaEntry>)],
         selected: usize,
+        handler: &FileActionHandler,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let prefix = surface.prefix();
-        let mut list = div()
-            .id(surface.list_id())
-            .role(gpui_kit::Role::List)
-            .aria_label(pw_i18n::t("media.section.items"))
-            .flex()
-            .flex_col()
-            .rounded(px(10.0))
-            .border_1()
-            .border_color(cx.theme().border)
-            .overflow_hidden();
-        if surface.has_columns() {
-            list = list.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.0))
-                    .h(px(30.0))
-                    .px(px(10.0))
-                    .pr(px(8.0))
-                    .border_b_1()
-                    .border_color(cx.theme().border)
-                    .text_size(px(11.0))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(cx.theme().muted_foreground)
-                    .child(
-                        div()
-                            .w(px(MEDIA_PREVIEW_COLUMN))
-                            .child(pw_i18n::t("media.column.preview")),
-                    )
-                    .child(div().flex_1().child(pw_i18n::t("media.column.name")))
-                    .child(div().w(px(96.0)).child(pw_i18n::t("media.column.kind")))
-                    .child(div().w(px(90.0)).child(pw_i18n::t("media.column.date"))),
-            );
-        }
-        let mut rows_element = div()
-            .id(format!("{prefix}-rows"))
-            .debug_selector(move || format!("{prefix}-rows"))
-            .flex()
-            .flex_col()
-            // The card's own bottom corners, given to the rows' viewport:
-            // GPUI's overflow clip is rectangular, so the last row takes the
-            // radius itself. Together they keep a bottom selection inside.
-            .rounded_b(px(10.0))
-            .overflow_hidden();
+        let head = surface.has_columns().then(|| {
+            file_head(
+                FileActions::MENU,
+                true,
+                (
+                    pw_i18n::t("media.column.preview"),
+                    pw_i18n::t("media.column.name"),
+                    pw_i18n::t("media.column.kind"),
+                    pw_i18n::t("media.column.date"),
+                ),
+                cx,
+            )
+        });
+        let mut elements = Vec::new();
         for (index, row, entry) in rows {
-            rows_element = rows_element.child(self.media_row(
+            elements.push(self.media_row(
                 surface,
                 *index,
                 row,
                 entry.as_ref(),
-                (
-                    *index == selected,
-                    crate::gpui_shell::media_row_edge(*index, rows.len()),
-                ),
+                *index == selected,
+                handler,
                 cx,
             ));
         }
-        list = list.child(rows_element);
-        list.into_any_element()
+        file_list(prefix, head, elements, cx)
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn media_row(
         &mut self,
         surface: MediaSurface,
         index: usize,
         row: &MediaRow,
         entry: Option<&MediaEntry>,
-        state: (bool, crate::gpui_shell::MediaRowEdge),
+        selected: bool,
+        handler: &FileActionHandler,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let (selected, edge) = state;
         let prefix = surface.prefix();
         let is_folder = matches!(row, MediaRow::Folder { .. });
-        let (label, meta, date) = match row {
+        let (label, kind, date) = match row {
             MediaRow::Folder { path, .. } => (
                 path.rsplit('/').next().unwrap_or(path).to_string(),
                 pw_i18n::t("media.kind.folder").to_string(),
@@ -760,163 +613,49 @@ impl DmView {
                     .text_color(cx.theme().muted_foreground),
             );
         }
-
-        let click_model = self.model.clone();
-        let menu_model = self.model.clone();
-        let enter_folder = match row {
-            MediaRow::Folder { name, .. } => Some(name.clone()),
-            MediaRow::Item { .. } => None,
+        let detail = if date.is_empty() {
+            kind.clone()
+        } else {
+            format!("{kind} · {date}")
         };
-        let open_relative = match row {
-            MediaRow::Item { relative, .. } => Some(relative.clone()),
-            MediaRow::Folder { .. } => None,
+        let aria_label = match row {
+            MediaRow::Folder { path, .. } => pw_i18n::t_args("media.row.folder", &[("name", path)]),
+            MediaRow::Item { relative, kind } => {
+                let kind_word = media_kind_word(*kind);
+                pw_i18n::t_args(
+                    "media.row.item",
+                    &[
+                        ("name", relative.rsplit('/').next().unwrap_or(relative)),
+                        ("kind", &kind_word),
+                    ],
+                )
+            }
         };
+        let row_element = file_row(
+            prefix,
+            FileRowView {
+                index,
+                label,
+                kind,
+                date,
+                detail,
+                aria_label,
+                lead: lead.into_any_element(),
+                actions: FileActions::MENU,
+            },
+            selected,
+            index == 0,
+            surface.has_columns(),
+            handler,
+            cx,
+        );
         let drop_folder = match row {
             MediaRow::Folder { path, .. } => Some(path.clone()),
             MediaRow::Item { .. } => None,
         };
         let drop_model = self.model.clone();
         let drop_border = cx.theme().primary;
-        let drag = match row {
-            MediaRow::Item { relative, .. } => Some(crate::gpui_shell::MediaDrag {
-                relative: relative.clone(),
-                name: label.clone(),
-            }),
-            MediaRow::Folder { .. } => None,
-        };
-        let mut name_cell = div()
-            .id(format!("{prefix}-name-{index}"))
-            .flex_1()
-            .min_w_0();
-        name_cell = if surface.has_columns() {
-            name_cell
-                .text_size(px(13.0))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(cx.theme().foreground)
-                .truncate()
-                .tooltip(text_tooltip(label.clone()))
-                .child(label)
-        } else {
-            // The sheet folds the tab's Kind and Changed columns into the
-            // row's second line: 380 points cannot hold the two 96/90-point
-            // columns and a name at once.
-            name_cell
-                .flex()
-                .flex_col()
-                .gap(px(1.0))
-                .child(
-                    div()
-                        .id(format!("{prefix}-name-line-{index}"))
-                        .text_size(px(13.0))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(cx.theme().foreground)
-                        .truncate()
-                        .tooltip(text_tooltip(label.clone()))
-                        .child(label),
-                )
-                .child(
-                    div()
-                        .text_size(px(11.0))
-                        .text_color(cx.theme().muted_foreground)
-                        .truncate()
-                        .child(if date.is_empty() {
-                            meta.clone()
-                        } else {
-                            format!("{meta} · {date}")
-                        }),
-                )
-        };
-        let mut row_element = div()
-            .id(format!("{prefix}-row-{index}"))
-            .min_h(px(44.0))
-            .flex()
-            .items_center()
-            .gap(px(8.0))
-            .px(px(10.0))
-            .py(px(4.0))
-            .when(index > 0, |row| {
-                row.border_t_1().border_color(cx.theme().border)
-            })
-            .when(edge.top() && !surface.has_columns(), |row| {
-                // The tab's first row sits under the column head, which
-                // covers the card's top corners; only the sheet's first row
-                // needs to carry them itself.
-                row.rounded_t(px(10.0))
-            })
-            .when(edge.bottom(), |row| row.rounded_b(px(10.0)))
-            .when(selected, |row| row.bg(cx.theme().muted))
-            .when(selected, |row| row.aria_active_descendant())
-            .cursor_pointer()
-            .role(gpui_kit::Role::ListItem)
-            .aria_label(match row {
-                MediaRow::Folder { path, .. } => {
-                    pw_i18n::t_args("media.row.folder", &[("name", path)])
-                }
-                MediaRow::Item { relative, kind } => {
-                    let kind_word = media_kind_word(*kind);
-                    pw_i18n::t_args(
-                        "media.row.item",
-                        &[
-                            ("name", relative.rsplit('/').next().unwrap_or(relative)),
-                            ("kind", &kind_word),
-                        ],
-                    )
-                }
-            })
-            .on_click(move |event, _, cx| {
-                cx.stop_propagation();
-                let double = event.click_count() >= 2;
-                let enter_folder = enter_folder.clone();
-                let open_relative = open_relative.clone();
-                click_model.update(cx, |model, cx| {
-                    model.app.media_select(index);
-                    if surface == MediaSurface::Tab {
-                        model.app.home_set_focus(HomeFocus::Cards);
-                    }
-                    if let Some(name) = enter_folder.as_deref() {
-                        model.app.media_enter_folder(name);
-                    } else if double {
-                        if let Some(relative) = open_relative.as_deref() {
-                            let _ = model.app.media_open_viewer(relative);
-                        }
-                    }
-                    cx.notify();
-                });
-            })
-            .on_mouse_down(MouseButton::Right, move |event, _, cx| {
-                cx.stop_propagation();
-                let at = (event.position.x.as_f32(), event.position.y.as_f32());
-                menu_model.update(cx, |model, cx| {
-                    model.app.media_open_menu_at(index, at);
-                    if surface == MediaSurface::Tab {
-                        model.app.home_set_focus(HomeFocus::Cards);
-                    }
-                    cx.notify();
-                });
-            })
-            .child(
-                div()
-                    .w(px(MEDIA_PREVIEW_COLUMN))
-                    .flex_shrink_0()
-                    .child(lead),
-            )
-            .child(name_cell)
-            .when(surface.has_columns(), |row| {
-                row.child(
-                    div()
-                        .w(px(96.0))
-                        .text_size(px(11.0))
-                        .text_color(cx.theme().muted_foreground)
-                        .child(meta),
-                )
-                .child(
-                    div()
-                        .w(px(90.0))
-                        .text_size(px(11.0))
-                        .text_color(cx.theme().muted_foreground)
-                        .child(date),
-                )
-            });
+        let mut row_element = row_element;
         if let Some(folder) = drop_folder {
             row_element = row_element
                 .drag_over::<crate::gpui_shell::MediaDrag>(move |style, _, _, _| {
@@ -930,6 +669,13 @@ impl DmView {
                     });
                 });
         }
+        let drag = match row {
+            MediaRow::Item { relative, .. } => Some(crate::gpui_shell::MediaDrag {
+                relative: relative.clone(),
+                name: label_for_drag(row),
+            }),
+            MediaRow::Folder { .. } => None,
+        };
         if let Some(drag) = drag {
             row_element = row_element.on_drag(drag, |drag, _, _, cx| {
                 cx.new(|_| crate::gpui_shell::MediaDragPreview {
@@ -945,60 +691,81 @@ impl DmView {
         surface: MediaSurface,
         rows: &[(usize, MediaRow, Option<MediaEntry>)],
         selected: usize,
+        handler: &FileActionHandler,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let mut grid = div()
-            .id(format!("{}-grid", surface.prefix()))
-            .flex()
-            .flex_wrap()
-            .gap(px(12.0));
+        let prefix = surface.prefix();
+        let available = surface.grid_width(self.model.read(cx).last_logical.0);
+        let metrics = grid_metrics(available, FILE_GRID_MIN_TILE);
+        let mut tiles = Vec::new();
         for (index, row, entry) in rows {
-            grid = grid.child(self.media_card(
+            tiles.push(self.media_tile(
                 surface,
                 *index,
                 row,
                 entry.as_ref(),
                 *index == selected,
+                metrics.tile_width,
+                handler,
                 cx,
             ));
         }
-        grid.into_any_element()
+        file_grid(prefix, tiles, metrics.tile_width, metrics.columns, cx)
     }
 
-    fn media_card(
+    #[allow(clippy::too_many_arguments)]
+    fn media_tile(
         &mut self,
         surface: MediaSurface,
         index: usize,
         row: &MediaRow,
         entry: Option<&MediaEntry>,
         selected: bool,
+        width: f32,
+        handler: &FileActionHandler,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let prefix = surface.prefix();
         let is_folder = matches!(row, MediaRow::Folder { .. });
-        let (label, meta) = match row {
+        let (label, kind, date) = match row {
             MediaRow::Folder { path, .. } => (
                 path.rsplit('/').next().unwrap_or(path).to_string(),
                 pw_i18n::t("media.kind.folder").to_string(),
+                String::new(),
             ),
             MediaRow::Item { relative, kind } => (
                 relative.rsplit('/').next().unwrap_or(relative).to_string(),
-                format!(
-                    "{} · {}",
-                    media_kind_word(*kind),
-                    entry
-                        .and_then(|entry| entry.modified)
-                        .map(|when| relative_time(when, std::time::SystemTime::now()))
-                        .unwrap_or_default()
-                ),
+                media_kind_word(*kind),
+                entry
+                    .and_then(|entry| entry.modified)
+                    .map(|when| relative_time(when, std::time::SystemTime::now()))
+                    .unwrap_or_default(),
             ),
+        };
+        let detail = if date.is_empty() {
+            kind.clone()
+        } else {
+            format!("{kind} · {date}")
+        };
+        let aria_label = match row {
+            MediaRow::Folder { path, .. } => pw_i18n::t_args("media.row.folder", &[("name", path)]),
+            MediaRow::Item { relative, kind } => {
+                let kind_word = media_kind_word(*kind);
+                pw_i18n::t_args(
+                    "media.row.item",
+                    &[
+                        ("name", relative.rsplit('/').next().unwrap_or(relative)),
+                        ("kind", &kind_word),
+                    ],
+                )
+            }
         };
         let thumbnail = entry.and_then(|entry| {
             (entry.kind != MediaKind::Video).then(|| self.media_thumb(entry, cx))
         });
-        let mut preview = div()
-            .w(px(180.0))
-            .h(px(104.0))
+        let mut page = div()
+            .w_full()
+            .h_full()
             .rounded(px(6.0))
             .overflow_hidden()
             .bg(cx.theme().muted)
@@ -1006,7 +773,7 @@ impl DmView {
             .items_center()
             .justify_center();
         if is_folder {
-            preview = preview.child(
+            page = page.child(
                 Icon::default()
                     .path("icons/folder.svg")
                     .w(px(30.0))
@@ -1014,14 +781,13 @@ impl DmView {
                     .text_color(cx.theme().muted_foreground),
             );
         } else if let Some(Some(image)) = thumbnail {
-            preview = preview.child(
+            page = page.child(
                 img(ImageSource::Render(image))
-                    .w(px(180.0))
-                    .h(px(104.0))
+                    .size_full()
                     .object_fit(ObjectFit::Cover),
             );
         } else if let Some(entry) = entry {
-            preview = preview.child(
+            page = page.child(
                 div()
                     .flex()
                     .flex_col()
@@ -1042,109 +808,37 @@ impl DmView {
                     ),
             );
         }
-        let click_model = self.model.clone();
-        let menu_model = self.model.clone();
-        let enter_folder = match row {
-            MediaRow::Folder { name, .. } => Some(name.clone()),
-            MediaRow::Item { .. } => None,
-        };
-        let open_relative = match row {
-            MediaRow::Item { relative, .. } => Some(relative.clone()),
-            MediaRow::Folder { .. } => None,
-        };
+        let foot = div()
+            .text_size(px(10.0))
+            .text_color(cx.theme().muted_foreground)
+            .truncate()
+            .child(date.clone())
+            .into_any_element();
+        let tile = file_tile(
+            prefix,
+            FileTileView {
+                index,
+                label,
+                detail,
+                aria_label,
+                lead: page.into_any_element(),
+                foot,
+                actions: FileActions::MENU,
+            },
+            width,
+            selected,
+            handler,
+            cx,
+        );
         let drop_folder = match row {
             MediaRow::Folder { path, .. } => Some(path.clone()),
             MediaRow::Item { .. } => None,
         };
         let drop_model = self.model.clone();
         let drop_border = cx.theme().primary;
-        let drag = match row {
-            MediaRow::Item { relative, .. } => Some(crate::gpui_shell::MediaDrag {
-                relative: relative.clone(),
-                name: label.clone(),
-            }),
-            MediaRow::Folder { .. } => None,
-        };
-        let mut card = div()
-            .id(format!("{prefix}-card-{index}"))
-            .w(px(180.0))
-            .flex()
-            .flex_col()
-            .gap(px(5.0))
-            .p(px(6.0))
-            .rounded(px(10.0))
-            .border_1()
-            .border_color(if selected {
-                cx.theme().primary
-            } else {
-                cx.theme().background
-            })
-            .when(selected, |card| card.bg(cx.theme().muted))
-            .when(selected, |card| card.aria_active_descendant())
-            .cursor_pointer()
-            .role(gpui_kit::Role::ListItem)
-            .aria_label(match row {
-                MediaRow::Folder { path, .. } => {
-                    pw_i18n::t_args("media.row.folder", &[("name", path)])
-                }
-                MediaRow::Item { relative, kind } => {
-                    let kind_word = media_kind_word(*kind);
-                    pw_i18n::t_args(
-                        "media.row.item",
-                        &[
-                            ("name", relative.rsplit('/').next().unwrap_or(relative)),
-                            ("kind", &kind_word),
-                        ],
-                    )
-                }
-            })
-            .on_click(move |event, _, cx| {
-                cx.stop_propagation();
-                let double = event.click_count() >= 2;
-                let enter_folder = enter_folder.clone();
-                let open_relative = open_relative.clone();
-                click_model.update(cx, |model, cx| {
-                    model.app.media_select(index);
-                    model.app.home_set_focus(HomeFocus::Cards);
-                    if let Some(name) = enter_folder.as_deref() {
-                        model.app.media_enter_folder(name);
-                    } else if double {
-                        if let Some(relative) = open_relative.as_deref() {
-                            let _ = model.app.media_open_viewer(relative);
-                        }
-                    }
-                    cx.notify();
-                });
-            })
-            .on_mouse_down(MouseButton::Right, move |event, _, cx| {
-                cx.stop_propagation();
-                let at = (event.position.x.as_f32(), event.position.y.as_f32());
-                menu_model.update(cx, |model, cx| {
-                    model.app.media_open_menu_at(index, at);
-                    model.app.home_set_focus(HomeFocus::Cards);
-                    cx.notify();
-                });
-            })
-            .child(preview)
-            .child(
-                div()
-                    .id(format!("{prefix}-card-name-{index}"))
-                    .text_size(px(12.0))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(cx.theme().foreground)
-                    .truncate()
-                    .tooltip(text_tooltip(label.clone()))
-                    .child(label),
-            )
-            .child(
-                div()
-                    .text_size(px(11.0))
-                    .text_color(cx.theme().muted_foreground)
-                    .truncate()
-                    .child(meta),
-            );
+        let mut tile = tile;
         if let Some(folder) = drop_folder {
-            card = card
+            tile = tile
                 .drag_over::<crate::gpui_shell::MediaDrag>(move |style, _, _, _| {
                     style.border_color(drop_border)
                 })
@@ -1156,14 +850,21 @@ impl DmView {
                     });
                 });
         }
+        let drag = match row {
+            MediaRow::Item { relative, .. } => Some(crate::gpui_shell::MediaDrag {
+                relative: relative.clone(),
+                name: label_for_drag(row),
+            }),
+            MediaRow::Folder { .. } => None,
+        };
         if let Some(drag) = drag {
-            card = card.on_drag(drag, |drag, _, _, cx| {
+            tile = tile.on_drag(drag, |drag, _, _, cx| {
                 cx.new(|_| crate::gpui_shell::MediaDragPreview {
                     name: drag.name.clone(),
                 })
             });
         }
-        card.into_any_element()
+        tile.into_any_element()
     }
 
     /// The right-click menu over a media row.
@@ -1352,5 +1053,27 @@ impl DmView {
                     .child(menu_panel(cx).children(items)),
             )
             .into_any_element()
+    }
+}
+
+/// The name a dragged item's preview shows.
+fn label_for_drag(row: &MediaRow) -> String {
+    match row {
+        MediaRow::Folder { path, .. } => path.rsplit('/').next().unwrap_or(path).to_string(),
+        MediaRow::Item { relative, .. } => {
+            relative.rsplit('/').next().unwrap_or(relative).to_string()
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[::core::prelude::v1::test]
+    fn a_grid_on_the_sheet_fits_its_380_points() {
+        let metrics = grid_metrics(panel_grid_width(), FILE_GRID_MIN_TILE);
+        assert!(metrics.width() <= panel_grid_width());
+        assert!(metrics.columns >= 1);
     }
 }

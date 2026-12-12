@@ -8,7 +8,9 @@
 //! between the list, the tabs and the cards.
 
 use super::note_surface::note_updated;
-use super::note_tree::{note_excerpt, NoteLine, NoteTreeSnapshot, NoteTreeSurface};
+use super::note_tree::{
+    note_excerpt, note_new_folder_button, NoteLine, NoteTreeSnapshot, NoteTreeSurface,
+};
 use super::*;
 use crate::{CampaignForm, HomeFocus, HomeSection, PathRequest, PathTarget};
 use std::path::PathBuf;
@@ -225,14 +227,14 @@ pub(crate) struct HomeSnapshot {
     note_view: NoteView,
     /// The Notes tab's rows: folder headers and notes.
     note_rows: Vec<NoteRow>,
+    /// The folder the Notes tab is showing, relative to `notes/`.
+    note_folder: Option<String>,
     /// The note being moved by the internal path picker.
     note_move: Option<NoteMove>,
     /// The new-folder field's draft.
     note_new_folder: Option<String>,
     /// Why the last folder or move action failed.
     note_folder_error: Option<String>,
-    /// The note folders folded away.
-    collapsed_note_folders: Vec<String>,
     /// The note the list is pointing at.
     note_selection: usize,
     /// Notes the index could not read.
@@ -1141,10 +1143,17 @@ impl DmView {
         let model = self.model.clone();
         model.update(cx, |model, cx| model.launch_home_dialog(cx));
         // The panel sheet lays itself out against this size, and the editor
-        // path is what normally records it. The start screen records its own.
+        // path is what normally records it. The start screen records the
+        // content size, not the viewport: on Wayland the viewport carries
+        // gpui-component's decoration band, and a grid measured against it
+        // would put a column under the panel's edge.
         let viewport = window.viewport_size();
+        let pad = gpui_kit::component::window_paddings(window);
         self.model.update(cx, |model, _| {
-            model.last_logical = (viewport.width.as_f32(), viewport.height.as_f32());
+            model.last_logical = (
+                (viewport.width.as_f32() - pad.left.as_f32() - pad.right.as_f32()).max(1.0),
+                (viewport.height.as_f32() - pad.top.as_f32() - pad.bottom.as_f32()).max(1.0),
+            );
         });
 
         let snapshot = {
@@ -1324,10 +1333,10 @@ impl DmView {
                 character_categories: home.character_categories.clone(),
                 note_view: home.note_view(),
                 note_rows: home.note_rows(),
+                note_folder: home.note_folder().map(str::to_string),
                 note_move: home.note_move.clone(),
                 note_new_folder: home.note_new_folder.clone(),
                 note_folder_error: home.note_folder_error.clone(),
-                collapsed_note_folders: home.collapsed_note_folders.clone(),
                 note_selection: home.note_selection(),
                 note_errors: home
                     .note_index
@@ -3986,9 +3995,6 @@ impl DmView {
 
     /// The open campaign's notes, read from its `notes/` folder.
     fn home_notes(&self, snapshot: &HomeSnapshot, cx: &mut Context<Self>) -> AnyElement {
-        if snapshot.note_rows.is_empty() {
-            return self.home_empty_section(HomeSection::Notes, cx);
-        }
         let new_model = self.model.clone();
         let new_note = Button::new("pw-home-new-note")
             .outline()
@@ -4013,22 +4019,26 @@ impl DmView {
         let header = section_header(
             new_note,
             Some(self.note_tree_view_toggle(snapshot.note_view, NoteTreeSurface::Home, cx)),
-            self.home_category_tools(CategoryKind::Notes, false, cx),
+            note_new_folder_button(
+                NoteTreeSurface::Home,
+                self.model.clone(),
+                false,
+                self.focus.clone(),
+            ),
         );
         // The tab's header stays above the tree; the breadcrumb and the one
         // scroll region belong to the shared component both screens draw.
         let tree = NoteTreeSnapshot {
             surface: NoteTreeSurface::Home,
+            folder: snapshot.note_folder.clone(),
             rows: snapshot.note_rows.clone(),
             notes: snapshot.notes.clone(),
-            collapsed: snapshot.collapsed_note_folders.clone(),
             selection: snapshot.note_selection,
             moving: snapshot.note_move.clone(),
             new_folder: snapshot.note_new_folder.clone(),
             folder_error: snapshot.note_folder_error.clone(),
             errors: snapshot.note_errors,
             view: snapshot.note_view,
-            open: self.model.read(cx).app.note_open(),
             tree_height: None,
         };
         div()

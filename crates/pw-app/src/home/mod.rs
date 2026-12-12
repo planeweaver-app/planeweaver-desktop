@@ -312,6 +312,14 @@ pub enum NoticeAction {
     },
     /// Put a deleted note's file back from the notes trash.
     RestoreNote { trashed: PathBuf, original: PathBuf },
+    /// Put a deleted media item back from the campaign's media trash.
+    RestoreMedia { campaign: PathBuf, id: String },
+    /// Put a media item back in the folder it came from.
+    MoveMedia {
+        campaign: PathBuf,
+        relative: String,
+        folder: Option<String>,
+    },
 }
 
 /// The rename form's draft, opened from one campaign.
@@ -543,6 +551,10 @@ pub struct HomeState {
     pub note_view_path: Option<PathBuf>,
     /// The note folders folded away, by path under `notes/`.
     pub collapsed_note_folders: Vec<String>,
+    /// The folder the Notes tab is showing, relative to `notes/`; `None` is
+    /// the top level. A file manager advances into a folder instead of
+    /// folding it, and this is where it stands.
+    pub note_folder: Option<String>,
     /// The note being moved by the internal path picker, when one is.
     pub note_move: Option<NoteMove>,
     /// The new-folder field's draft, when it is open.
@@ -600,6 +612,7 @@ impl HomeState {
             note_open: note_preferences.open,
             note_view_path: note_path,
             collapsed_note_folders: Vec::new(),
+            note_folder: None,
             note_move: None,
             note_new_folder: None,
             note_folder_error: None,
@@ -746,6 +759,7 @@ impl HomeState {
         let note_index = NoteStore::from_campaign(&campaign).index();
         self.notes = note_index.notes.clone();
         self.note_index = Some(note_index);
+        self.reconcile_note_folder();
         self.clamp_note_selection();
         self.ordered_folders = categories::ordered_folders(&campaign);
     }
@@ -812,6 +826,8 @@ impl HomeState {
         if changed {
             self.section = HomeSection::Maps;
             self.selection = 0;
+            self.note_folder = None;
+            self.note_selection = 0;
             // A copied campaign can reuse a character's id. The sheet still
             // belongs to the campaign that was open when it was opened.
             self.open_character = None;
@@ -853,6 +869,7 @@ impl HomeState {
         self.note_index = None;
         self.note_selection = 0;
         self.collapsed_note_folders.clear();
+        self.note_folder = None;
         self.note_move = None;
         self.note_new_folder = None;
         self.note_folder_error = None;
@@ -2193,6 +2210,7 @@ mod tests {
             note_open: NoteOpen::Single,
             note_view_path: notes_view::notes_view_path(),
             collapsed_note_folders: Vec::new(),
+            note_folder: None,
             note_move: None,
             note_new_folder: None,
             note_folder_error: None,

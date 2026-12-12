@@ -185,6 +185,10 @@ pub struct NotesPanelState {
     pub selection: usize,
     /// Folded folder paths.
     pub collapsed: Vec<String>,
+    /// The folder the tree is showing, relative to `notes/`; `None` is the
+    /// campaign's top level. The folder advances on a click, as a file
+    /// manager's does, and the breadcrumb walks back out.
+    pub folder: Option<String>,
     /// The internal path picker, when it is open.
     pub moving: Option<NoteMove>,
     /// The new-folder field's draft.
@@ -274,6 +278,16 @@ impl NotesPanelState {
     /// Whether a note is attached to the map.
     pub fn has_map_notes(&self) -> bool {
         !self.map_notes.is_empty()
+    }
+
+    /// The folder the tree is showing, as the empty string at the top.
+    pub fn shown_folder(&self) -> String {
+        self.folder.clone().unwrap_or_default()
+    }
+
+    /// The folder the tree is showing.
+    pub fn folder(&self) -> Option<&str> {
+        self.folder.as_deref()
     }
 
     /// The folder the highlighted tree row lives in.
@@ -635,6 +649,13 @@ impl App {
                     Ok(renamed) => {
                         let old_prefix = format!("{}/", rename.relative_path);
                         let new_prefix = format!("{renamed}/");
+                        if let Some(current) = self.notes_panel.folder.clone() {
+                            if current == rename.relative_path {
+                                self.notes_panel.folder = Some(renamed.clone());
+                            } else if let Some(rest) = current.strip_prefix(&old_prefix) {
+                                self.notes_panel.folder = Some(format!("{new_prefix}{rest}"));
+                            }
+                        }
                         self.notes_panel.collapsed = self
                             .notes_panel
                             .collapsed
@@ -677,7 +698,7 @@ impl App {
         let (campaign, store) = self
             .notes_panel_store()
             .ok_or_else(|| pw_i18n::t("notes.panel.error.no_campaign").to_string())?;
-        let folder = self.notes_panel.selected_folder();
+        let folder = self.notes_panel.shown_folder();
         let created = store
             .create_in(
                 (!folder.is_empty()).then_some(folder.as_str()),
@@ -886,8 +907,8 @@ impl App {
         self.notes_panel.selection = next.clamp(0, rows as isize - 1) as usize;
     }
 
-    /// Activate the highlighted row: a folder folds, a note asks the shell
-    /// to open it.
+    /// Activate the highlighted row: a folder advances into it, a note asks
+    /// the shell to open it.
     pub fn notes_panel_activate(&mut self) -> Result<(), String> {
         match self
             .notes_panel
@@ -896,7 +917,7 @@ impl App {
             .cloned()
         {
             Some(NoteRow::Folder { path, .. }) => {
-                self.notes_panel_toggle_folder(&path);
+                self.notes_panel_enter_folder(&path);
                 Ok(())
             }
             Some(NoteRow::Note { index, .. }) => {
@@ -905,6 +926,43 @@ impl App {
             }
             None => Err(pw_i18n::t("notes.panel.error.missing").to_string()),
         }
+    }
+
+    /// Show a folder of the campaign's notes, or the top level for `None`.
+    pub fn notes_panel_go_to(&mut self, folder: Option<&str>) {
+        let Some(folder) = folder else {
+            self.notes_panel.folder = None;
+            self.notes_panel.selection = 0;
+            self.rebuild_notes_panel_rows();
+            return;
+        };
+        if !self
+            .notes_panel
+            .index
+            .folders
+            .iter()
+            .any(|path| path == folder)
+        {
+            return;
+        }
+        self.notes_panel.folder = Some(folder.to_string());
+        self.notes_panel.selection = 0;
+        self.rebuild_notes_panel_rows();
+    }
+
+    /// Advance into one of the current folder's subfolders.
+    pub fn notes_panel_enter_folder(&mut self, folder: &str) {
+        self.notes_panel_go_to(Some(folder));
+    }
+
+    /// Go to the parent folder, or the top level when already there.
+    pub fn notes_panel_go_up(&mut self) {
+        let parent = self.notes_panel.folder.as_deref().and_then(|folder| {
+            folder
+                .rsplit_once('/')
+                .map(|(parent, _)| parent.to_string())
+        });
+        self.notes_panel_go_to(parent.as_deref());
     }
 
     /// Take the note the keyboard asked to open, if any.
@@ -969,7 +1027,7 @@ impl App {
             self.notes_panel.folder_error = Some(message.clone());
             return Err(message);
         }
-        let parent = self.notes_panel.selected_folder();
+        let parent = self.notes_panel.shown_folder();
         let relative = if parent.is_empty() {
             name
         } else {
@@ -1016,6 +1074,13 @@ impl App {
                 self.notes_panel
                     .collapsed
                     .retain(|path| path != folder && !path.starts_with(&format!("{folder}/")));
+                if self.notes_panel.folder.as_deref().is_some_and(|current| {
+                    current == folder || current.starts_with(&format!("{folder}/"))
+                }) {
+                    let parent = crate::home::note::note_folder_parent(folder);
+                    self.notes_panel.folder = (!parent.is_empty()).then(|| parent.to_string());
+                    self.notes_panel.selection = 0;
+                }
                 self.refresh_notes_panel(&store);
                 self.notes_panel.notice = Some(pw_i18n::t_args(
                     "home.note.folder.deleted",
@@ -1191,6 +1256,7 @@ impl App {
             })
             .unwrap_or_default();
         self.notes_panel.index = index;
+        self.reconcile_notes_panel_folder();
         self.rebuild_notes_panel_rows();
     }
 
@@ -1198,12 +1264,49 @@ impl App {
         let rows = crate::home::note::note_rows_for(
             &self.notes_panel.index.notes,
             &self.notes_panel.index.folders,
-            &self.notes_panel.collapsed,
+            self.notes_panel.folder.as_deref(),
         );
         self.notes_panel.rows = rows;
         if self.notes_panel.selection >= self.notes_panel.rows.len() {
             self.notes_panel.selection = self.notes_panel.rows.len().saturating_sub(1);
         }
+    }
+
+    /// Keep the shown folder inside the campaign's notes.
+    fn reconcile_notes_panel_folder(&mut self) {
+        let Some(folder) = self.notes_panel.folder.clone() else {
+            return;
+        };
+        if self
+            .notes_panel
+            .index
+            .folders
+            .iter()
+            .any(|path| path == &folder)
+        {
+            return;
+        }
+        let mut parent = folder
+            .rsplit_once('/')
+            .map(|(parent, _)| parent.to_string());
+        while let Some(candidate) = parent {
+            if self
+                .notes_panel
+                .index
+                .folders
+                .iter()
+                .any(|path| path == &candidate)
+            {
+                self.notes_panel.folder = Some(candidate);
+                self.notes_panel.selection = 0;
+                return;
+            }
+            parent = candidate
+                .rsplit_once('/')
+                .map(|(parent, _)| parent.to_string());
+        }
+        self.notes_panel.folder = None;
+        self.notes_panel.selection = 0;
     }
 }
 
@@ -1327,7 +1430,14 @@ mod tests {
         assert_eq!(loaded.relative_path, created.relative_path);
 
         // The tree's Enter path asks the shell for the same note rather than
-        // opening a second editor here.
+        // opening a second editor here. The new map note sits in the map's
+        // own folder, so the tree advances into it first.
+        let folder = created
+            .relative_path
+            .rsplit_once('/')
+            .map(|(folder, _)| folder.to_string())
+            .unwrap_or_default();
+        app.notes_panel_go_to((!folder.is_empty()).then_some(folder.as_str()));
         app.notes_panel_select_row(
             app.notes_panel
                 .rows
@@ -1352,7 +1462,7 @@ mod tests {
 
         let store = NoteStore::new(&directory);
         let index = store.index();
-        let expected = crate::home::note::note_rows_for(&index.notes, &index.folders, &[]);
+        let expected = crate::home::note::note_rows_for(&index.notes, &index.folders, None);
         assert_eq!(app.notes_panel.rows, expected);
         assert!(matches!(
             app.notes_panel.rows.first(),
@@ -1362,19 +1472,22 @@ mod tests {
         app.notes_panel_move(1);
         app.notes_panel_move(1);
         app.notes_panel_move(1);
-        assert_eq!(app.notes_panel.selection, 2, "the clamp keeps the last row");
-        app.notes_panel_toggle_folder("lore");
+        assert_eq!(app.notes_panel.selection, 1, "the clamp keeps the last row");
+        app.notes_panel_go_to(Some("lore"));
         assert!(app
             .notes_panel
             .rows
             .iter()
-            .all(|row| !matches!(row, NoteRow::Note { index, .. } if app.notes_panel.index.notes[*index].relative_path.starts_with("lore/"))));
+            .all(|row| matches!(row, NoteRow::Note { index, .. } if app.notes_panel.index.notes[*index].relative_path.starts_with("lore/"))));
+        app.notes_panel_go_up();
+        assert_eq!(app.notes_panel.folder, None);
 
         app.notes_panel_move_note_to_folder("Top.md", Some("lore"))
             .unwrap();
         assert!(directory.join("notes/lore/Top.md").is_file());
         assert!(!directory.join("notes/Top.md").exists());
 
+        app.notes_panel_go_to(Some("lore"));
         app.notes_panel_open_folder_field();
         app.notes_panel_set_folder_draft("Maps");
         assert_eq!(app.notes_panel_create_folder().unwrap(), "lore/Maps");
@@ -1431,6 +1544,12 @@ mod tests {
                 .any(|link| link.target == "maps/Keep.png"),
             "the index says the association no longer resolves"
         );
+        let folder = created
+            .relative_path
+            .rsplit_once('/')
+            .map(|(folder, _)| folder.to_string())
+            .unwrap_or_default();
+        app.notes_panel_go_to((!folder.is_empty()).then_some(folder.as_str()));
         assert!(app
             .notes_panel
             .rows

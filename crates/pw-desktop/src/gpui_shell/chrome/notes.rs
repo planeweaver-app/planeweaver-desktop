@@ -28,10 +28,11 @@
 //! the panel staying open.
 
 use super::*;
-use crate::gpui_shell::home::note_tree::{NoteLine, NoteTreeSnapshot, NoteTreeSurface};
+use crate::gpui_shell::home::note_tree::{
+    note_new_folder_button, NoteLine, NoteTreeSnapshot, NoteTreeSurface,
+};
 use crate::gpui_shell::home::panes::{
-    category_tools, menu_item, menu_origin, menu_panel, menu_separator, section_header,
-    CategoryKind,
+    menu_item, menu_origin, menu_panel, menu_separator, section_header,
 };
 use crate::NotesPanelMenu;
 
@@ -76,7 +77,27 @@ impl DmView {
         model: &Entity<Model>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let (has_campaign, map_name, map_notes, notice, error, map_error, state) = {
+        // A click on a note row asks for its window, because the window is the
+        // shell's to open; the request is taken here, before layout, so the
+        // panel never draws a row whose press was ignored.
+        let pending = model.update(cx, |model, _| model.app.notes_panel.pending_open.take());
+        if let Some(index) = pending {
+            let entity = model.clone();
+            model.update(cx, |model, cx| {
+                match model.app.notes_panel_open_row(index) {
+                    Ok((campaign, loaded)) => {
+                        if let Err(error) = super::super::note_window::open_loaded_note_window(
+                            cx, &entity, campaign, loaded,
+                        ) {
+                            model.app.notes_panel.error = Some(error);
+                        }
+                    }
+                    Err(error) => model.app.notes_panel.error = Some(error),
+                }
+                cx.notify();
+            });
+        }
+        let (has_campaign, map_name, map_notes, error, map_error, state) = {
             let model = model.read(cx);
             let app = &model.app;
             let notes: Vec<(usize, NoteLine)> = (0..app.notes_panel.map_note_count())
@@ -93,7 +114,6 @@ impl DmView {
                     .and_then(|path| path.file_name())
                     .map(|name| name.to_string_lossy().into_owned()),
                 notes,
-                app.notes_panel.notice.clone(),
                 app.notes_panel.error.clone(),
                 app.notes_panel
                     .index
@@ -112,9 +132,6 @@ impl DmView {
         // heights, and a gap would push the tree past the sheet's foot.
         let mut body = div().flex().flex_col();
 
-        if let Some(notice) = &notice {
-            body = body.child(panel_status(StatusTone::Success, notice.clone(), cx));
-        }
         if let Some(error) = &error {
             body = body.child(panel_status(StatusTone::Error, error.clone(), cx));
         }
@@ -426,21 +443,13 @@ impl DmView {
                 });
             })
             .into_any_element();
-        let folder_model = model.clone();
-        let folders = category_tools(
-            CategoryKind::Notes,
-            false,
+        let folders = note_new_folder_button(
+            NoteTreeSurface::Panel,
+            model.clone(),
             // The sheet is 380 px wide: the shared control folds its word
             // away and keeps its icon, tooltip and accessible name.
             true,
-            std::rc::Rc::new(|_| {}),
-            std::rc::Rc::new(move |app: &mut App| {
-                folder_model.update(app, |model, cx| {
-                    model.app.notes_panel_open_folder_field();
-                    cx.notify();
-                });
-            }),
-            cx,
+            self.focus.clone(),
         );
         let header = section_header(
             new,
@@ -449,16 +458,15 @@ impl DmView {
         );
         let tree = NoteTreeSnapshot {
             surface: NoteTreeSurface::Panel,
+            folder: state.folder.clone(),
             rows: state.rows.clone(),
             notes: state.index.notes.iter().map(NoteLine::from_entry).collect(),
-            collapsed: state.collapsed.clone(),
             selection: state.selection,
             moving: state.moving.clone(),
             new_folder: state.new_folder.clone(),
             folder_error: state.folder_error.clone(),
             errors: state.index.errors.len(),
             view: state.view,
-            open: self.model.read(cx).app.note_open(),
             tree_height: None,
         };
         div()

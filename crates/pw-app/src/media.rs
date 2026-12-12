@@ -629,8 +629,10 @@ pub struct MediaState {
     pub moving: Option<MediaMove>,
     /// The open right-click menu, when one is.
     pub menu: Option<MediaMenu>,
-    /// The last success, for the panel's status row.
+    /// The last success, for the toast stack.
     pub notice: Option<String>,
+    /// The one action that notice can take back, when there is one.
+    pub notice_action: Option<NoticeAction>,
     /// The last failure, for the panel's status row.
     pub error: Option<String>,
 }
@@ -661,6 +663,7 @@ impl MediaState {
             moving: None,
             menu: None,
             notice: None,
+            notice_action: None,
             error: None,
         }
     }
@@ -892,6 +895,7 @@ impl App {
         self.notes_open = false;
         self.media.error = None;
         self.media.notice = None;
+        self.media.notice_action = None;
         self.media.menu = None;
         self.media.new_folder = None;
         self.media.moving = None;
@@ -1255,6 +1259,10 @@ impl App {
             "media.notice.deleted",
             &[("name", &delete.name)],
         ));
+        self.media.notice_action = Some(crate::NoticeAction::RestoreMedia {
+            campaign: campaign.clone(),
+            id: id.clone(),
+        });
         self.media.error = None;
         Ok(())
     }
@@ -1325,6 +1333,7 @@ impl App {
             .unwrap_or(record.original);
         let message = pw_i18n::t_args("media.notice.restored", &[("name", &name)]);
         self.media.notice = Some(message);
+        self.media.notice_action = None;
         self.media.error = None;
         Ok(())
     }
@@ -1405,6 +1414,7 @@ impl App {
             self.presentation_revision = self.presentation_revision.wrapping_add(1);
         }
         self.media.notice = None;
+        self.media.notice_action = None;
         self.media.error = None;
         Ok(())
     }
@@ -1572,6 +1582,7 @@ impl App {
                     "media.notice.folder_created",
                     &[("folder", &created)],
                 ));
+                self.media.notice_action = None;
                 self.media.error = None;
                 self.media.rescan();
                 Ok(())
@@ -1601,6 +1612,7 @@ impl App {
                         ("count", &report.moved.to_string()),
                     ],
                 ));
+                self.media.notice_action = None;
                 self.media.error = None;
                 self.media.menu = None;
                 if self.media.folder.as_deref() == Some(folder) {
@@ -1623,6 +1635,8 @@ impl App {
         let Some(entry) = self.media.entry(relative).cloned() else {
             return Err(pw_i18n::t("media.error.missing").to_string());
         };
+        let previous_folder = entry.folder.clone();
+        let campaign = self.media.campaign.clone();
         let store = self
             .media
             .store()
@@ -1637,6 +1651,12 @@ impl App {
                         ("folder", folder.unwrap_or(pw_i18n::t("home.media.root"))),
                     ],
                 ));
+                self.media.notice_action =
+                    campaign.map(|campaign| crate::NoticeAction::MoveMedia {
+                        campaign,
+                        relative: entry.relative_path(),
+                        folder: previous_folder,
+                    });
                 self.media.error = None;
                 self.media.rescan();
                 Ok(())
@@ -1682,6 +1702,11 @@ impl App {
         let Some(moving) = self.media.moving.clone() else {
             return Ok(());
         };
+        let previous_folder = self
+            .media
+            .entry(&moving.relative)
+            .and_then(|entry| entry.folder.clone());
+        let campaign = self.media.campaign.clone();
         let store = self
             .media
             .store()
@@ -1699,6 +1724,12 @@ impl App {
                         ("folder", folder.unwrap_or(pw_i18n::t("home.media.root"))),
                     ],
                 ));
+                self.media.notice_action =
+                    campaign.map(|campaign| crate::NoticeAction::MoveMedia {
+                        campaign,
+                        relative: moving.relative.clone(),
+                        folder: previous_folder,
+                    });
                 self.media.error = None;
                 self.media.rescan();
                 Ok(())
@@ -1732,6 +1763,7 @@ impl App {
         self.media.menu = None;
         let message = describe_media_import(&report);
         self.media.notice = Some(message.clone());
+        self.media.notice_action = None;
         self.media.error = None;
         Ok(message)
     }
@@ -2343,9 +2375,40 @@ mod tests {
         assert_eq!(trash.len(), 1, "the delete is recoverable");
         assert_eq!(trash[0].name, "intro.mp4");
         assert!(trash[0].relative.ends_with("intro.mp4"));
+        assert!(matches!(
+            app.media.notice_action,
+            Some(crate::NoticeAction::RestoreMedia { ref id, .. }) if id == &trash[0].id
+        ));
         app.media_restore(&trash[0].id).expect("it comes back");
         assert!(source.exists(), "the file is back where it was");
         assert!(app.media_trash().is_empty());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_move_names_the_folder_it_came_from_for_undo() {
+        let (root, mut app) = campaign_with_media("move-undo");
+        std::fs::create_dir_all(root.join(pw_store::media::MEDIA_DIR).join("Few")).unwrap();
+        app.media.rescan();
+        app.media_move_to("altar.png", Some("Few"))
+            .expect("the item moves");
+        let moved = root.join(pw_store::media::MEDIA_DIR).join("Few/altar.png");
+        assert!(moved.is_file());
+        assert!(matches!(
+            app.media.notice_action,
+            Some(crate::NoticeAction::MoveMedia {
+                folder: None,
+                ref relative,
+                ..
+            }) if relative == "altar.png"
+        ));
+        assert!(
+            app.media
+                .notice
+                .as_deref()
+                .is_some_and(|notice| notice.contains("altar")),
+            "the move reports the item by name"
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 

@@ -26,6 +26,7 @@ use super::*;
 use crate::PathTarget;
 use std::path::PathBuf;
 
+pub(crate) mod file_surface;
 pub(crate) mod media;
 pub(crate) mod modal;
 mod note;

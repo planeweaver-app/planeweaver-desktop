@@ -2,20 +2,25 @@
 //!
 //! The Notes tab and the map's Notes panel are two host screens around one
 //! component: this module owns the breadcrumb, the rows, the folder field,
-//! the internal path picker, folding, dragging and the list/grid choice.
-//! [`NoteTreeSurface`] says which host owns the session, so the tree calls the
-//! tab's actions on the start screen and the panel's in the editor; nothing
-//! else differs.
+//! the internal path picker, dragging and the list/grid choice. The anatomy
+//! itself is [`super::file_surface`], shared with Media; [`NoteTreeSurface`]
+//! says which host owns the session, so the tree calls the tab's actions on
+//! the start screen and the panel's in the editor; nothing else differs.
 //!
-//! Keeping one component is deliberate. A file manager is a set of small
-//! behaviours that only work together — a folder header that folds and is a
-//! drop target, a row that is a drag source and a menu anchor, a path field
-//! that moves the note it names — and a second copy would drift on the first
-//! fix.
+//! A folder advances on a single click, as a file manager's does: the rows
+//! below become that folder's own children and the path row says where the
+//! tree stands. Back, the crumbs and the keyboard's Left/Right walk the same
+//! path. A note keeps the Settings single/double-click rule.
 
+use super::file_surface::{
+    empty_state, file_breadcrumb, file_grid, file_head, file_list, file_row, file_tile,
+    file_view_toggle, grid_metrics, home_grid_width, new_folder_button, panel_grid_width,
+    FileAction, FileActionHandler, FileActions, FileRowView, FileTileView, FILE_GRID_MIN_TILE,
+};
 use super::note_surface::note_updated;
 use super::*;
-use crate::{NoteMove, NoteRow, NoteView};
+use crate::{HomeFocus, NoteMove, NoteRow, NoteView};
+use std::rc::Rc;
 
 /// One note row.
 #[derive(Clone)]
@@ -87,82 +92,31 @@ impl NoteTreeSurface {
     #[cfg(test)]
     pub(crate) const ALL: [Self; 2] = [Self::Home, Self::Panel];
 
-    /// The width the trailing controls reserve after the changed column.
-    ///
-    /// Both hosts draw the same pair, the `…` menu and the move control, so
-    /// every row — a folder's pair as much as a note's — reserves the same
-    /// width and the changed column ends on one line in the head, the folders
-    /// and the notes. A 380 px sheet is wide enough for the two 24 px
-    /// controls; the panel therefore keeps the tab's controls rather than a
-    /// second, narrower row.
-    fn actions_width(self) -> f32 {
-        NOTE_ACTION + ROW_GAP + NOTE_ACTION
+    /// The id prefix this host's controls carry.
+    fn prefix(self) -> &'static str {
+        match self {
+            Self::Home => "pw-note",
+            Self::Panel => "pw-notes-panel",
+        }
     }
-}
-
-/// The changed column, the trailing control slot and the row's gap.
-const NOTE_CHANGED: f32 = 96.0;
-const NOTE_ACTION: f32 = 24.0;
-const ROW_GAP: f32 = 8.0;
-
-/// The 2 px primary rule a selected row carries, in the row's left slot.
-///
-/// The slot is drawn on every row — transparent when the row is not the
-/// selected one — and the row's left padding starts after it, so a click
-/// moves neither the chevron nor the note icon. A rule drawn as a border
-/// instead took the row's own divider colour with it and pulled the row's
-/// contents two pixels right, which is what made a selected row look broken.
-fn note_selection_rule(selected: bool, theme: &Theme) -> AnyElement {
-    div()
-        .debug_selector(|| "pw-note-selection-rule".into())
-        .w(px(2.0))
-        .h_full()
-        .flex_shrink_0()
-        .bg(if selected {
-            theme.primary
-        } else {
-            gpui_kit::transparent_black()
-        })
-        .into_any_element()
 }
 
 /// Everything the tree draws, read once per frame by its host.
 pub(crate) struct NoteTreeSnapshot {
     pub(crate) surface: NoteTreeSurface,
+    /// The folder being shown, relative to `notes/`; `None` is the top.
+    pub(crate) folder: Option<String>,
     pub(crate) rows: Vec<NoteRow>,
     pub(crate) notes: Vec<NoteLine>,
-    pub(crate) collapsed: Vec<String>,
     pub(crate) selection: usize,
     pub(crate) moving: Option<NoteMove>,
     pub(crate) new_folder: Option<String>,
     pub(crate) folder_error: Option<String>,
     pub(crate) errors: usize,
     pub(crate) view: NoteView,
-    /// How many presses a note opens on, from the Notes preferences.
-    pub(crate) open: crate::NoteOpen,
     /// `Some` pins the tree to that height with its own scroll, for a panel
     /// that also has a region above it; `None` lets it fill its column.
     pub(crate) tree_height: Option<f32>,
-}
-
-impl NoteTreeSnapshot {
-    /// The folder the highlighted row lives in, for the breadcrumb.
-    fn folder_of_selection(&self) -> String {
-        match self.rows.get(self.selection) {
-            Some(NoteRow::Folder { path, .. }) => path.clone(),
-            Some(NoteRow::Note { index, .. }) => self
-                .notes
-                .get(*index)
-                .map(|note| {
-                    note.relative_path
-                        .rsplit_once('/')
-                        .map(|(folder, _)| folder.to_string())
-                        .unwrap_or_default()
-                })
-                .unwrap_or_default(),
-            None => String::new(),
-        }
-    }
 }
 
 /// One line under a note's title: its first written line, without the
@@ -217,8 +171,159 @@ pub(crate) fn plain_excerpt(line: &str) -> String {
     out.replace("**", "").replace("__", "")
 }
 
+/// The row at `index`, as this host holds it.
+fn note_row_at(model: &Model, surface: NoteTreeSurface, index: usize) -> Option<NoteRow> {
+    match surface {
+        NoteTreeSurface::Home => model
+            .app
+            .home()
+            .and_then(|home| home.note_rows().get(index).cloned()),
+        NoteTreeSurface::Panel => model.app.notes_panel.rows.get(index).cloned(),
+    }
+}
+
+/// The adapter's press handler for one host.
+fn note_tree_handler(
+    surface: NoteTreeSurface,
+    model: Entity<Model>,
+    focus: FocusHandle,
+) -> FileActionHandler {
+    Rc::new(move |action, window, cx| {
+        match action {
+            FileAction::Back => {
+                model.update(cx, |model, cx| {
+                    match surface {
+                        NoteTreeSurface::Home => {
+                            if let Some(home) = model.app.home_mut() {
+                                home.note_go_up();
+                            }
+                        }
+                        NoteTreeSurface::Panel => model.app.notes_panel_go_up(),
+                    }
+                    cx.notify();
+                });
+            }
+            FileAction::Navigate(folder) => {
+                model.update(cx, |model, cx| {
+                    match surface {
+                        NoteTreeSurface::Home => model.app.home_note_go_to(folder.as_deref()),
+                        NoteTreeSurface::Panel => model.app.notes_panel_go_to(folder.as_deref()),
+                    }
+                    cx.notify();
+                });
+            }
+            FileAction::Activate { index, double } => {
+                model.update(cx, |model, cx| {
+                    match surface {
+                        NoteTreeSurface::Home => {
+                            model.app.home_select_note_row(index);
+                            model.app.home_set_focus(HomeFocus::Cards);
+                            match note_row_at(model, surface, index) {
+                                Some(NoteRow::Folder { path, .. }) => {
+                                    model.app.home_note_enter_folder(&path);
+                                }
+                                Some(NoteRow::Note { index: note, .. }) => {
+                                    let presses = if double { 2 } else { 1 };
+                                    if model.app.note_open().opens_on(presses) {
+                                        let _ = model.app.home_open_note(note);
+                                    }
+                                }
+                                None => {}
+                            }
+                        }
+                        NoteTreeSurface::Panel => {
+                            model.app.notes_panel_select_row(index);
+                            match note_row_at(model, surface, index) {
+                                Some(NoteRow::Folder { path, .. }) => {
+                                    model.app.notes_panel_enter_folder(&path);
+                                }
+                                Some(NoteRow::Note { index: note, .. }) => {
+                                    model.app.notes_panel_select_note(note);
+                                    let presses = if double { 2 } else { 1 };
+                                    if model.app.note_open().opens_on(presses) {
+                                        model.app.notes_panel.pending_open = Some(note);
+                                    }
+                                }
+                                None => {}
+                            }
+                        }
+                    }
+                    cx.notify();
+                });
+            }
+            FileAction::Menu { index, at } => {
+                let at = at.unwrap_or((0.0, 0.0));
+                model.update(cx, |model, cx| {
+                    match (surface, note_row_at(model, surface, index)) {
+                        (NoteTreeSurface::Home, Some(NoteRow::Folder { .. })) => {
+                            model.app.home_open_folder_menu_at(index, at);
+                        }
+                        (NoteTreeSurface::Home, Some(NoteRow::Note { index: note, .. })) => {
+                            model.app.home_open_note_menu_at(note, at);
+                        }
+                        (NoteTreeSurface::Panel, Some(NoteRow::Folder { .. })) => {
+                            model.app.notes_panel_open_folder_menu_at(index, at);
+                        }
+                        (NoteTreeSurface::Panel, Some(NoteRow::Note { index: note, .. })) => {
+                            model.app.notes_panel_open_note_menu_at(note, at);
+                        }
+                        _ => {}
+                    }
+                    cx.notify();
+                });
+            }
+            FileAction::Move { index } => {
+                model.update(cx, |model, cx| {
+                    if let Some(NoteRow::Note { index: note, .. }) =
+                        note_row_at(model, surface, index)
+                    {
+                        match surface {
+                            NoteTreeSurface::Home => {
+                                model.app.home_begin_note_move_for(note);
+                            }
+                            NoteTreeSurface::Panel => {
+                                model.app.notes_panel_begin_move(note);
+                            }
+                        }
+                    }
+                    cx.notify();
+                });
+            }
+            FileAction::NewFolder => {
+                model.update(cx, |model, cx| {
+                    match surface {
+                        NoteTreeSurface::Home => model.app.home_open_note_folder_field(),
+                        NoteTreeSurface::Panel => model.app.notes_panel_open_folder_field(),
+                    }
+                    cx.notify();
+                });
+            }
+            FileAction::ToggleView => {
+                model.update(cx, |model, cx| {
+                    match surface {
+                        NoteTreeSurface::Home => {
+                            if let Some(home) = model.app.home_mut() {
+                                home.set_note_view(home.note_view().toggled());
+                            }
+                        }
+                        NoteTreeSurface::Panel => {
+                            model.app.notes_panel.view = model.app.notes_panel.view.toggled();
+                        }
+                    }
+                    cx.notify();
+                });
+                window.focus(&focus, cx);
+            }
+            FileAction::RestoreTrash(_) => {
+                // The notes campaign keeps deleted notes in its own trash,
+                // not in this list; the media adapter uses this arm.
+            }
+        }
+    })
+}
+
 impl DmView {
-    /// The notes tree: breadcrumb, the open fields, and the list or grid.
+    /// The notes tree: the path row, the open fields, and the list or grid.
     pub(crate) fn note_tree(
         &self,
         snapshot: &NoteTreeSnapshot,
@@ -226,10 +331,12 @@ impl DmView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let surface = snapshot.surface;
+        let prefix = surface.prefix();
+        let handler = note_tree_handler(surface, self.model.clone(), self.focus.clone());
         let mut list = div()
             .id(format!(
                 "{}-scroll-{:?}",
-                snapshot.surface.tree_selector(),
+                surface.tree_selector(),
                 snapshot.surface
             ))
             .debug_selector({
@@ -261,145 +368,78 @@ impl DmView {
                 cx,
             ));
         }
-        let body = match snapshot.view {
-            NoteView::List => self.note_tree_list(snapshot, cx),
-            NoteView::Grid => self.note_tree_grid(snapshot, cx),
+        let body = if snapshot.rows.is_empty() {
+            empty_state(
+                prefix,
+                "icons/notebook-text.svg",
+                pw_i18n::t("home.note.folder.empty").to_string(),
+                pw_i18n::t("home.note.folder.empty.body").to_string(),
+                None,
+                cx,
+            )
+        } else {
+            match snapshot.view {
+                NoteView::List => self.note_tree_list(snapshot, &handler, cx),
+                NoteView::Grid => self.note_tree_grid(snapshot, &handler, cx),
+            }
         };
+        let drop_model = self.model.clone();
+        let drop_border = cx.theme().primary;
+        let drop_folder = snapshot.folder.clone();
+        let breadcrumb = file_breadcrumb(
+            prefix,
+            "icons/notebook-text.svg",
+            pw_i18n::t("home.section.notes"),
+            &folder_segments(snapshot.folder.as_deref()),
+            &handler,
+            cx,
+        )
+        .drag_over::<NoteDrag>(move |style, _, _, _| style.border_color(drop_border))
+        .on_drop::<NoteDrag>(move |drag, _, cx| {
+            let folder = drop_folder.clone();
+            drop_model.update(cx, |model, cx| {
+                match surface {
+                    NoteTreeSurface::Home => {
+                        let _ = model
+                            .app
+                            .home_move_note_to_folder(&drag.relative_path, folder.as_deref());
+                    }
+                    NoteTreeSurface::Panel => {
+                        let _ = model.app.notes_panel_move_note_to_folder(
+                            &drag.relative_path,
+                            folder.as_deref(),
+                        );
+                    }
+                }
+                cx.notify();
+            });
+        });
         div()
             .flex()
             .flex_col()
             .gap(px(10.0))
             .flex_1()
             .min_h_0()
-            .child(self.note_tree_breadcrumb(snapshot, cx))
+            .child(breadcrumb)
             .child(list.child(body))
             .into_any_element()
     }
 
-    /// The path of the highlighted row: `Notes / lore / npcs`.
-    pub(crate) fn note_tree_breadcrumb(
-        &self,
-        snapshot: &NoteTreeSnapshot,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let folder = snapshot.folder_of_selection();
-        let mut trail = div()
-            .id(format!("pw-note-breadcrumb-{:?}", snapshot.surface))
-            .flex()
-            .items_center()
-            .gap(px(5.0))
-            .h(px(26.0))
-            .debug_selector(|| "pw-note-breadcrumb".into())
-            .role(gpui_kit::Role::Navigation)
-            .aria_label(pw_i18n::t("home.note.breadcrumb.label"))
-            .child(
-                Icon::default()
-                    .path("icons/notebook-text.svg")
-                    .w(px(13.0))
-                    .h(px(13.0))
-                    .text_color(cx.theme().muted_foreground),
-            )
-            .child(
-                div()
-                    .text_size(px(11.0))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(cx.theme().foreground)
-                    .child(pw_i18n::t("home.section.notes")),
-            );
-        for segment in folder.split('/').filter(|part| !part.is_empty()) {
-            trail = trail
-                .child(
-                    Icon::default()
-                        .path("icons/chevron-right.svg")
-                        .w(px(11.0))
-                        .h(px(11.0))
-                        .text_color(cx.theme().muted_foreground),
-                )
-                .child(
-                    div()
-                        .text_size(px(11.0))
-                        .text_color(cx.theme().muted_foreground)
-                        .child(segment.to_string()),
-                );
-        }
-        trail.into_any_element()
-    }
-
-    /// The list/grid pair beside the Notes tab's New note control.
+    /// The list/grid pair beside the Notes host's New note control.
     pub(crate) fn note_tree_view_toggle(
         &self,
         view: NoteView,
         surface: NoteTreeSurface,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let mut group = div()
-            .id(format!("pw-note-view-{surface:?}"))
-            .flex()
-            .items_center()
-            .gap(px(2.0))
-            .p(px(2.0))
-            .rounded(px(8.0))
-            .bg(cx.theme().popover)
-            .border_1()
-            .border_color(cx.theme().border)
-            .role(gpui_kit::Role::TabList)
-            .aria_label(pw_i18n::t("home.note.view.label"));
-        for (choice, icon, key) in [
-            (NoteView::List, "icons/list.svg", "home.note.view.list"),
-            (
-                NoteView::Grid,
-                "icons/layout-grid.svg",
-                "home.note.view.grid",
-            ),
-        ] {
-            let selected = view == choice;
-            let model = self.model.clone();
-            let focus = self.focus.clone();
-            let label = pw_i18n::t(key);
-            group = group.child(
-                div()
-                    .id(format!("pw-note-view-{choice:?}-{surface:?}"))
-                    .w(px(28.0))
-                    .h(px(28.0))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(6.0))
-                    .when(selected, |slot| slot.bg(cx.theme().muted))
-                    .cursor_pointer()
-                    .role(gpui_kit::Role::Tab)
-                    .aria_selected(selected)
-                    .aria_label(label)
-                    .on_click(move |_, window, cx| {
-                        model.update(cx, |model, cx| {
-                            match surface {
-                                NoteTreeSurface::Home => {
-                                    if let Some(home) = model.app.home_mut() {
-                                        home.set_note_view(choice);
-                                    }
-                                }
-                                NoteTreeSurface::Panel => {
-                                    model.app.notes_panel.view = choice;
-                                }
-                            }
-                            cx.notify();
-                        });
-                        window.focus(&focus, cx);
-                    })
-                    .child(
-                        Icon::default()
-                            .path(icon)
-                            .w(px(15.0))
-                            .h(px(15.0))
-                            .text_color(if selected {
-                                cx.theme().primary
-                            } else {
-                                cx.theme().muted_foreground
-                            }),
-                    ),
-            );
-        }
-        group.into_any_element()
+        let handler = note_tree_handler(surface, self.model.clone(), self.focus.clone());
+        file_view_toggle(
+            surface.prefix(),
+            view == NoteView::Grid,
+            &handler,
+            &self.focus,
+            cx,
+        )
     }
 
     /// The inline new-folder field: a name, Create and Cancel.
@@ -537,314 +577,155 @@ impl DmView {
         bar.into_any_element()
     }
 
-    /// One folder row: the selection rule, chevron, folder icon, name, count,
-    /// and the `…` menu. It is the file manager's folder line, not a map
-    /// group.
-    ///
-    /// The tab carries the same `…` the notes and the campaign rail carry, so
-    /// a folder's Rename and Delete are in one menu instead of a lone trash
-    /// button beside the name. The map's panel keeps its single trash control:
-    /// its narrow tree has no menu host, and the panel is about reading.
-    fn note_tree_folder_row(
+    /// The notes as one card of rows, folders included, with a column head.
+    fn note_tree_list(
         &self,
-        path: &str,
-        depth: usize,
-        count: usize,
         snapshot: &NoteTreeSnapshot,
+        handler: &FileActionHandler,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let theme = cx.theme().clone();
-        let surface = snapshot.surface;
-        let collapsed = snapshot.collapsed.iter().any(|folder| folder == path);
-        let label = path.rsplit('/').next().unwrap_or(path).to_string();
-        let select_model = self.model.clone();
-        let toggle_path = path.to_string();
-        let menu_model = self.model.clone();
-        let right_model = self.model.clone();
-        let right_path = path.to_string();
-        let drop_folder = Some(path.to_string());
-        let drop_model = self.model.clone();
-        let drop_border = theme.primary;
-        let row_index = snapshot
-            .rows
-            .iter()
-            .position(
-                |row| matches!(row, NoteRow::Folder { path: candidate, .. } if candidate == path),
+        let prefix = snapshot.surface.prefix();
+        let columns = matches!(snapshot.surface, NoteTreeSurface::Home);
+        let head = columns.then(|| {
+            file_head(
+                FileActions::MENU_AND_MOVE,
+                true,
+                (
+                    pw_i18n::t("media.column.preview"),
+                    pw_i18n::t("home.note.column.name"),
+                    pw_i18n::t("media.column.kind"),
+                    pw_i18n::t("home.note.column.changed"),
+                ),
+                cx,
             )
-            .unwrap_or(0);
-        let selected = row_index == snapshot.selection;
-        let mut row = div()
-            .id(format!("pw-note-folder-{surface:?}-{path}"))
-            .h(px(36.0))
+        });
+        let mut rows = Vec::new();
+        for (row_index, row) in snapshot.rows.iter().enumerate() {
+            let selected = row_index == snapshot.selection;
+            match row {
+                NoteRow::Folder { path, count, .. } => {
+                    rows.push(self.note_folder_row(
+                        path, *count, row_index, selected, snapshot, handler, columns, cx,
+                    ));
+                }
+                NoteRow::Note { index, .. } => {
+                    let Some(note) = snapshot.notes.get(*index) else {
+                        continue;
+                    };
+                    rows.push(self.note_row_view(
+                        note, *index, row_index, selected, snapshot, handler, columns, cx,
+                    ));
+                }
+            }
+        }
+        file_list(prefix, head, rows, cx)
+    }
+
+    /// One folder row: the shared anatomy, with the folder's count as its
+    /// changed value and the same `…` the notes and the campaign rail carry.
+    #[allow(clippy::too_many_arguments)]
+    fn note_folder_row(
+        &self,
+        path: &str,
+        count: usize,
+        row_index: usize,
+        selected: bool,
+        snapshot: &NoteTreeSnapshot,
+        handler: &FileActionHandler,
+        columns: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let prefix = snapshot.surface.prefix();
+        let label = path.rsplit('/').next().unwrap_or(path).to_string();
+        let count_text = pw_i18n::tn("home.note.folder.count", count as u64, &[]);
+        let drop_border = cx.theme().primary;
+        let drop_folder = path.to_string();
+        let surface = snapshot.surface;
+        let lead = div()
+            .w(px(44.0))
+            .h(px(32.0))
             .flex_shrink_0()
+            .rounded(px(4.0))
+            .bg(cx.theme().muted)
             .flex()
             .items_center()
-            .gap(px(8.0))
-            .pl(px(depth as f32 * 14.0))
-            .pr(px(8.0))
-            .border_b_1()
-            .border_color(theme.border)
-            .when(selected, |row| row.bg(theme.muted))
-            .when(selected, |row| row.aria_active_descendant())
-            .cursor_pointer()
-            .role(gpui_kit::Role::Button)
-            .aria_label(pw_i18n::t_args(
-                "home.note.folder.toggle",
-                &[("name", &label)],
-            ))
-            .aria_expanded(!collapsed)
-            .on_click(move |_, _, cx| {
-                let path = toggle_path.clone();
-                select_model.update(cx, |model, cx| {
-                    match surface {
-                        NoteTreeSurface::Home => {
-                            model.app.home_select_note_row(row_index);
-                            model.app.home_toggle_note_folder(&path);
-                        }
-                        NoteTreeSurface::Panel => {
-                            model.app.notes_panel_select_row(row_index);
-                            model.app.notes_panel_toggle_folder(&path);
-                        }
-                    }
-                    cx.notify();
-                });
-            });
-        // A right-click on the row is the row's own menu, at the pointer, on
-        // both hosts.
-        row = row.on_mouse_down(MouseButton::Right, move |event, _, cx| {
-            cx.stop_propagation();
-            let at = (event.position.x.as_f32(), event.position.y.as_f32());
-            let path = right_path.clone();
-            right_model.update(cx, |model, cx| {
-                let row = match surface {
-                    NoteTreeSurface::Home => model
-                        .app
-                        .home()
-                        .map(|home| home.note_rows())
-                        .and_then(|rows| {
-                            rows.iter().position(|line| {
-                                matches!(line, crate::NoteRow::Folder { path: candidate, .. } if candidate == &path)
-                            })
-                        }),
-                    NoteTreeSurface::Panel => model
-                        .app
-                        .notes_panel
-                        .rows
-                        .iter()
-                        .position(|line| {
-                            matches!(line, crate::NoteRow::Folder { path: candidate, .. } if candidate == &path)
-                        }),
-                }
-                .unwrap_or(0);
-                match surface {
-                    NoteTreeSurface::Home => {
-                        model.app.home_open_folder_menu_at(row, at);
-                    }
-                    NoteTreeSurface::Panel => {
-                        model.app.notes_panel_open_folder_menu_at(row, at);
-                    }
-                }
-                cx.notify();
-            });
-        });
-        row = row
-            .drag_over::<NoteDrag>(move |style, _, _, _| style.border_color(drop_border))
+            .justify_center()
+            .child(
+                Icon::default()
+                    .path("icons/folder.svg")
+                    .w(px(16.0))
+                    .h(px(16.0))
+                    .text_color(cx.theme().muted_foreground),
+            )
+            .into_any_element();
+        let row = file_row(
+            prefix,
+            FileRowView {
+                index: row_index,
+                label: label.clone(),
+                kind: pw_i18n::t("home.note.kind.folder").to_string(),
+                date: count_text.clone(),
+                detail: format!("{} · {}", pw_i18n::t("home.note.kind.folder"), count_text),
+                aria_label: pw_i18n::t_args(
+                    "home.note.folder.label",
+                    &[("name", &label), ("count", &count_text)],
+                ),
+                lead,
+                actions: FileActions::MENU_IN_MOVE_SLOT,
+            },
+            selected,
+            row_index == 0,
+            columns,
+            handler,
+            cx,
+        );
+        let model = self.model.clone();
+        row.drag_over::<NoteDrag>(move |style, _, _, _| style.border_color(drop_border))
             .on_drop::<NoteDrag>(move |drag, _, cx| {
                 let folder = drop_folder.clone();
-                drop_model.update(cx, |model, cx| {
+                model.update(cx, |model, cx| {
                     match surface {
                         NoteTreeSurface::Home => {
                             let _ = model
                                 .app
-                                .home_move_note_to_folder(&drag.relative_path, folder.as_deref());
+                                .home_move_note_to_folder(&drag.relative_path, Some(&folder));
                         }
                         NoteTreeSurface::Panel => {
                             let _ = model.app.notes_panel_move_note_to_folder(
                                 &drag.relative_path,
-                                folder.as_deref(),
+                                Some(&folder),
                             );
                         }
                     }
                     cx.notify();
                 });
-            });
-        // The rule's slot is in every row, empty unless selected, so the
-        // chevron sits where it sat before the click.
-        row = row.child(note_selection_rule(selected, &theme));
-        row = row
-            .child(
-                Icon::default()
-                    .path(if collapsed {
-                        "icons/chevron-right.svg"
-                    } else {
-                        "icons/chevron-down.svg"
-                    })
-                    .w(px(14.0))
-                    .h(px(14.0))
-                    .text_color(theme.muted_foreground),
-            )
-            .child(
-                Icon::default()
-                    .path("icons/folder.svg")
-                    .w(px(15.0))
-                    .h(px(15.0))
-                    .text_color(theme.muted_foreground),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .text_size(px(13.0))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(theme.foreground)
-                    .truncate()
-                    .child(label.clone()),
-            )
-            .child(
-                div()
-                    .w(px(NOTE_CHANGED))
-                    .flex_shrink_0()
-                    .text_right()
-                    .text_size(px(11.0))
-                    .text_color(theme.muted_foreground)
-                    .child(pw_i18n::tn("home.note.folder.count", count as u64, &[])),
-            );
-        // A folder's options sit in the slot the notes' trailing controls
-        // occupy, so its count and their dates end on the same line. Both
-        // hosts draw the same `…`: the menu is the one place a folder's
-        // rename and delete live, and the deletion asks first.
-        let options: AnyElement = Button::new(format!("pw-note-folder-more-{surface:?}-{path}"))
-            .ghost()
-            .w(px(NOTE_ACTION))
-            .h(px(NOTE_ACTION))
-            .tab_stop(false)
-            .when(selected, |button| button.bg(theme.popover))
-            .icon(
-                Icon::default()
-                    .path("icons/ellipsis.svg")
-                    .w(px(13.0))
-                    .h(px(13.0))
-                    .text_color(theme.muted_foreground),
-            )
-            .tooltip(pw_i18n::t_args("home.more_actions", &[("name", &label)]))
-            .accessibility_label(pw_i18n::t_args("home.more_actions", &[("name", &label)]))
-            .on_click(move |event, _, cx| {
-                cx.stop_propagation();
-                let at = event.position();
-                let at = (at.x.as_f32(), at.y.as_f32());
-                menu_model.update(cx, |model, cx| {
-                    match surface {
-                        NoteTreeSurface::Home => {
-                            model.app.home_open_folder_menu_at(row_index, at);
-                        }
-                        NoteTreeSurface::Panel => {
-                            model.app.notes_panel_open_folder_menu_at(row_index, at);
-                        }
-                    }
-                    cx.notify();
-                });
             })
-            .into_any_element();
-        row = row.child(
-            div()
-                .w(px(surface.actions_width()))
-                .flex_shrink_0()
-                .flex()
-                .items_center()
-                .justify_end()
-                .gap(px(ROW_GAP))
-                .child(
-                    // A folder's row keeps the move control's place empty:
-                    // the folder is the drop target, not a draggable note.
-                    div().w(px(NOTE_ACTION)).h(px(NOTE_ACTION)),
-                )
-                .child(options),
-        );
-        row.into_any_element()
+            .into_any_element()
     }
 
-    /// One note row in the list: the name in the name column and the
-    /// changed date in the changed column, the way a file manager reads.
-    fn note_tree_note_row(
+    /// One note row, with the note's date as its changed value.
+    #[allow(clippy::too_many_arguments)]
+    fn note_row_view(
         &self,
-        index: usize,
         note: &NoteLine,
-        depth: usize,
+        note_index: usize,
         row_index: usize,
+        selected: bool,
         snapshot: &NoteTreeSnapshot,
+        handler: &FileActionHandler,
+        columns: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let surface = snapshot.surface;
-        let selected = row_index == snapshot.selection;
-        let open = snapshot.open;
-        let select_model = self.model.clone();
-        let menu_model = self.model.clone();
-        let right_model = self.model.clone();
-        let move_model = self.model.clone();
-        let drag = NoteDrag {
-            relative_path: note.relative_path.clone(),
-            title: note.title.clone(),
-        };
-        let mut row = div()
-            .id(format!("pw-note-{surface:?}-{index}"))
-            .h(px(36.0))
+        let prefix = snapshot.surface.prefix();
+        let lead = div()
+            .w(px(44.0))
+            .h(px(32.0))
+            .flex_shrink_0()
+            .rounded(px(4.0))
+            .bg(cx.theme().muted)
             .flex()
             .items_center()
-            .gap(px(8.0))
-            .pl(px(depth as f32 * 14.0))
-            .pr(px(8.0))
-            .border_b_1()
-            .border_color(cx.theme().border)
-            .when(selected, |row| row.bg(cx.theme().muted))
-            .when(selected, |row| row.aria_active_descendant())
-            .cursor_pointer()
-            .role(gpui_kit::Role::ListItem)
-            .aria_label(pw_i18n::t_args(
-                "home.note.row.label",
-                &[("name", &note.title), ("date", &note.date)],
-            ))
-            .on_drag(drag, |drag, _, _, cx| {
-                cx.new(|_| NoteDragPreview {
-                    title: drag.title.clone(),
-                })
-            })
-            .on_click(move |event, _, cx| {
-                let open = open.opens_on(event.click_count());
-                select_model.update(cx, |model, cx| {
-                    match surface {
-                        NoteTreeSurface::Home => {
-                            model.app.home_select_note_row(row_index);
-                            if open {
-                                let _ = model.app.home_open_note(index);
-                            }
-                        }
-                        NoteTreeSurface::Panel => {
-                            model.app.notes_panel_select_row(row_index);
-                            if open {
-                                open_panel_note(model, index, cx);
-                            }
-                        }
-                    }
-                    cx.notify();
-                });
-            });
-        row = row.on_mouse_down(MouseButton::Right, move |event, _, cx| {
-            cx.stop_propagation();
-            let at = (event.position.x.as_f32(), event.position.y.as_f32());
-            right_model.update(cx, |model, cx| {
-                match surface {
-                    NoteTreeSurface::Home => {
-                        model.app.home_open_note_menu_at(index, at);
-                    }
-                    NoteTreeSurface::Panel => {
-                        model.app.notes_panel_open_note_menu_at(index, at);
-                    }
-                }
-                cx.notify();
-            });
-        });
-        row = row
-            .child(note_selection_rule(selected, cx.theme()))
+            .justify_center()
             .child(
                 Icon::default()
                     .path("icons/notebook-text.svg")
@@ -852,283 +733,171 @@ impl DmView {
                     .h(px(15.0))
                     .text_color(cx.theme().muted_foreground),
             )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .text_size(px(13.0))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(cx.theme().foreground)
-                    .truncate()
-                    .child(note.title.clone()),
-            )
-            .child(
-                div()
-                    .w(px(NOTE_CHANGED))
-                    .flex_shrink_0()
-                    .text_right()
-                    .text_size(px(11.0))
-                    .text_color(cx.theme().muted_foreground)
-                    .child(note.date.clone()),
-            );
-        let menu = Button::new(format!("pw-note-more-{surface:?}-{index}"))
-            .ghost()
-            .w(px(NOTE_ACTION))
-            .h(px(NOTE_ACTION))
-            .tab_stop(false)
-            .when(selected, |button| button.bg(cx.theme().popover))
-            .icon(
-                Icon::default()
-                    .path("icons/ellipsis.svg")
-                    .w(px(13.0))
-                    .h(px(13.0))
-                    .text_color(cx.theme().muted_foreground),
-            )
-            .tooltip(pw_i18n::t_args(
-                "home.more_actions",
-                &[("name", &note.title)],
-            ))
-            .accessibility_label(pw_i18n::t_args(
-                "home.more_actions",
-                &[("name", &note.title)],
-            ))
-            .on_click(move |event, _, cx| {
-                cx.stop_propagation();
-                let at = event.position();
-                let at = (at.x.as_f32(), at.y.as_f32());
-                menu_model.update(cx, |model, cx| {
-                    match surface {
-                        NoteTreeSurface::Home => {
-                            model.app.home_open_note_menu_at(index, at);
-                        }
-                        NoteTreeSurface::Panel => {
-                            model.app.notes_panel_open_note_menu_at(index, at);
-                        }
-                    }
-                    cx.notify();
-                });
-            })
             .into_any_element();
-        let move_note = Button::new(format!("pw-note-move-{surface:?}-{index}"))
-            .ghost()
-            .w(px(NOTE_ACTION))
-            .h(px(NOTE_ACTION))
-            .tab_stop(false)
-            .when(selected, |button| button.bg(cx.theme().popover))
-            .icon(
-                Icon::default()
-                    .path("icons/folder-input.svg")
-                    .w(px(13.0))
-                    .h(px(13.0))
-                    .text_color(cx.theme().muted_foreground),
-            )
-            .tooltip(pw_i18n::t("home.note.folder.move.tooltip"))
-            .accessibility_label(pw_i18n::t("home.note.folder.move.tooltip"))
-            .on_click(move |_, _, cx| {
-                cx.stop_propagation();
-                move_model.update(cx, |model, cx| {
-                    match surface {
-                        NoteTreeSurface::Home => model.app.home_begin_note_move_for(index),
-                        NoteTreeSurface::Panel => model.app.notes_panel_begin_move(index),
-                    }
-                    cx.notify();
-                });
-            })
-            .into_any_element();
-        // The changed column ends where it does in every row: the actions
-        // live in their own fixed slot whether a note has one control or two.
-        let mut actions = div()
-            .w(px(surface.actions_width()))
-            .flex_shrink_0()
-            .flex()
-            .items_center()
-            .justify_end()
-            .gap(px(ROW_GAP));
-        actions = actions.child(menu);
-        row = row.child(actions.child(move_note));
-        row.into_any_element()
-    }
-
-    /// The notes as one card of rows, folders included, with a column head.
-    fn note_tree_list(&self, snapshot: &NoteTreeSnapshot, cx: &mut Context<Self>) -> AnyElement {
-        let head = div()
-            .h(px(30.0))
-            .flex()
-            .items_center()
-            .gap(px(8.0))
-            .pl(px(10.0))
-            .pr(px(8.0))
-            .border_b_1()
-            .border_color(cx.theme().border)
-            .child(div().w(px(15.0)))
-            .child(
-                div()
-                    .flex_1()
-                    .text_size(px(11.0))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(cx.theme().muted_foreground)
-                    .child(pw_i18n::t("home.note.column.name")),
-            )
-            .child(
-                div()
-                    .w(px(NOTE_CHANGED))
-                    .flex_shrink_0()
-                    .text_right()
-                    .text_size(px(11.0))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(cx.theme().muted_foreground)
-                    .child(pw_i18n::t("home.note.column.changed")),
-            )
-            .child(
-                div()
-                    .w(px(snapshot.surface.actions_width()))
-                    .flex_shrink_0(),
-            );
-        let mut card = div()
-            .id(format!("pw-note-list-{:?}", snapshot.surface))
-            .w_full()
-            .max_w(px(720.0))
-            .rounded(px(12.0))
-            .bg(cx.theme().popover)
-            .border_1()
-            .border_color(cx.theme().border)
-            .shadow_sm()
-            .overflow_hidden()
-            .role(gpui_kit::Role::List)
-            .aria_label(pw_i18n::t("home.section.notes"))
-            .child(head);
-        for (row_index, row) in snapshot.rows.iter().enumerate() {
-            match row {
-                NoteRow::Folder { path, depth, count } => {
-                    card =
-                        card.child(self.note_tree_folder_row(path, *depth, *count, snapshot, cx));
-                }
-                NoteRow::Note { index, depth } => {
-                    let Some(note) = snapshot.notes.get(*index) else {
-                        continue;
-                    };
-                    card = card.child(
-                        self.note_tree_note_row(*index, note, *depth, row_index, snapshot, cx),
-                    );
-                }
-            }
-        }
-        card.into_any_element()
+        let row = file_row(
+            prefix,
+            FileRowView {
+                index: row_index,
+                label: note.title.clone(),
+                kind: pw_i18n::t("home.note.kind.note").to_string(),
+                date: note.date.clone(),
+                detail: format!("{} · {}", pw_i18n::t("home.note.kind.note"), note.date),
+                aria_label: pw_i18n::t_args(
+                    "home.note.row.label",
+                    &[("name", &note.title), ("date", &note.date)],
+                ),
+                lead,
+                actions: FileActions::MENU_AND_MOVE,
+            },
+            selected,
+            row_index == 0,
+            columns,
+            handler,
+            cx,
+        );
+        let _ = note_index;
+        row.on_drag(
+            NoteDrag {
+                relative_path: note.relative_path.clone(),
+                title: note.title.clone(),
+            },
+            |drag, _, _, cx| {
+                cx.new(|_| NoteDragPreview {
+                    title: drag.title.clone(),
+                })
+            },
+        )
+        .into_any_element()
     }
 
     /// The notes and their folders as preview tiles, in the list's order.
-    ///
-    /// Folders used to be full-width headers here, so the grid had no folder
-    /// to click and no count to read. They are tiles now, in the same flat
-    /// order the list draws — folders first at every level, then the notes of
-    /// that level — so the two views say the same thing in the same order.
-    fn note_tree_grid(&self, snapshot: &NoteTreeSnapshot, cx: &mut Context<Self>) -> AnyElement {
-        let mut grid = div()
-            .id(format!("pw-note-grid-{:?}", snapshot.surface))
-            .w_full()
-            .flex()
-            .flex_wrap()
-            .gap(px(12.0))
-            .role(gpui_kit::Role::List)
-            .aria_label(pw_i18n::t("home.section.notes"));
+    fn note_tree_grid(
+        &self,
+        snapshot: &NoteTreeSnapshot,
+        handler: &FileActionHandler,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let prefix = snapshot.surface.prefix();
+        let available = match snapshot.surface {
+            NoteTreeSurface::Home => home_grid_width(self.model.read(cx).last_logical.0),
+            NoteTreeSurface::Panel => panel_grid_width(),
+        };
+        let metrics = grid_metrics(available, FILE_GRID_MIN_TILE);
+        let mut tiles = Vec::new();
         for (row_index, row) in snapshot.rows.iter().enumerate() {
             let selected = row_index == snapshot.selection;
             match row {
-                NoteRow::Folder { path, depth, count } => {
-                    grid = grid.child(self.note_tree_folder_card(
-                        row_index, path, *depth, *count, selected, snapshot, cx,
+                NoteRow::Folder { path, count, .. } => {
+                    tiles.push(self.note_folder_tile(
+                        path,
+                        *count,
+                        row_index,
+                        selected,
+                        snapshot,
+                        handler,
+                        metrics.tile_width,
+                        cx,
                     ));
                 }
                 NoteRow::Note { index, .. } => {
                     let Some(note) = snapshot.notes.get(*index) else {
                         continue;
                     };
-                    grid = grid.child(self.note_tree_card(
-                        *index,
+                    tiles.push(self.note_tile(
                         note,
+                        row_index,
                         selected,
-                        snapshot.open,
-                        snapshot.surface,
+                        snapshot,
+                        handler,
+                        metrics.tile_width,
                         cx,
                     ));
                 }
             }
         }
-        grid.into_any_element()
+        file_grid(prefix, tiles, metrics.tile_width, metrics.columns, cx)
     }
 
-    /// One folder tile: a page like a note card, with the folder's name, the
-    /// place it sits in, its note count and its `…` menu.
-    ///
-    /// It selects and folds exactly as the folder's row does, and it is a
-    /// drop target for a dragged note, so the grid is not a second, weaker
-    /// way to use the tree.
+    /// One folder tile: the shared frame with a folder page and its count.
     #[allow(clippy::too_many_arguments)]
-    fn note_tree_folder_card(
+    fn note_folder_tile(
         &self,
-        row_index: usize,
         path: &str,
-        depth: usize,
         count: usize,
+        row_index: usize,
         selected: bool,
         snapshot: &NoteTreeSnapshot,
+        handler: &FileActionHandler,
+        width: f32,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let surface = snapshot.surface;
-        let collapsed = snapshot.collapsed.iter().any(|folder| folder == path);
+        let prefix = snapshot.surface.prefix();
         let label = path.rsplit('/').next().unwrap_or(path).to_string();
-        let place = path
-            .rsplit_once('/')
-            .map(|(parent, _)| parent.to_string())
-            .unwrap_or_default();
-        let select_model = self.model.clone();
-        let toggle_path = path.to_string();
-        let menu_model = self.model.clone();
-        let drop_folder = Some(path.to_string());
-        let drop_model = self.model.clone();
-        let drop_border = cx.theme().primary;
         let count_text = pw_i18n::tn("home.note.folder.count", count as u64, &[]);
-        let mut card = div()
-            .id(("pw-note-folder-card", row_index))
-            .w(px(220.0))
-            .h(px(160.0))
-            .flex_shrink_0()
-            .flex()
-            .flex_col()
-            .rounded(px(10.0))
-            .bg(cx.theme().popover)
+        let lead = div()
+            .w_full()
+            .h_full()
+            .bg(cx.theme().background)
             .border_1()
-            .border_color(if selected {
-                cx.theme().primary
-            } else {
-                cx.theme().border
-            })
-            .shadow_sm()
-            .cursor_pointer()
-            .role(gpui_kit::Role::ListItem)
-            .aria_label(pw_i18n::t_args(
-                "home.note.folder.label",
-                &[("name", &label), ("count", &count_text)],
-            ))
-            .aria_expanded(!collapsed)
-            .when(selected, |card| card.aria_active_descendant())
-            .on_click(move |_, _, cx| {
-                let path = toggle_path.clone();
-                select_model.update(cx, |model, cx| {
-                    match surface {
-                        NoteTreeSurface::Home => {
-                            model.app.home_select_note_row(row_index);
-                            model.app.home_toggle_note_folder(&path);
-                        }
-                        NoteTreeSurface::Panel => {
-                            model.app.notes_panel_select_row(row_index);
-                            model.app.notes_panel_toggle_folder(&path);
-                        }
-                    }
-                    cx.notify();
-                });
-            })
-            .drag_over::<NoteDrag>(move |style, _, _, _| style.border_color(drop_border))
+            .border_color(cx.theme().border)
+            .rounded(px(7.0))
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(
+                Icon::default()
+                    .path("icons/folder.svg")
+                    .w(px(28.0))
+                    .h(px(28.0))
+                    .text_color(if selected {
+                        cx.theme().primary
+                    } else {
+                        cx.theme().muted_foreground
+                    }),
+            )
+            .into_any_element();
+        let foot = div()
+            .flex()
+            .items_center()
+            .gap(px(5.0))
+            .child(
+                Icon::default()
+                    .path("icons/chevron-right.svg")
+                    .w(px(12.0))
+                    .h(px(12.0))
+                    .text_color(cx.theme().muted_foreground),
+            )
+            .child(
+                div()
+                    .text_size(px(10.0))
+                    .text_color(cx.theme().muted_foreground)
+                    .child(count_text.clone()),
+            )
+            .into_any_element();
+        let tile = file_tile(
+            prefix,
+            FileTileView {
+                index: row_index,
+                label: label.clone(),
+                detail: pw_i18n::t("home.note.kind.folder").to_string(),
+                aria_label: pw_i18n::t_args(
+                    "home.note.folder.label",
+                    &[("name", &label), ("count", &count_text)],
+                ),
+                lead,
+                foot,
+                actions: FileActions::MENU_IN_MOVE_SLOT,
+            },
+            width,
+            selected,
+            handler,
+            cx,
+        );
+        let drop_model = self.model.clone();
+        let drop_folder = path.to_string();
+        let drop_border = cx.theme().primary;
+        let surface = snapshot.surface;
+        tile.drag_over::<NoteDrag>(move |style, _, _, _| style.border_color(drop_border))
             .on_drop::<NoteDrag>(move |drag, _, cx| {
                 let folder = drop_folder.clone();
                 drop_model.update(cx, |model, cx| {
@@ -1136,329 +905,124 @@ impl DmView {
                         NoteTreeSurface::Home => {
                             let _ = model
                                 .app
-                                .home_move_note_to_folder(&drag.relative_path, folder.as_deref());
+                                .home_move_note_to_folder(&drag.relative_path, Some(&folder));
                         }
                         NoteTreeSurface::Panel => {
                             let _ = model.app.notes_panel_move_note_to_folder(
                                 &drag.relative_path,
-                                folder.as_deref(),
+                                Some(&folder),
                             );
                         }
                     }
                     cx.notify();
                 });
             })
-            .child(
-                div()
-                    .flex_1()
-                    .m(px(6.0))
-                    .mb(px(0.0))
-                    .min_h_0()
-                    .rounded(px(7.0))
-                    .bg(cx.theme().background)
-                    .border_1()
-                    .border_color(cx.theme().border)
-                    .p(px(10.0))
-                    .flex()
-                    .flex_col()
-                    .gap(px(4.0))
-                    .child(
-                        Icon::default()
-                            .path("icons/folder.svg")
-                            .w(px(20.0))
-                            .h(px(20.0))
-                            .text_color(if selected {
-                                cx.theme().primary
-                            } else {
-                                cx.theme().muted_foreground
-                            }),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(13.0))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(cx.theme().foreground)
-                            .truncate()
-                            .child(label.clone()),
-                    )
-                    .when(depth > 0, |panel| {
-                        panel.child(
-                            div()
-                                .text_size(px(11.0))
-                                .text_color(cx.theme().muted_foreground)
-                                .truncate()
-                                .child(place.clone()),
-                        )
-                    }),
-            );
-        let mut foot = div()
-            .h(px(28.0))
-            .flex_shrink_0()
-            .flex()
-            .items_center()
-            .justify_between()
-            .gap(px(6.0))
-            .px(px(10.0))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(5.0))
-                    .child(
-                        Icon::default()
-                            .path(if collapsed {
-                                "icons/chevron-right.svg"
-                            } else {
-                                "icons/chevron-down.svg"
-                            })
-                            .w(px(12.0))
-                            .h(px(12.0))
-                            .text_color(cx.theme().muted_foreground),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(11.0))
-                            .text_color(cx.theme().muted_foreground)
-                            .child(count_text),
-                    ),
-            );
-        // The tile carries the same `…` the row does, on both hosts.
-        foot = foot.child(
-            Button::new(format!("pw-note-folder-card-more-{surface:?}-{row_index}"))
-                .ghost()
-                .w(px(22.0))
-                .h(px(22.0))
-                .tab_stop(false)
-                .icon(
-                    Icon::default()
-                        .path("icons/ellipsis.svg")
-                        .w(px(12.0))
-                        .h(px(12.0))
-                        .text_color(cx.theme().muted_foreground),
-                )
-                .tooltip(pw_i18n::t_args("home.more_actions", &[("name", &label)]))
-                .accessibility_label(pw_i18n::t_args("home.more_actions", &[("name", &label)]))
-                .on_click(move |event, _, cx| {
-                    cx.stop_propagation();
-                    let at = event.position();
-                    let at = (at.x.as_f32(), at.y.as_f32());
-                    menu_model.update(cx, |model, cx| {
-                        match surface {
-                            NoteTreeSurface::Home => {
-                                model.app.home_open_folder_menu_at(row_index, at);
-                            }
-                            NoteTreeSurface::Panel => {
-                                model.app.notes_panel_open_folder_menu_at(row_index, at);
-                            }
-                        }
-                        cx.notify();
-                    });
-                }),
-        );
-        card = card.child(foot);
-        card.into_any_element()
+            .into_any_element()
     }
 
-    /// One preview card.
-    fn note_tree_card(
+    /// One preview card: the shared frame with the note's excerpt page.
+    #[allow(clippy::too_many_arguments)]
+    fn note_tile(
         &self,
-        index: usize,
         note: &NoteLine,
+        row_index: usize,
         selected: bool,
-        open: crate::NoteOpen,
-        surface: NoteTreeSurface,
+        snapshot: &NoteTreeSnapshot,
+        handler: &FileActionHandler,
+        width: f32,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let select_model = self.model.clone();
-        let menu_model = self.model.clone();
-        let right_model = self.model.clone();
-        let drag = NoteDrag {
-            relative_path: note.relative_path.clone(),
-            title: note.title.clone(),
-        };
-        div()
-            .id(("pw-note-card", index))
-            .w(px(220.0))
-            .h(px(160.0))
-            .flex_shrink_0()
+        let prefix = snapshot.surface.prefix();
+        let lead = div()
+            .w_full()
+            .h_full()
+            .bg(cx.theme().background)
+            .border_1()
+            .border_color(cx.theme().border)
+            .rounded(px(7.0))
+            .p(px(10.0))
             .flex()
             .flex_col()
-            .rounded(px(10.0))
-            .bg(cx.theme().popover)
-            .border_1()
-            .border_color(if selected {
-                cx.theme().primary
-            } else {
-                cx.theme().border
-            })
-            .shadow_sm()
-            .cursor_pointer()
-            .role(gpui_kit::Role::ListItem)
-            .when(selected, |card| card.aria_active_descendant())
-            .on_drag(drag, |drag, _, _, cx| {
+            .child(
+                div()
+                    .text_size(px(11.0))
+                    .line_height(relative(1.35))
+                    .text_color(cx.theme().muted_foreground)
+                    .line_clamp(4)
+                    .child(note.excerpt.clone()),
+            )
+            .into_any_element();
+        let foot = div()
+            .flex()
+            .items_center()
+            .gap(px(5.0))
+            .child(
+                Icon::default()
+                    .path("icons/notebook-text.svg")
+                    .w(px(12.0))
+                    .h(px(12.0))
+                    .text_color(cx.theme().muted_foreground),
+            )
+            .child(
+                div()
+                    .text_size(px(10.0))
+                    .text_color(cx.theme().muted_foreground)
+                    .child(note.date.clone()),
+            )
+            .into_any_element();
+        let tile = file_tile(
+            prefix,
+            FileTileView {
+                index: row_index,
+                label: note.title.clone(),
+                detail: pw_i18n::t("home.note.kind.note").to_string(),
+                aria_label: pw_i18n::t_args(
+                    "home.note.row.label",
+                    &[("name", &note.title), ("date", &note.date)],
+                ),
+                lead,
+                foot,
+                actions: FileActions::MENU_AND_MOVE,
+            },
+            width,
+            selected,
+            handler,
+            cx,
+        );
+        tile.on_drag(
+            NoteDrag {
+                relative_path: note.relative_path.clone(),
+                title: note.title.clone(),
+            },
+            |drag, _, _, cx| {
                 cx.new(|_| NoteDragPreview {
                     title: drag.title.clone(),
                 })
-            })
-            .on_click(move |event, _, cx| {
-                let opens_now = open.opens_on(event.click_count());
-                select_model.update(cx, |model, cx| {
-                    match surface {
-                        NoteTreeSurface::Home => {
-                            if opens_now {
-                                let _ = model.app.home_open_note(index);
-                            } else {
-                                model.app.home_select_note_row(
-                                    model
-                                        .app
-                                        .home()
-                                        .and_then(|home| {
-                                            home.note_rows().iter().position(|row| {
-                                                matches!(row, crate::NoteRow::Note { index: candidate, .. } if *candidate == index)
-                                            })
-                                        })
-                                        .unwrap_or(0),
-                                );
-                            }
-                        }
-                        NoteTreeSurface::Panel => {
-                            model.app.notes_panel_select_note(index);
-                            if opens_now {
-                                open_panel_note(model, index, cx);
-                            }
-                        }
-                    }
-                    cx.notify();
-                });
-            })
-            .on_mouse_down(MouseButton::Right, move |event, _, cx| {
-                cx.stop_propagation();
-                let at = (event.position.x.as_f32(), event.position.y.as_f32());
-                right_model.update(cx, |model, cx| {
-                    match surface {
-                        NoteTreeSurface::Home => {
-                            model.app.home_open_note_menu_at(index, at);
-                        }
-                        NoteTreeSurface::Panel => {
-                            model.app.notes_panel_open_note_menu_at(index, at);
-                        }
-                    }
-                    cx.notify();
-                });
-            })
-            .child(
-                div()
-                    .flex_1()
-                    .m(px(6.0))
-                    .mb(px(0.0))
-                    .min_h_0()
-                    .rounded(px(7.0))
-                    .bg(cx.theme().background)
-                    .border_1()
-                    .border_color(cx.theme().border)
-                    .p(px(10.0))
-                    .flex()
-                    .flex_col()
-                    .gap(px(4.0))
-                    .child(
-                        div()
-                            .text_size(px(13.0))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(cx.theme().foreground)
-                            .truncate()
-                            .child(note.title.clone()),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(11.0))
-                            .line_height(relative(1.35))
-                            .text_color(cx.theme().muted_foreground)
-                            .line_clamp(4)
-                            .child(note.excerpt.clone()),
-                    ),
-            )
-            .child(
-                div()
-                    .h(px(28.0))
-                    .flex_shrink_0()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap(px(6.0))
-                    .px(px(10.0))
-                    .child(
-                        Icon::default()
-                            .path("icons/notebook-text.svg")
-                            .w(px(12.0))
-                            .h(px(12.0))
-                            .text_color(cx.theme().muted_foreground),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(11.0))
-                            .text_color(cx.theme().muted_foreground)
-                            .child(note.date.clone()),
-                    )
-                    .child(
-                        Button::new(format!("pw-note-card-more-{surface:?}-{index}"))
-                            .ghost()
-                            .w(px(22.0))
-                            .h(px(22.0))
-                            .tab_stop(false)
-                            .icon(
-                                Icon::default()
-                                    .path("icons/ellipsis.svg")
-                                    .w(px(12.0))
-                                    .h(px(12.0))
-                                    .text_color(cx.theme().muted_foreground),
-                            )
-                            .tooltip(pw_i18n::t_args(
-                                "home.more_actions",
-                                &[("name", &note.title)],
-                            ))
-                            .accessibility_label(pw_i18n::t_args(
-                                "home.more_actions",
-                                &[("name", &note.title)],
-                            ))
-                            .on_click(move |event, _, cx| {
-                                cx.stop_propagation();
-                                let at = event.position();
-                                let at = (at.x.as_f32(), at.y.as_f32());
-                                menu_model.update(cx, |model, cx| {
-                                    match surface {
-                                        NoteTreeSurface::Home => {
-                                            model.app.home_open_note_menu_at(index, at);
-                                        }
-                                        NoteTreeSurface::Panel => {
-                                            model.app.notes_panel_open_note_menu_at(index, at);
-                                        }
-                                    }
-                                    cx.notify();
-                                });
-                            }),
-                    ),
-            )
-            .into_any_element()
+            },
+        )
+        .into_any_element()
     }
 }
 
-/// Open a note from the panel in the note surface's own window.
-///
-/// The window loads from disk and owns its own session, so closing the panel
-/// cannot lose the draft; the tree only asks for it.
-fn open_panel_note(model: &mut Model, index: usize, cx: &mut Context<Model>) {
-    let entity = cx.entity();
-    match model.app.notes_panel_open_row(index) {
-        Ok((campaign, loaded)) => {
-            if let Err(error) =
-                super::super::note_window::open_loaded_note_window(cx, &entity, campaign, loaded)
-            {
-                model.app.notes_panel.error = Some(error);
-            }
-        }
-        Err(error) => model.app.notes_panel.error = Some(error),
-    }
-    cx.notify();
+/// The path under the root, one segment per breadcrumb.
+pub(crate) fn folder_segments(folder: Option<&str>) -> Vec<String> {
+    folder
+        .unwrap_or_default()
+        .split('/')
+        .filter(|part| !part.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+/// The New folder control both hosts draw.
+pub(crate) fn note_new_folder_button(
+    surface: NoteTreeSurface,
+    model: Entity<Model>,
+    compact: bool,
+    focus: FocusHandle,
+) -> AnyElement {
+    let handler = note_tree_handler(surface, model, focus);
+    new_folder_button(surface.prefix(), compact, &handler)
 }
 
 #[cfg(test)]
@@ -1481,6 +1045,15 @@ mod tests {
             NoteTreeSurface::ALL.len(),
             2,
             "every host that draws a notes tree is in the list"
+        );
+    }
+
+    #[::core::prelude::v1::test]
+    fn a_path_becomes_one_crumb_per_folder() {
+        assert_eq!(folder_segments(None), Vec::<String>::new());
+        assert_eq!(
+            folder_segments(Some("lore/npcs")),
+            vec!["lore".to_string(), "npcs".to_string()]
         );
     }
 }

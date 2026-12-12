@@ -805,6 +805,17 @@ pub(crate) fn prepare_app(args: Args) -> crate::App {
             app.media_select(row);
         }
     }
+    // One item filed through the same store call a drag or the move field
+    // uses, for the toast proof: `PLANEWEAVER_GPUI_MEDIA_MOVE=name.png>Folder`
+    // (an empty folder is the library's root).
+    if let Ok(value) = std::env::var("PLANEWEAVER_GPUI_MEDIA_MOVE") {
+        if let Some((relative, folder)) = value.split_once('>') {
+            let folder = (!folder.is_empty()).then_some(folder);
+            if let Err(error) = app.media_move_to(relative, folder) {
+                app.media.error = Some(error);
+            }
+        }
+    }
     // The sheet's row menu, for a proof picture: open the shared menu on the
     // selected row. With no pointer position it uses the sheet's own fallback,
     // which is the state the context-menu key draws.

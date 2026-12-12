@@ -287,6 +287,8 @@ impl HomeState {
         let index = store.index();
         self.notes = index.notes.clone();
         self.note_index = Some(index);
+        self.reconcile_note_folder();
+        self.clamp_note_selection();
     }
 
     /// Open a note by its place in the list.
@@ -333,14 +335,13 @@ impl HomeState {
 
     /// Open the highlighted row.
     ///
-    /// A note row opens the note. Folder rows arrive with the folders
-    /// themselves; the arm is here so the keyboard model does not change when
-    /// they do.
+    /// A note row opens the note. A folder row advances into it, the way a
+    /// file manager's folder does; the breadcrumb and Back walk back out.
     pub fn open_selected_note(&mut self) -> Result<(), String> {
         match self.note_rows().get(self.note_selection).cloned() {
             Some(NoteRow::Note { index, .. }) => self.open_note(index),
             Some(NoteRow::Folder { path, .. }) => {
-                self.toggle_note_folder(&path);
+                self.note_enter_folder(&path);
                 Ok(())
             }
             None => Err(pw_i18n::t("home.note.error.missing").to_string()),
@@ -349,18 +350,94 @@ impl HomeState {
 
     /// The rows the Notes tab draws, in order.
     ///
-    /// The list is a file manager's tree, not a set of map-like groups:
-    /// folders come before the notes at each level, the root is the
-    /// breadcrumb above the list rather than a row of its own, and a folded
-    /// folder contributes its header and nothing under it. The list keeps
-    /// one flat row model, so an arrow always has exactly one next row.
+    /// The list is a file manager's folder: the folders directly inside the
+    /// one being shown come before its notes, and the breadcrumb above the
+    /// list says where that is. Advancing into a folder changes these rows;
+    /// nothing is folded away.
     pub fn note_rows(&self) -> Vec<NoteRow> {
         let folders = self
             .note_index
             .as_ref()
             .map(|index| index.folders.clone())
             .unwrap_or_default();
-        note_rows_for(&self.notes, &folders, &self.collapsed_note_folders)
+        note_rows_for(&self.notes, &folders, self.note_folder.as_deref())
+    }
+
+    /// The folder the Notes tab is showing, relative to `notes/`.
+    pub fn note_folder(&self) -> Option<&str> {
+        self.note_folder.as_deref()
+    }
+
+    /// The folder the Notes tab is showing, as the empty string at the top.
+    pub fn note_current_folder(&self) -> String {
+        self.note_folder.clone().unwrap_or_default()
+    }
+
+    /// Show one folder, or the top level for `None`.
+    ///
+    /// This is the file manager's step: the rows become the folder's own
+    /// children and the highlight starts at its first row. A folder that is
+    /// no longer in the index is ignored, so a stale click moves nothing.
+    pub fn note_go_to(&mut self, folder: Option<&str>) {
+        let Some(folder) = folder else {
+            self.note_folder = None;
+            self.note_selection = 0;
+            return;
+        };
+        let known = self
+            .note_index
+            .as_ref()
+            .is_some_and(|index| index.folders.iter().any(|path| path == folder));
+        if !known {
+            return;
+        }
+        self.note_folder = Some(folder.to_string());
+        self.note_selection = 0;
+    }
+
+    /// Advance into one of the current folder's subfolders.
+    pub fn note_enter_folder(&mut self, folder: &str) {
+        self.note_go_to(Some(folder));
+    }
+
+    /// Go to the parent folder, or the top level when already there.
+    pub fn note_go_up(&mut self) {
+        let parent = self.note_folder.as_deref().and_then(|folder| {
+            folder
+                .rsplit_once('/')
+                .map(|(parent, _)| parent.to_string())
+        });
+        self.note_go_to(parent.as_deref());
+    }
+
+    /// Keep the shown folder inside the campaign's notes.
+    pub(crate) fn reconcile_note_folder(&mut self) {
+        let Some(folder) = self.note_folder.clone() else {
+            return;
+        };
+        let folders = self
+            .note_index
+            .as_ref()
+            .map(|index| index.folders.clone())
+            .unwrap_or_default();
+        if folders.iter().any(|path| path == &folder) {
+            return;
+        }
+        let mut parent = folder
+            .rsplit_once('/')
+            .map(|(parent, _)| parent.to_string());
+        while let Some(candidate) = parent {
+            if folders.iter().any(|path| path == &candidate) {
+                self.note_folder = Some(candidate);
+                self.note_selection = 0;
+                return;
+            }
+            parent = candidate
+                .rsplit_once('/')
+                .map(|(parent, _)| parent.to_string());
+        }
+        self.note_folder = None;
+        self.note_selection = 0;
     }
 
     /// Whether a folder's header is folded.
@@ -438,7 +515,7 @@ impl HomeState {
             self.note_folder_error = Some(pw_i18n::t("home.note.folder.name_required").to_string());
             return Err("a folder needs a name".to_string());
         }
-        let parent = self.note_selected_folder();
+        let parent = self.note_current_folder();
         let relative = if parent.is_empty() {
             name.clone()
         } else {
@@ -478,6 +555,12 @@ impl HomeState {
             Ok(moved) => {
                 self.collapsed_note_folders
                     .retain(|path| path != folder && !path.starts_with(&format!("{folder}/")));
+                if self.note_folder.as_deref().is_some_and(|current| {
+                    current == folder || current.starts_with(&format!("{folder}/"))
+                }) {
+                    let parent = note_folder_parent(folder);
+                    self.note_folder = (!parent.is_empty()).then(|| parent.to_string());
+                }
                 self.refresh_note_index();
                 self.reconcile_open_note();
                 self.notice = Some(pw_i18n::t_args(
@@ -513,6 +596,13 @@ impl HomeState {
             Ok(renamed) => {
                 let old_prefix = format!("{folder}/");
                 let new_prefix = format!("{renamed}/");
+                if let Some(current) = self.note_folder.clone() {
+                    if current == folder {
+                        self.note_folder = Some(renamed.clone());
+                    } else if let Some(rest) = current.strip_prefix(&old_prefix) {
+                        self.note_folder = Some(format!("{new_prefix}{rest}"));
+                    }
+                }
                 self.collapsed_note_folders = self
                     .collapsed_note_folders
                     .iter()
@@ -935,7 +1025,7 @@ impl HomeState {
         let store = self
             .note_store()
             .ok_or_else(|| pw_i18n::t("home.error.open_campaign").to_string())?;
-        let folder = self.note_selected_folder();
+        let folder = self.note_current_folder();
         let created = store
             .create_in(
                 if folder.is_empty() {
@@ -1220,13 +1310,6 @@ impl HomeState {
     }
 }
 
-#[cfg(test)]
-fn row_depth(row: &NoteRow) -> usize {
-    match row {
-        NoteRow::Folder { depth, .. } | NoteRow::Note { depth, .. } => *depth,
-    }
-}
-
 /// The parent of a folder path under `notes/`, or the empty top level.
 pub fn note_folder_parent(folder: &str) -> &str {
     folder
@@ -1235,59 +1318,42 @@ pub fn note_folder_parent(folder: &str) -> &str {
         .unwrap_or("")
 }
 
-/// The file manager's flat rows for a campaign's notes.
+/// The file manager's rows for one folder of a campaign's notes.
 ///
-/// One implementation for the Notes tab and the map's Notes panel: folders
-/// lead their level, each contributes its header and then its children
-/// unless it is folded, and the root is the breadcrumb rather than a row.
+/// One implementation for the Notes tab and the map's Notes panel: the
+/// folders directly inside `folder` come first, then its notes. The folder
+/// being shown is the breadcrumb above the list, not a row of its own, and
+/// advancing into a subfolder asks for that path here. The row model is flat,
+/// so an arrow always has exactly one next row.
 pub(crate) fn note_rows_for(
     notes: &[NoteEntry],
     folders: &[String],
-    collapsed: &[String],
+    folder: Option<&str>,
 ) -> Vec<NoteRow> {
-    if folders.is_empty() {
-        return notes
-            .iter()
-            .enumerate()
-            .map(|(index, _)| NoteRow::Note { index, depth: 0 })
-            .collect();
-    }
-    fn level(
-        notes: &[NoteEntry],
-        parent: &str,
-        depth: usize,
-        folders: &[String],
-        collapsed: &[String],
-        rows: &mut Vec<NoteRow>,
-    ) {
-        for folder in folders {
-            if note_folder_parent(folder) != parent {
-                continue;
-            }
-            let count = notes
-                .iter()
-                .filter(|entry| {
-                    let note_folder = note_folder_of(entry);
-                    note_folder == folder.as_str() || note_folder.starts_with(&format!("{folder}/"))
-                })
-                .count();
-            rows.push(NoteRow::Folder {
-                path: folder.clone(),
-                depth,
-                count,
-            });
-            if !collapsed.iter().any(|path| path == folder) {
-                level(notes, folder, depth + 1, folders, collapsed, rows);
-            }
-        }
-        for (index, entry) in notes.iter().enumerate() {
-            if note_folder_of(entry) == parent {
-                rows.push(NoteRow::Note { index, depth });
-            }
-        }
-    }
+    let parent = folder.unwrap_or("");
     let mut rows = Vec::new();
-    level(notes, "", 0, folders, collapsed, &mut rows);
+    for path in folders {
+        if note_folder_parent(path) != parent {
+            continue;
+        }
+        let count = notes
+            .iter()
+            .filter(|entry| {
+                let note_folder = note_folder_of(entry);
+                note_folder == path.as_str() || note_folder.starts_with(&format!("{path}/"))
+            })
+            .count();
+        rows.push(NoteRow::Folder {
+            path: path.clone(),
+            depth: 0,
+            count,
+        });
+    }
+    for (index, entry) in notes.iter().enumerate() {
+        if note_folder_of(entry) == parent {
+            rows.push(NoteRow::Note { index, depth: 0 });
+        }
+    }
     rows
 }
 
@@ -1580,20 +1646,28 @@ mod tests {
             rows.iter()
                 .filter(|row| matches!(row, NoteRow::Note { .. }))
                 .count(),
-            2
+            1,
+            "the top level shows its own note, not the one inside the folder"
         );
 
-        app.home_mut().unwrap().toggle_note_folder("lore");
+        app.home_note_enter_folder("lore");
         let rows = app.home().unwrap().note_rows();
+        assert_eq!(app.home().unwrap().note_folder(), Some("lore"));
+        assert_eq!(rows.len(), 1);
         assert!(
-            !rows
-                .iter()
-                .any(|row| matches!(row, NoteRow::Note { .. } if row_depth(row) == 1)),
-            "the folder's note is hidden"
+            matches!(rows[0], NoteRow::Note { index, .. } if app.home().unwrap().notes()[index].note.title == "Hall"),
+            "the folder's rows are its own children"
         );
-        assert!(rows
-            .iter()
-            .any(|row| matches!(row, NoteRow::Folder { path, .. } if path == "lore")));
+        app.home_note_back();
+        assert_eq!(app.home().unwrap().note_folder(), None);
+        assert!(
+            app.home()
+                .unwrap()
+                .note_rows()
+                .iter()
+                .any(|row| matches!(row, NoteRow::Folder { path, .. } if path == "lore")),
+            "Back returns to the top level"
+        );
     }
 
     #[test]
@@ -1638,6 +1712,7 @@ mod tests {
         std::fs::create_dir_all(temp.path().join("Tomb/notes/lore")).unwrap();
         refresh(&mut app);
         app.home_set_section(crate::HomeSection::Notes);
+        app.home_note_enter_folder("lore");
         let rows = app.home().unwrap().note_rows();
         let hall = rows
             .iter()
@@ -1715,10 +1790,11 @@ mod tests {
         app.home_open_note_folder_field();
         app.home_set_note_folder_draft("lore");
         app.home_create_note_folder().unwrap();
+        app.home_note_enter_folder("lore");
         app.home_new_note_titled("The Gate").unwrap();
         assert!(
             temp.path().join("Tomb/notes/lore/the-gate.md").is_file(),
-            "the new note is in the folder the picker selected"
+            "the new note is in the folder being shown"
         );
     }
 
@@ -1794,7 +1870,6 @@ mod tests {
     fn the_click_choice_is_remembered_beside_the_view() {
         let (mut app, temp) = home("click-choice");
         let path = temp.path().join("notes.json");
-        app.home_mut().unwrap().note_view_path = Some(path.clone());
         assert_eq!(
             app.note_open(),
             crate::NoteOpen::Single,

@@ -131,7 +131,9 @@
 //!   rail's selected and hovered states side by side.
 //! * `PLANEWEAVER_GPUI_MEDIA_ROW=N` puts the highlight on that row of the
 //!   Media tab or sheet; `PLANEWEAVER_GPUI_MEDIA_MENU=selected` opens the
-//!   shared row menu on the selection, the state the context-menu key draws.
+//!   shared row menu on the selection, the state the context-menu key draws;
+//!   `PLANEWEAVER_GPUI_MEDIA_MOVE=name.png>Folder` files one item through the
+//!   same store call a drag uses, so its toast is on the picture.
 //! * `PLANEWEAVER_GPUI_MEDIA_OPEN=name.ext` opens that media item in the
 //!   app's own floating window before the first frame;
 //!   `PLANEWEAVER_GPUI_MEDIA_ZOOM=fit|actual|250` gives a still its scale,
@@ -302,6 +304,7 @@ impl Render for MediaDragPreview {
 /// and the one row of a one-row list both. That is what keeps a selection at
 /// the bottom from painting into the panel's rounded corners.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[allow(dead_code)]
 pub(crate) enum MediaRowEdge {
     Only,
     First,
@@ -310,16 +313,19 @@ pub(crate) enum MediaRowEdge {
 }
 
 impl MediaRowEdge {
+    #[allow(dead_code)]
     pub(crate) fn top(self) -> bool {
         matches!(self, Self::Only | Self::First)
     }
 
+    #[allow(dead_code)]
     pub(crate) fn bottom(self) -> bool {
         matches!(self, Self::Only | Self::Last)
     }
 }
 
 /// The edge a media list row occupies in a list of `count` rows.
+#[allow(dead_code)]
 pub(crate) fn media_row_edge(index: usize, count: usize) -> MediaRowEdge {
     match (index, count) {
         (_, 0 | 1) => MediaRowEdge::Only,

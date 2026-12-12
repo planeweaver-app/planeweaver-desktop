@@ -1755,19 +1755,49 @@ impl App {
         }
     }
 
+    /// Go to the parent of the Notes folder being shown.
+    pub fn home_note_back(&mut self) {
+        if let Some(home) = self.home.as_mut() {
+            home.note_go_up();
+        }
+    }
+
+    /// Show a Notes folder, or the top level for `None`.
+    pub fn home_note_go_to(&mut self, folder: Option<&str>) {
+        if let Some(home) = self.home.as_mut() {
+            home.note_go_to(folder);
+        }
+    }
+
+    /// Advance into a Notes folder.
+    pub fn home_note_enter_folder(&mut self, folder: &str) {
+        if let Some(home) = self.home.as_mut() {
+            home.note_enter_folder(folder);
+        }
+    }
+
+    /// The folder the Notes tab is showing.
+    pub fn home_note_folder(&self) -> Option<String> {
+        self.home
+            .as_ref()
+            .and_then(|home| home.note_folder().map(str::to_string))
+    }
+
     /// Fold the folder the highlighted row belongs to.
     pub fn home_collapse_note_selection(&mut self) {
-        if let Some(home) = self.home.as_mut() {
-            let folder = home.note_selected_folder();
-            home.set_note_folder_collapsed(&folder, true);
-        }
+        self.home_note_back();
     }
 
     /// Unfold the folder the highlighted row belongs to.
     pub fn home_expand_note_selection(&mut self) {
-        if let Some(home) = self.home.as_mut() {
-            let folder = home.note_selected_folder();
-            home.set_note_folder_collapsed(&folder, false);
+        let folder = self.home.as_ref().and_then(|home| {
+            match home.note_rows().get(home.note_selection).cloned() {
+                Some(crate::NoteRow::Folder { path, .. }) => Some(path),
+                _ => None,
+            }
+        });
+        if let Some(folder) = folder {
+            self.home_note_enter_folder(&folder);
         }
     }
 
