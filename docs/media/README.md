@@ -11,7 +11,7 @@ a mock-up.
 | `token-panel.png` | The token panel: the token gallery, the tokens on this map, the label editor and the size and rotation controls. |
 | `share-panel.png` | The Share panel, with the Screen and Chromecast tabs and the screens the session found. |
 | `campaign-library.png` | A campaign in the start screen, with its maps, characters and notes. |
-| `platform.png` | The platform diagram: the DM's laptop, the projector, each player's phone and an online session, over one core. It is the project's own illustration, not a screenshot, and is CC BY 4.0 ("Planeweaver platform diagram, © Daniel Cancelas, CC BY 4.0"). |
+| `platform.png` | The platform diagram: the DM's laptop, the projector, each player's phone and an online session, over one core. It is not a screenshot: it was generated with an AI image tool (not recorded) and the maintainer reviewed and accepted it for documentation on 2026-12-12. It is published under CC BY 4.0 ("Planeweaver platform diagram, © Daniel Cancelas, CC BY 4.0"), the licence for its published form. |
 | `notes-file-manager/` | The notes file manager: list and grid selection, the folder menu and the Notes settings, at both sizes and themes. |
 | `start-details/` | The start screen's Media tab, the settings sheet and the language menu at both sizes and themes; its README records the state and the hooks. |
 | *(the media surfaces are kept outside this repository)* | The Media tab, the Media sheet and a video playing in the players' window, and a presented video turned 30° with the sheet's Rotation and Sound controls. This repository keeps the mechanism (`docs/media.md`). |
