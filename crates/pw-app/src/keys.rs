@@ -69,12 +69,18 @@ impl App {
     ///
     /// A panel owns the keys while it is open. The library keeps its arrows
     /// and Enter; the token and settings panels keep `g`, `,`, `m` and
-    /// Escape, and nothing else reaches the map. `escape` closes the panel
-    /// and only quits when no panel is open, so browsing cannot paint fog or
-    /// pan it by accident. The Share popover owns only Escape: it is a
-    /// floating card, not a mode, so the tools and the sheets keep working
-    /// while it is open.
+    /// Escape, and nothing else reaches the map. `escape` closes the front
+    /// layer, in order, and with nothing open it does nothing: it never ends
+    /// the session. `q` is the one key that quits. The Share popover owns
+    /// only Escape: it is a floating card, not a mode, so the tools and the
+    /// sheets keep working while it is open.
     pub fn handle_key(&mut self, code: Key) -> bool {
+        // The app's media window floats over whichever screen opened it, so
+        // it is the first layer Escape closes.
+        if self.media_viewer_open() && code == Key::Escape {
+            self.media_close_viewer();
+            return false;
+        }
         // The start screen has its own, much smaller keyboard: the arrows,
         // Enter and quitting. Every editing key is inert until a map opens,
         // which is the only transition the screen has.
@@ -201,7 +207,10 @@ impl App {
                 self.open_notes_panel();
                 return false;
             }
-            Key::Escape | Key::Q => {
+            // Escape closes the layer in front of the map; with nothing open
+            // it does nothing at all. It never ends the session: `q` does.
+            Key::Escape => {}
+            Key::Q => {
                 self.save_session();
                 return true;
             }

@@ -1,5 +1,6 @@
 //! What the DM's window draws: the picture first, the chrome over it.
 
+use super::floating::CardDrag;
 use super::*;
 
 impl DmView {
@@ -28,6 +29,30 @@ impl DmView {
         self.present = PresentPath::new(&self.renderer);
         self.image = None;
         self.recent_images.clear();
+    }
+}
+
+impl DmView {
+    /// Hear the whole card drag, wherever the pointer goes.
+    ///
+    /// A card sets its own origin on the press and starts GPUI's drag
+    /// gesture; this root receives every move of that gesture and the
+    /// release. It is on the root rather than the card because a card is an
+    /// occluding surface: as soon as the pointer left it, a move handler on
+    /// the card would stop hearing it.
+    fn floating_drag_root(root: Div, cx: &mut Context<Self>) -> Div {
+        let drag_view = cx.entity();
+        let root = root.on_drag_move::<CardDrag>(move |event, window, cx| {
+            let pointer = (
+                event.event.position.x.as_f32(),
+                event.event.position.y.as_f32(),
+            );
+            drag_view.update(cx, |view, cx| view.drag_floating(pointer, window, cx));
+        });
+        let drag_view = cx.entity();
+        root.capture_any_mouse_up(move |_, _, cx| {
+            drag_view.update(cx, |view, cx| view.end_floating_drag(cx));
+        })
     }
 }
 
@@ -91,24 +116,24 @@ impl Render for DmView {
                 let overlay = self.opening_overlay(&model, cx);
                 self.model
                     .update(cx, |model, cx| model.note_overlay_frame(cx));
-                return div()
+                let root = div()
                     .size_full()
                     .relative()
                     .child(home)
                     .child(overlay)
                     .child(self.media_viewer_layer(window, cx))
                     .child(self.media_delete_layer(cx))
-                    .child(self.toast_layer(cx))
-                    .into_any_element();
+                    .child(self.toast_layer(cx));
+                return Self::floating_drag_root(root, cx).into_any_element();
             }
-            return div()
+            let root = div()
                 .size_full()
                 .relative()
                 .child(home)
                 .child(self.media_viewer_layer(window, cx))
                 .child(self.media_delete_layer(cx))
-                .child(self.toast_layer(cx))
-                .into_any_element();
+                .child(self.toast_layer(cx));
+            return Self::floating_drag_root(root, cx).into_any_element();
         }
 
         let viewport = window.viewport_size();
@@ -439,16 +464,27 @@ impl Render for DmView {
         let inputs = self.text_inputs(cx);
         let note_surface = self.note_surface.clone();
         let model = self.model.clone();
-        root.on_key_down(move |event, window, cx| {
-            let typing = inputs.iter().any(|input| {
+        root = root.on_key_down(move |event, window, cx| {
+            let field_typing = inputs.iter().any(|input| {
                 input
                     .read(cx)
                     .presentation()
                     .focus_handle()
                     .is_focused(window)
-            }) || note_surface
+            });
+            let note_typing = note_surface
                 .as_ref()
                 .is_some_and(|surface| surface.read(cx).typing(window, cx));
+            // The first Escape belongs to the field being edited: it leaves
+            // the field and nothing behind it closes. The note surface is
+            // the exception, because its Escape has its own order (details,
+            // then the editor, then the reader, then the list).
+            if field_typing && !note_typing && event.keystroke.key.eq_ignore_ascii_case("escape") {
+                window.blur(cx);
+                cx.stop_propagation();
+                return;
+            }
+            let typing = field_typing || note_typing;
             let event = event.clone();
             let pending = model.update(cx, |model, cx| {
                 model.key(&event, typing, cx);
@@ -472,8 +508,8 @@ impl Render for DmView {
                     cx.notify();
                 });
             }
-        })
-        .into_any_element()
+        });
+        Self::floating_drag_root(root, cx).into_any_element()
     }
 }
 

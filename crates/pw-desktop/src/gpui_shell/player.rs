@@ -450,6 +450,14 @@ impl Render for PlayerView {
                     drift,
                 );
             }
+            // The players' window has no chrome, so the picture itself is
+            // its drag area. The compositor does the move; this window still
+            // takes no keyboard and no other pointer gesture.
+            root = root
+                .window_control_area(WindowControlArea::Drag)
+                .on_mouse_down(MouseButton::Left, |_, window, _| {
+                    window.start_window_move();
+                });
             return root.into_any_element();
         }
         self.presentation.release(window);
@@ -561,8 +569,13 @@ impl Render for PlayerView {
         if animating {
             window.request_animation_frame();
         }
-        // No focus, no listeners, no chrome: the players' window takes no
-        // keyboard and no pointer.
+        // No focus and no chrome: the players' window takes no keyboard. Its
+        // one pointer gesture is the drag that moves the window itself.
+        root = root
+            .window_control_area(WindowControlArea::Drag)
+            .on_mouse_down(MouseButton::Left, |_, window, _| {
+                window.start_window_move();
+            });
         root.into_any_element()
     }
 }

@@ -467,8 +467,10 @@ fn the_keys_open_navigate_and_close_the_library() {
     // Escape closes the panel; it must not also quit the application.
     assert!(!app.handle_key(pw_desktop::Key::Escape));
     assert!(!app.library_open);
-    // Escape outside the library is still the quit key.
-    assert!(app.handle_key(pw_desktop::Key::Escape));
+    // Escape outside it is inert: it never ends the session.
+    assert!(!app.handle_key(pw_desktop::Key::Escape));
+    // Q is the one quit key.
+    assert!(app.handle_key(pw_desktop::Key::Q));
 
     // Enter opens the selected map.
     app.handle_key(pw_desktop::Key::M);

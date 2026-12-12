@@ -1,5 +1,6 @@
 //! The DM's window: the view state, the inputs it owns and its frame.
 
+use super::floating::{FloatingCard, FloatingDrag};
 use super::*;
 
 // ---------------------------------------------------------------------------
@@ -130,6 +131,15 @@ pub(crate) struct DmView {
     /// Whether the media window fills the app window. The note window's
     /// maximize is the same view state; zoom and playback live in the app.
     pub(crate) media_maximized: bool,
+    /// Where the media window was left after a drag, in app-window
+    /// coordinates. `None` is the centred rectangle. A restored window keeps
+    /// it; a maximized one ignores it.
+    pub(crate) media_position: Option<(f32, f32)>,
+    /// The floating note window's own origin after a drag, on the same terms
+    /// as [`Self::media_position`].
+    pub(crate) note_position: Option<(f32, f32)>,
+    /// The card drag in progress, if the pointer is dragging chrome.
+    pub(crate) floating_drag: Option<FloatingDrag>,
     /// The presentation the DM's own preview is drawing. The players' window
     /// has its own, and both use one type so they cannot disagree about the
     /// angle, the letterbox or the sound.
@@ -1018,6 +1028,9 @@ impl DmView {
             note_generation: 0,
             note_autosave_stopped: false,
             note_maximized: false,
+            note_position: None,
+            media_position: None,
+            floating_drag: None,
             character_amount: String::new(),
             map_epoch,
             label_input,
@@ -1081,6 +1094,68 @@ impl DmView {
             });
         })
         .detach();
+    }
+
+    /// Begin a drag of a floating card from its chrome.
+    ///
+    /// A maximized card fills the window, so there is nowhere to drag it:
+    /// the gesture is ignored until it is restored.
+    pub(crate) fn begin_floating_drag(
+        &mut self,
+        card: FloatingCard,
+        pointer: (f32, f32),
+        origin: (f32, f32),
+    ) {
+        if (card == FloatingCard::Note && self.note_maximized)
+            || (card == FloatingCard::Media && self.media_maximized)
+        {
+            return;
+        }
+        self.floating_drag = Some(FloatingDrag {
+            card,
+            pointer,
+            origin,
+        });
+    }
+
+    /// Move the card being dragged to `pointer`, clamped to the window.
+    pub(crate) fn drag_floating(
+        &mut self,
+        pointer: (f32, f32),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(drag) = self.floating_drag else {
+            return;
+        };
+        let (size, area) = match drag.card {
+            FloatingCard::Note => {
+                let viewport = window.viewport_size();
+                let area = (viewport.width.as_f32(), viewport.height.as_f32());
+                let (_, _, width, height) =
+                    crate::gpui_shell::home::note_window_rect(area.0, area.1, false);
+                ((width, height), area)
+            }
+            FloatingCard::Media => {
+                let area = crate::gpui_shell::media_view::media_content_size(window);
+                let (_, _, width, height) =
+                    crate::gpui_shell::media_view::media_window_rect(area.0, area.1, false);
+                ((width, height), area)
+            }
+        };
+        let moved = drag.moved(pointer, size, area);
+        match drag.card {
+            FloatingCard::Note => self.note_position = Some(moved),
+            FloatingCard::Media => self.media_position = Some(moved),
+        }
+        cx.notify();
+    }
+
+    /// End a floating-card drag at the release.
+    pub(crate) fn end_floating_drag(&mut self, cx: &mut Context<Self>) {
+        if self.floating_drag.take().is_some() {
+            cx.notify();
+        }
     }
 
     pub(crate) fn text_inputs(&self, cx: &App) -> Vec<Entity<InputState>> {

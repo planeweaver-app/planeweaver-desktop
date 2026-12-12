@@ -1641,15 +1641,24 @@ impl DmView {
         let campaign_scroll = self.home_campaign_scroll.clone();
         let model = self.model.clone();
         root.on_key_down(move |event, window, cx| {
-            let typing = inputs.iter().any(|input| {
+            let field_typing = inputs.iter().any(|input| {
                 input
                     .read(cx)
                     .presentation()
                     .focus_handle()
                     .is_focused(window)
-            }) || note_surface
+            });
+            let note_typing = note_surface
                 .as_ref()
                 .is_some_and(|surface| surface.read(cx).typing(window, cx));
+            // The first Escape belongs to the field being edited: it leaves
+            // the field and nothing behind it closes.
+            if field_typing && !note_typing && event.keystroke.key.eq_ignore_ascii_case("escape") {
+                window.blur(cx);
+                cx.stop_propagation();
+                return;
+            }
+            let typing = field_typing || note_typing;
             let event = event.clone();
             model.update(cx, |model, cx| {
                 let before = model

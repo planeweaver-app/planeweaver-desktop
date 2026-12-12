@@ -230,12 +230,25 @@ impl DmView {
         let Some(viewer) = self.model.read(cx).app.media_viewer().cloned() else {
             self.media_play = None;
             self.media_maximized = false;
+            self.media_position = None;
+            self.floating_drag = None;
             return div().into_any_element();
         };
         let theme = cx.theme().clone();
         let (content_width, content_height) = media_content_size(window);
-        let (left, top, width, height) =
+        let (base_left, base_top, width, height) =
             media_window_rect(content_width, content_height, self.media_maximized);
+        // A dragged window keeps the origin it was left at, clamped into the
+        // app window; a maximized one owns the whole surface and ignores it.
+        let (left, top) = if self.media_maximized {
+            (base_left, base_top)
+        } else {
+            crate::gpui_shell::floating::clamp_origin(
+                self.media_position.unwrap_or((base_left, base_top)),
+                (width, height),
+                (content_width, content_height),
+            )
+        };
         // The card's coordinates are relative to the root, which is laid out
         // inside the decoration padding; the pointer arrives in surface
         // coordinates. This is the offset between the two.
@@ -736,6 +749,7 @@ impl DmView {
         }
 
         let view_entity = cx.entity();
+        let drag_view = view_entity.clone();
         let maximize_icon = if self.media_maximized {
             "icons/minimize-2.svg"
         } else {
@@ -757,32 +771,61 @@ impl DmView {
             .border_b_1()
             .border_color(theme.border)
             .child(
-                Icon::default()
-                    .path(kind_icon)
-                    .w(px(15.0))
-                    .h(px(15.0))
-                    .text_color(theme.muted_foreground),
-            )
-            .child(
+                // The kind icon and the item's name drag the window. The
+                // controls to their right keep their own presses.
                 div()
+                    .id("pw-media-window-drag")
+                    .debug_selector(|| "pw-media-window-drag".into())
                     .flex_1()
                     .min_w_0()
                     .flex()
-                    .flex_col()
-                    .gap(px(1.0))
+                    .items_center()
+                    .gap(px(9.0))
                     .child(
-                        div()
-                            .text_size(px(13.0))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(theme.foreground)
-                            .truncate()
-                            .child(viewer.name.clone()),
+                        Icon::default()
+                            .path(kind_icon)
+                            .w(px(15.0))
+                            .h(px(15.0))
+                            .text_color(theme.muted_foreground),
                     )
                     .child(
                         div()
-                            .text_size(px(10.0))
-                            .text_color(theme.muted_foreground)
-                            .child(kind_word),
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap(px(1.0))
+                            .child(
+                                div()
+                                    .text_size(px(13.0))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(theme.foreground)
+                                    .truncate()
+                                    .child(viewer.name.clone()),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(10.0))
+                                    .text_color(theme.muted_foreground)
+                                    .child(kind_word),
+                            ),
+                    )
+                    .on_mouse_down(MouseButton::Left, {
+                        let drag_view = drag_view.clone();
+                        move |event, _, cx| {
+                            let pointer = (event.position.x.as_f32(), event.position.y.as_f32());
+                            let origin = (left, top);
+                            drag_view.update(cx, |view, _cx| {
+                                view.begin_floating_drag(
+                                    crate::gpui_shell::floating::FloatingCard::Media,
+                                    pointer,
+                                    origin,
+                                );
+                            });
+                        }
+                    })
+                    .on_drag(
+                        crate::gpui_shell::floating::CardDrag,
+                        |_, _, _window, cx| cx.new(|_| crate::gpui_shell::floating::DragGhost),
                     ),
             )
             .child(

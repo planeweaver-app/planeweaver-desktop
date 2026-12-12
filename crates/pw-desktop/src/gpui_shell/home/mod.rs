@@ -35,6 +35,8 @@ pub(crate) mod note_surface;
 pub(crate) mod note_tree;
 pub(crate) mod panes;
 
+pub(crate) use note::note_window_rect;
+
 /// A plain-text tooltip for a line whose own words can be truncated.
 ///
 /// A row's second line and a path in the sidebar's foot are the row's only

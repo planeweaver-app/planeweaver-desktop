@@ -1455,11 +1455,11 @@ impl App {
             Key::Escape if note_open => {
                 self.home_escape_note();
             }
+            // An open campaign is the last layer Escape closes. With none
+            // open it does nothing: it never ends the session.
             Key::Escape => {
                 if campaign_open {
                     self.home_close_campaign();
-                } else {
-                    return true;
                 }
             }
             // The screen behind a floating note does not move: its list, tabs

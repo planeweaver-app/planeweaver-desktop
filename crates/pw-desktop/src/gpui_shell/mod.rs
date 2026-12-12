@@ -751,6 +751,7 @@ mod audio;
 mod chrome;
 mod dialog;
 mod dump;
+mod floating;
 mod frame;
 pub(crate) mod home;
 mod input;

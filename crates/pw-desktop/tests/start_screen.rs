@@ -504,8 +504,11 @@ fn one_campaign_is_open_at_a_time_and_closing_returns_to_the_list() {
     assert_eq!(home.focus(), pw_desktop::HomeFocus::Campaigns);
     assert_eq!(app.screen, Screen::Home);
 
-    // Escape on the list itself is still quitting, as it always was.
-    assert!(app.handle_home_key(Key::Escape));
+    // Escape on the list itself is inert: it never ends the session.
+    assert!(!app.handle_home_key(Key::Escape));
+    assert_eq!(app.screen, Screen::Home);
+    // Q is the one quit key the screen has.
+    assert!(app.handle_home_key(Key::Q));
 }
 
 #[test]

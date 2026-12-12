@@ -2242,6 +2242,23 @@ mod tests {
     }
 
     #[test]
+    fn escape_closes_the_app_media_window_without_quitting() {
+        let (root, mut app) = campaign_with_media("viewer-escape");
+        app.media_open_viewer("intro.mp4").expect("the video opens");
+        assert!(app.media_viewer_open());
+
+        assert!(
+            !app.handle_key(crate::Key::Escape),
+            "Escape closes the window; it does not end the session"
+        );
+        assert!(!app.media_viewer_open(), "the media window closed");
+        // With nothing open the same key is inert.
+        assert!(!app.handle_key(crate::Key::Escape));
+        assert!(app.handle_key(crate::Key::Q), "Q still quits");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn an_item_opened_in_the_app_is_not_a_presentation_and_neither_owns_the_other() {
         let (root, mut app) = campaign_with_media("viewer");
         app.media_open_viewer("intro.mp4").expect("the video opens");

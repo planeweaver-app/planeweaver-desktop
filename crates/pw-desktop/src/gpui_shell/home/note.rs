@@ -37,22 +37,37 @@ impl DmView {
             self.note_surface = None;
             self.note_surface_note = None;
             self.note_maximized = false;
+            self.note_position = None;
+            self.floating_drag = None;
             return div().into_any_element();
         };
         if self.note_surface_note != Some(open.note.id) {
             self.note_surface_note = Some(open.note.id);
             self.note_surface = Some(self.new_note_surface(window, cx));
+            // A new note opens where a fresh window opens.
+            self.note_position = None;
         }
         let Some(surface) = self.note_surface.clone() else {
             return div().into_any_element();
         };
         let theme = cx.theme().clone();
         let viewport = window.viewport_size();
-        let (left, top, width, height) = note_window_rect(
+        let (base_left, base_top, width, height) = note_window_rect(
             viewport.width.as_f32(),
             viewport.height.as_f32(),
             self.note_maximized,
         );
+        // A dragged card keeps the origin the DM left it at, clamped into a
+        // window that may have become smaller since. Maximized ignores it.
+        let (left, top) = if self.note_maximized {
+            (base_left, base_top)
+        } else {
+            crate::gpui_shell::floating::clamp_origin(
+                self.note_position.unwrap_or((base_left, base_top)),
+                (width, height),
+                (viewport.width.as_f32(), viewport.height.as_f32()),
+            )
+        };
         let headings = self
             .model
             .read(cx)
@@ -111,6 +126,7 @@ impl DmView {
         let contents_label = pw_i18n::t("home.note.outline.title");
         let detach_label = pw_i18n::t("home.note.window.detach");
         let detach_model = self.model.clone();
+        let drag_view = cx.entity();
         let title_bar = div()
             .h(px(36.0))
             .flex_shrink_0()
@@ -121,31 +137,61 @@ impl DmView {
             .border_b_1()
             .border_color(theme.border)
             .child(
-                Icon::default()
-                    .path("icons/notebook-text.svg")
-                    .w(px(14.0))
-                    .h(px(14.0))
-                    .text_color(theme.muted_foreground),
-            )
-            .child(
+                // The icon and the campaign name are the drag handle. The
+                // buttons on the right keep their own presses: the handle
+                // stops before them.
                 div()
+                    .id("pw-note-window-drag")
+                    .debug_selector(|| "pw-note-window-drag".into())
                     .flex_1()
                     .min_w_0()
                     .flex()
                     .items_center()
-                    .gap(px(6.0))
-                    .text_size(px(12.0))
-                    .text_color(theme.muted_foreground)
+                    .gap(px(8.0))
+                    .child(
+                        Icon::default()
+                            .path("icons/notebook-text.svg")
+                            .w(px(14.0))
+                            .h(px(14.0))
+                            .text_color(theme.muted_foreground),
+                    )
                     .child(
                         div()
                             .min_w_0()
-                            .truncate()
-                            .text_color(theme.foreground)
-                            .font_weight(FontWeight::MEDIUM)
-                            .child(campaign),
+                            .flex()
+                            .items_center()
+                            .gap(px(6.0))
+                            .text_size(px(12.0))
+                            .text_color(theme.muted_foreground)
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_color(theme.foreground)
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .child(campaign),
+                            )
+                            .child("/")
+                            .child(pw_i18n::t("home.section.notes")),
                     )
-                    .child("/")
-                    .child(pw_i18n::t("home.section.notes")),
+                    .on_mouse_down(MouseButton::Left, {
+                        let drag_view = drag_view.clone();
+                        move |event, _, cx| {
+                            let pointer = (event.position.x.as_f32(), event.position.y.as_f32());
+                            let origin = (left, top);
+                            drag_view.update(cx, |view, _cx| {
+                                view.begin_floating_drag(
+                                    crate::gpui_shell::floating::FloatingCard::Note,
+                                    pointer,
+                                    origin,
+                                );
+                            });
+                        }
+                    })
+                    .on_drag(
+                        crate::gpui_shell::floating::CardDrag,
+                        |_, _, _window, cx| cx.new(|_| crate::gpui_shell::floating::DragGhost),
+                    ),
             )
             .child({
                 let detach_model = detach_model.clone();

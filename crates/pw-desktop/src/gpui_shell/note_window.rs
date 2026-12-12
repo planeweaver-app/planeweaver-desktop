@@ -501,31 +501,49 @@ impl Render for NoteWindowView {
             .border_b_1()
             .border_color(theme.border)
             .child(
-                Icon::default()
-                    .path("icons/notebook-text.svg")
-                    .w(px(14.0))
-                    .h(px(14.0))
-                    .text_color(theme.muted_foreground),
-            )
-            .child(
+                // This is an operating-system window, so the bar asks the
+                // compositor to move it: xdg_toplevel.move with the press
+                // serial on Wayland, _NET_WM_MOVERESIZE on X11. The buttons
+                // to the right keep their own presses.
                 div()
+                    .debug_selector(|| "pw-note-os-drag".into())
                     .flex_1()
                     .min_w_0()
                     .flex()
                     .items_center()
-                    .gap(px(6.0))
-                    .text_size(px(12.0))
-                    .text_color(theme.muted_foreground)
+                    .gap(px(8.0))
+                    .child(
+                        Icon::default()
+                            .path("icons/notebook-text.svg")
+                            .w(px(14.0))
+                            .h(px(14.0))
+                            .text_color(theme.muted_foreground),
+                    )
                     .child(
                         div()
                             .min_w_0()
-                            .truncate()
-                            .text_color(theme.foreground)
-                            .font_weight(FontWeight::MEDIUM)
-                            .child(campaign),
+                            .flex()
+                            .items_center()
+                            .gap(px(6.0))
+                            .text_size(px(12.0))
+                            .text_color(theme.muted_foreground)
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_color(theme.foreground)
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .child(campaign),
+                            )
+                            .child("/")
+                            .child(pw_i18n::t("home.section.notes")),
                     )
-                    .child("/")
-                    .child(pw_i18n::t("home.section.notes")),
+                    // Windows moves the window from a caption hit test; the
+                    // other platforms ignore that area and use the move call.
+                    .window_control_area(WindowControlArea::Drag)
+                    .on_mouse_down(MouseButton::Left, |_, window, _| {
+                        window.start_window_move();
+                    }),
             )
             .child({
                 let surface = surface.clone();

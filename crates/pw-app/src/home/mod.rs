@@ -2578,6 +2578,65 @@ mod tests {
     }
 
     #[test]
+    fn escape_closes_the_campaign_and_never_quits_the_start_screen() {
+        let directory = TempDir::new("home-escape-no-quit");
+        let root = directory.path().join("campaigns");
+        write_image(&root.join("Tomb/maps/crypt.png"));
+        let mut app = app_with_library(&root, &directory.path().join("thumbs"));
+        assert!(app.home_open_campaign(0));
+        assert!(app.home().unwrap().is_campaign_open());
+
+        // Escape closes the open campaign, the last layer on the screen.
+        assert!(!app.handle_key(crate::Key::Escape));
+        assert!(!app.home().unwrap().is_campaign_open());
+        assert_eq!(app.screen, Screen::Home);
+
+        // With nothing open it does nothing at all; it is not a quit key.
+        assert!(
+            !app.handle_key(crate::Key::Escape),
+            "a bare Escape must not end the session"
+        );
+        assert_eq!(app.screen, Screen::Home);
+        assert!(app.home().is_some());
+
+        // `q` is the quit key the screen still has.
+        assert!(
+            app.handle_key(crate::Key::Q),
+            "Q remains the one quit key on the start screen"
+        );
+    }
+
+    #[test]
+    fn escape_never_quits_the_editor_and_q_still_does() {
+        let directory = TempDir::new("editor-escape-no-quit");
+        let root = directory.path().join("campaigns");
+        std::fs::create_dir_all(&root).unwrap();
+        let image = directory.path().join("crypt.png");
+        write_image(&image);
+
+        let mut app = app_with_library(&root, &directory.path().join("thumbs"));
+        let id = app.home_request_path(PathTarget::OpenMap).unwrap();
+        app.home_path_chosen(id, &image).unwrap();
+        assert_eq!(app.screen, Screen::Editor);
+
+        // Nothing is open over the map: Escape leaves the session alone.
+        assert!(
+            !app.handle_key(crate::Key::Escape),
+            "a bare Escape must not end the session"
+        );
+        assert_eq!(app.screen, Screen::Editor);
+
+        // The panels still own Escape: it closes one without quitting.
+        assert!(!app.handle_key(crate::Key::Comma));
+        assert!(app.settings_open);
+        assert!(!app.handle_key(crate::Key::Escape));
+        assert!(!app.settings_open);
+        assert_eq!(app.screen, Screen::Editor);
+
+        assert!(app.handle_key(crate::Key::Q), "Q remains the quit key");
+    }
+
+    #[test]
     fn a_chosen_folder_imports_into_a_new_campaign() {
         let directory = TempDir::new("chosen-new");
         let root = directory.path().join("campaigns");

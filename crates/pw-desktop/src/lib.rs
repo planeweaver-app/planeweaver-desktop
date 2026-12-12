@@ -51,8 +51,9 @@
 //!
 //! Keys: `m` opens the map library, `g` the token panel, `,` the settings,
 //! `space` toggles the players' preview, the arrows pan, `+`/`-` zoom, `[`/`]`
-//! resize the brush, `escape` closes a panel or quits, `q` quits, and the
-//! middle mouse button resets the camera.
+//! resize the brush, `escape` closes the layer in front (and does nothing
+//! when none is open), `q` quits, and the middle mouse button resets the
+//! camera.
 
 use std::time::Instant;
 

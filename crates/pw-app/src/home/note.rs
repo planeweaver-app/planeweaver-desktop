@@ -1541,6 +1541,12 @@ mod tests {
             !app.home().unwrap().is_campaign_open(),
             "the third closes the campaign"
         );
+        assert!(
+            !app.handle_key(crate::Key::Escape),
+            "with nothing left to close, Escape must not quit"
+        );
+        assert_eq!(app.screen, crate::Screen::Home);
+        assert!(app.home().is_some());
     }
 
     #[test]
