@@ -43,9 +43,9 @@ jobs:
   test:
     name: test (1.100.1)
     runs-on: ubuntu-24.04
-    # The release workflow measures a cold test-and-AppImage run at under
-    # thirty minutes. This job compiles the dev/test profile only, with no
-    # AppImage and no release graph; forty is headroom, not a budget.
+    # The release run only builds and packages; the suite runs here, on every
+    # pull request. This job compiles the dev/test profile only, with no
+    # AppImage and no release graph; forty minutes is headroom, not a budget.
     timeout-minutes: 40
     env:
       # The runner has four cores. The wrapper caps at two unless told
@@ -53,6 +53,8 @@ jobs:
       CARGO_BUILD_JOBS: "4"
     steps:
       - uses: actions/checkout@v5
+      # Catches a drifted Cargo.lock whose gpu-allocator lost wgpu-hal's `windows` version, which broke the first tagged release.
+      - run: tools/dev/check-windows-lock.sh
       - uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: 1.100.1
@@ -80,7 +82,7 @@ jobs:
           sudo apt-get install -y \
             libpipewire-0.3-dev libfontconfig1-dev \
             libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev
-      # The workspace, as linux.yml runs it, in the dev/test profile: no
-      # --release, no AppImage, no artifact. The GPU benchmarks are ignored,
-      # so the runner needs no GPU.
+      # The workspace suite in the dev/test profile: no --release, no
+      # AppImage, no artifact. The GPU benchmarks are ignored, so the runner
+      # needs no GPU.
       - run: tools/dev/cargo.sh test --workspace --locked
