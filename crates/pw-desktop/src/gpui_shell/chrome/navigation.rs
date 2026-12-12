@@ -165,28 +165,22 @@ pub(crate) fn apply_view_segment_press(app: &mut crate::App, index: usize) {
 /// The face of the strip's compact/expand control.
 ///
 /// The icon names the state a press asks for, not the one drawn: a compact
-/// strip offers `expand`, an expanded one `collapse`. When the window's floor
-/// is what keeps the strip compact, the face still offers `expand` and its
-/// label carries the width the words need, so the button never pretends the
-/// strip is something the window cannot draw.
+/// strip offers `expand`, an expanded one `collapse`. The control is drawn
+/// only where the labelled strip fits (`nav_can_expand`), so both faces are
+/// always reachable and there is no third "cannot expand" face to explain.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum NavToggleFace {
     /// The strip is labelled; a press asks for icons.
     Collapse,
-    /// The DM asked for icons and the window honours it; a press asks for
+    /// The strip is compact because the DM asked for icons; a press asks for
     /// the words.
     Expand,
-    /// The DM asked for the words and the window is too narrow for them; a
-    /// press still asks for them and the label says the width they need.
-    ExpandWhy,
 }
 
 impl NavToggleFace {
-    pub(crate) fn of(expanded: bool, floored: bool) -> Self {
+    pub(crate) fn of(expanded: bool) -> Self {
         if expanded {
             Self::Collapse
-        } else if floored {
-            Self::ExpandWhy
         } else {
             Self::Expand
         }
@@ -195,7 +189,7 @@ impl NavToggleFace {
     pub(crate) fn icon(self) -> &'static str {
         match self {
             Self::Collapse => "icons/chevron-left.svg",
-            Self::Expand | Self::ExpandWhy => "icons/chevron-right.svg",
+            Self::Expand => "icons/chevron-right.svg",
         }
     }
 
@@ -203,26 +197,67 @@ impl NavToggleFace {
         match self {
             Self::Collapse => "chrome.nav.collapse",
             Self::Expand => "chrome.nav.expand",
-            Self::ExpandWhy => "chrome.nav.expand_why",
         }
     }
 
-    /// The tooltip and the accessible name: the why form names the width the
-    /// words need, so the strip's compact state always has an explanation.
+    /// The tooltip and the accessible name.
     pub(crate) fn label(self) -> String {
-        match self {
-            Self::ExpandWhy => pw_i18n::t_args(
-                self.key(),
-                &[("width", &format!("{NAV_LABELLED_MIN_WIDTH:.0}"))],
-            ),
-            _ => pw_i18n::t(self.key()).to_string(),
-        }
+        pw_i18n::t(self.key()).to_string()
     }
 }
 
+/// One button of the bottom strip.
+///
+/// The array is the order the strip draws and the order the panels are
+/// taught: the home screen's own sections — Maps, Characters, Notes, Media —
+/// and then the map-only panels, Tokens and Settings.
+pub(crate) struct NavPanel {
+    pub(crate) label: &'static str,
+    pub(crate) key: &'static str,
+    pub(crate) icon: &'static str,
+    pub(crate) panel: Panel,
+}
+
+pub(crate) const NAV_PANELS: [NavPanel; 6] = [
+    NavPanel {
+        label: "chrome.nav.maps",
+        key: "M",
+        icon: "icons/map.svg",
+        panel: Panel::Library,
+    },
+    NavPanel {
+        label: "chrome.nav.characters",
+        key: "C",
+        icon: "icons/users.svg",
+        panel: Panel::Characters,
+    },
+    NavPanel {
+        label: "chrome.nav.notes",
+        key: "N",
+        icon: "icons/notebook-text.svg",
+        panel: Panel::Notes,
+    },
+    NavPanel {
+        label: "chrome.nav.media",
+        key: "I",
+        icon: "icons/images.svg",
+        panel: Panel::Media,
+    },
+    NavPanel {
+        label: "chrome.nav.tokens",
+        key: "G",
+        icon: "icons/gallery-vertical-end.svg",
+        panel: Panel::Tokens,
+    },
+    NavPanel {
+        label: "chrome.nav.settings",
+        key: ",",
+        icon: "icons/settings.svg",
+        panel: Panel::Settings,
+    },
+];
+
 impl DmView {
-    /// The shortcut hint's width: its own content, or the full bar while it
-    /// is carrying a players' window notice.
     pub(crate) fn hint_width(&self, model: &Entity<Model>, window: &Window, cx: &App) -> f32 {
         if model.read(cx).app.share_notice.is_some() {
             return HINT_MAX_WIDTH;
@@ -261,8 +296,6 @@ impl DmView {
     pub(crate) fn navigation(&self, model: &Entity<Model>, cx: &App) -> AnyElement {
         let layout = self.hud_layout(cx);
         let expanded = layout.nav_expanded;
-        let requested = model.read(cx).app.appearance.nav_expanded;
-        let floored = requested && !expanded;
         let open_panel = panel_of(&model.read(cx).app);
         let mut row = div()
             .absolute()
@@ -278,41 +311,12 @@ impl DmView {
             .border_1()
             .border_color(cx.theme().border)
             .shadow_md();
-        for (index, (label, key, icon, panel)) in [
-            (
-                pw_i18n::t("chrome.nav.maps"),
-                "M",
-                "icons/map.svg",
-                Panel::Library,
-            ),
-            (
-                pw_i18n::t("chrome.nav.tokens"),
-                "G",
-                "icons/gallery-vertical-end.svg",
-                Panel::Tokens,
-            ),
-            (
-                pw_i18n::t("chrome.nav.media"),
-                "I",
-                "icons/images.svg",
-                Panel::Media,
-            ),
-            (
-                pw_i18n::t("chrome.nav.notes"),
-                "N",
-                "icons/notebook-text.svg",
-                Panel::Notes,
-            ),
-            (
-                pw_i18n::t("chrome.nav.settings"),
-                ",",
-                "icons/settings.svg",
-                Panel::Settings,
-            ),
-        ]
-        .into_iter()
-        .enumerate()
-        {
+        // The order is the home screen's own section order — Maps,
+        // Characters, Notes, Media — and then the map-only panels, Tokens
+        // and Settings. The strip and the campaign pane teach one sequence.
+        for (index, entry) in NAV_PANELS.into_iter().enumerate() {
+            let label = pw_i18n::t(entry.label);
+            let (key, icon, panel) = (entry.key, entry.icon, entry.panel);
             let model = model.clone();
             let open = open_panel == Some(panel);
             row = row.child(
@@ -368,36 +372,36 @@ impl DmView {
             );
         }
 
-        // The last button folds the words away or brings them back. It is the
-        // dock's own footer gesture in the strip's direction, and the icon
-        // names what a press asks for rather than what is drawn: a press on a
-        // compact strip asks for labels even when the window's floor is what
-        // keeps them off, and the tooltip carries the width they need.
-        let (icon, label) = {
-            let face = NavToggleFace::of(expanded, floored);
-            (face.icon(), face.label())
-        };
-        let model_for_toggle = model.clone();
-        row = row.child(
-            Button::new("pw-nav-toggle")
-                .ghost()
-                .w(px(NAV_TOGGLE))
-                .h(px(NAV_TOGGLE))
-                .my(px(NAV_PAD))
-                .flex_shrink_0()
-                .accessibility_label(label.clone())
-                .tooltip(label)
-                .icon(
-                    Icon::default()
-                        .path(icon)
-                        .w(px(16.0))
-                        .h(px(16.0))
-                        .text_color(cx.theme().muted_foreground),
-                )
-                .on_click(move |_, _, cx| {
-                    model_for_toggle.update(cx, |model, cx| model.press_nav_toggle(cx));
-                }),
-        );
+        // The last button folds the words away or brings them back. It is
+        // drawn only where the labelled strip fits: below
+        // `NAV_LABELLED_MIN_WIDTH` a press could not change the strip, so the
+        // control is absent rather than offered and ignored. When it is
+        // drawn, its icon names what a press asks for.
+        if layout.nav_toggle {
+            let face = NavToggleFace::of(expanded);
+            let (icon, label) = (face.icon(), face.label());
+            let model_for_toggle = model.clone();
+            row = row.child(
+                Button::new("pw-nav-toggle")
+                    .ghost()
+                    .w(px(NAV_TOGGLE))
+                    .h(px(NAV_TOGGLE))
+                    .my(px(NAV_PAD))
+                    .flex_shrink_0()
+                    .accessibility_label(label.clone())
+                    .tooltip(label)
+                    .icon(
+                        Icon::default()
+                            .path(icon)
+                            .w(px(16.0))
+                            .h(px(16.0))
+                            .text_color(cx.theme().muted_foreground),
+                    )
+                    .on_click(move |_, _, cx| {
+                        model_for_toggle.update(cx, |model, cx| model.press_nav_toggle(cx));
+                    }),
+            );
+        }
         row.into_any_element()
     }
 

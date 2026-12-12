@@ -976,6 +976,32 @@ impl HomeState {
         &self.characters
     }
 
+    /// Scan the open campaign's characters again.
+    ///
+    /// The map's Characters panel calls this when it opens: a character
+    /// written while the map was open is on disk but not in the list the
+    /// campaign read at open time. A sheet that pointed at a character the
+    /// scan no longer finds is closed, exactly as the full refresh does.
+    pub fn refresh_characters(&mut self) {
+        let Some(campaign) = self.opened_campaign().cloned() else {
+            self.characters.clear();
+            self.character_folders.clear();
+            return;
+        };
+        let character_scan = CharacterStore::from_campaign(&campaign).scan();
+        self.characters = character_scan.characters;
+        self.character_folders =
+            categories::ordered_character_folders(&campaign, &character_scan.folders);
+        if self.open_character.as_ref().is_some_and(|open| {
+            !self
+                .characters
+                .iter()
+                .any(|entry| entry.character.id == open.character.id)
+        }) {
+            self.open_character = None;
+        }
+    }
+
     /// The open campaign's notes.
     pub fn notes(&self) -> &[NoteEntry] {
         &self.notes
@@ -1654,6 +1680,16 @@ impl HomeState {
             PathTarget::ImportMedia => self
                 .opened_campaign()
                 .map(|campaign| campaign.path.join(pw_store::media::MEDIA_DIR)),
+            // The token's picture starts where the DM's pictures are: the
+            // campaign's media folder, or the map's own folder without one.
+            PathTarget::TokenImage => self
+                .opened_campaign()
+                .map(|campaign| campaign.path.join(pw_store::media::MEDIA_DIR))
+                .filter(|path| path.is_dir())
+                .or_else(|| {
+                    self.opened_campaign()
+                        .map(|campaign| campaign.maps_dir.clone())
+                }),
             PathTarget::ImportNewCampaign
             | PathTarget::ImportImageNewCampaign
             | PathTarget::LibraryRoot

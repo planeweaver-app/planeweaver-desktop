@@ -1,9 +1,9 @@
 //! The sheet every panel sits in, and the anatomy every panel is built from.
 //!
-//! One vocabulary for the three right-hand panels: a section label, a field, a
-//! hint, a status row, an empty state and a foot. They exist so Maps, Tokens
-//! and Settings cannot drift into three different section rhythms; the
-//! numbers are in `DESIGN.md` under *Panel anatomy*.
+//! One vocabulary for the right-hand panels: a section label, a field, a
+//! hint, a status row, an empty state and a foot. They exist so the panels
+//! cannot drift into different section rhythms; the numbers are in
+//! `DESIGN.md` under *Panel anatomy*.
 
 use super::*;
 
@@ -382,6 +382,11 @@ impl Panel {
                 "icons/map.svg",
                 t("panel.library.title"),
                 t("panel.library.description"),
+            ),
+            Panel::Characters => (
+                "icons/users.svg",
+                t("panel.characters.title"),
+                t("panel.characters.description"),
             ),
             Panel::Tokens => (
                 "icons/gallery-vertical-end.svg",

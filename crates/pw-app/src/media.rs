@@ -891,6 +891,7 @@ impl App {
         self.media_open = true;
         self.library_open = false;
         self.tokens_open = false;
+        self.characters_open = false;
         self.settings_open = false;
         self.notes_open = false;
         self.media.error = None;

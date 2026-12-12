@@ -111,7 +111,12 @@ impl App {
             }
             return false;
         }
-        if self.tokens_open || self.settings_open || self.media_open || self.notes_open {
+        if self.tokens_open
+            || self.settings_open
+            || self.media_open
+            || self.notes_open
+            || self.characters_open
+        {
             // The Notes panel's own layers close first: Escape dismisses the
             // menu, the confirmation or the rename form, and only an Escape
             // with none of them in front closes the sheet.
@@ -172,6 +177,13 @@ impl App {
                         self.open_tokens();
                     }
                 }
+                Key::C if !self.modifiers.control => {
+                    if self.characters_open {
+                        self.close_characters();
+                    } else {
+                        self.open_characters();
+                    }
+                }
                 Key::Comma => {
                     if self.settings_open {
                         self.close_settings();
@@ -223,6 +235,13 @@ impl App {
             }
             Key::V if self.modifiers.control => {
                 self.paste_tokens();
+            }
+            // Plain `c` is the Characters panel: the same key the strip's
+            // button names. Ctrl+C is the selection's clipboard above, so
+            // the two never share a press.
+            Key::C => {
+                self.open_characters();
+                return false;
             }
             // Delete and Backspace remove the whole selection in one
             // document change and one undo step (ADR 0014).

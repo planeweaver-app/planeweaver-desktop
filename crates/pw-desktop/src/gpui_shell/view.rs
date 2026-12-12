@@ -111,6 +111,9 @@ pub(crate) struct DmView {
     /// the window before it takes the picture. Off in an ordinary run, where
     /// a resize leaves the camera where the DM put it.
     pub(crate) fit_on_resize: bool,
+    /// A proof zoom applied after every fit, so a capture can show a token's
+    /// art at a legible size without driving the camera by hand.
+    pub(crate) proof_zoom: Option<f32>,
     /// The token gallery's decoded thumbnails, keyed by file name.
     pub(crate) thumbs: HashMap<String, Arc<RenderImage>>,
     pub(crate) thumbs_panel: Option<Panel>,
@@ -273,6 +276,8 @@ pub(crate) struct DmView {
     pub(crate) map_epoch: u64,
 
     pub(crate) label_input: Entity<InputState>,
+    /// The Characters panel's search field.
+    pub(crate) character_search_input: Entity<InputState>,
     /// The selected token's free size, in grid cells.
     pub(crate) token_cells_input: Entity<InputState>,
     /// The selected token's rotation, in degrees.
@@ -478,7 +483,23 @@ impl DmView {
         });
         let character_field_input = cx.new(|cx| InputState::new(window, cx));
         let character_amount_input = cx.new(|cx| InputState::new(window, cx).placeholder("0"));
+        let character_search_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(pw_i18n::t("characters.search.placeholder"))
+        });
         let mut subs = Vec::new();
+        let search_model = model.clone();
+        subs.push(cx.subscribe(
+            &character_search_input,
+            move |_this, state, event: &InputEvent, cx| {
+                if let InputEvent::Change = event {
+                    let text = state.read(cx).value().to_string();
+                    search_model.update(cx, |model, cx| {
+                        model.app.set_character_search(&text);
+                        cx.notify();
+                    });
+                }
+            },
+        ));
         let form_name_model = model.clone();
         subs.push(cx.subscribe(
             &home_campaign_name_input,
@@ -968,6 +989,10 @@ impl DmView {
             fitted: false,
             last_size: None,
             fit_on_resize: std::env::var("PLANEWEAVER_GPUI_SIZE").is_ok(),
+            proof_zoom: std::env::var("PLANEWEAVER_GPUI_ZOOM")
+                .ok()
+                .and_then(|value| value.parse::<f32>().ok())
+                .filter(|zoom| *zoom > 0.0),
             thumbs: HashMap::new(),
             thumbs_panel: None,
             home_thumbs: HashMap::new(),
@@ -1034,6 +1059,7 @@ impl DmView {
             character_amount: String::new(),
             map_epoch,
             label_input,
+            character_search_input,
             token_cells_input,
             token_rotation_input,
             token_color_picker,
@@ -1177,6 +1203,7 @@ impl DmView {
             self.library_rename_input.clone(),
             self.character_field_input.clone(),
             self.character_amount_input.clone(),
+            self.character_search_input.clone(),
         ];
         // The colour pickers own a hex field of their own. Without it here,
         // typing a colour would switch tools on every hex digit: `3` is a
@@ -1471,6 +1498,10 @@ impl DmView {
             (&self.library_rename_input, "modal.name"),
             (&self.note_folder_input, "home.note.folder.name_placeholder"),
             (&self.note_move_input, "home.note.folder.path_placeholder"),
+            (
+                &self.character_search_input,
+                "characters.search.placeholder",
+            ),
         ] {
             input.update(cx, |state, cx| {
                 state.set_placeholder(pw_i18n::t(key), window, cx)

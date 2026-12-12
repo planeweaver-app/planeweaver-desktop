@@ -256,6 +256,7 @@ impl App {
         self.library_rename = None;
         self.library_error = None;
         self.tokens_open = false;
+        self.characters_open = false;
         self.settings_open = false;
         self.media_open = false;
         self.notes_open = false;
@@ -296,9 +297,13 @@ impl App {
     pub fn open_tokens(&mut self) {
         self.tokens_open = true;
         self.library_open = false;
+        self.characters_open = false;
         self.settings_open = false;
         self.media_open = false;
         self.notes_open = false;
+        self.token_image_notice = None;
+        self.token_image_error = None;
+        self.token_image_picker = false;
         self.stop_presentation();
         self.media_close_viewer();
         self.media_delete = None;
@@ -315,6 +320,56 @@ impl App {
     /// Close the token panel.
     pub fn close_tokens(&mut self) {
         self.tokens_open = false;
+        self.token_image_picker = false;
+    }
+
+    /// Open the Characters panel.
+    ///
+    /// The campaign's character list is read again: a character added or
+    /// renamed while the map was open is the one most likely to be placed
+    /// next. A selection that no longer exists is dropped rather than
+    /// pointing at a file that is gone.
+    pub fn open_characters(&mut self) {
+        self.characters_open = true;
+        self.library_open = false;
+        self.tokens_open = false;
+        self.settings_open = false;
+        self.media_open = false;
+        self.notes_open = false;
+        self.stop_presentation();
+        self.media_close_viewer();
+        self.media_delete = None;
+        self.character_notice = None;
+        self.character_error = None;
+        if let Some(home) = self.home.as_mut() {
+            home.refresh_characters();
+        }
+        let existing = self
+            .home
+            .as_ref()
+            .map(|home| {
+                home.characters()
+                    .iter()
+                    .any(|entry| Some(entry.character.id) == self.character_selection)
+            })
+            .unwrap_or(false);
+        if !existing {
+            self.character_selection = None;
+        }
+        if self.character_selection.is_none() {
+            self.character_selection = self
+                .home
+                .as_ref()
+                .and_then(|home| home.characters().first())
+                .map(|entry| entry.character.id);
+        }
+    }
+
+    /// Close the Characters panel.
+    pub fn close_characters(&mut self) {
+        self.characters_open = false;
+        self.character_notice = None;
+        self.character_error = None;
     }
 
     /// Open the settings panel with the document's current values in its
@@ -324,6 +379,7 @@ impl App {
         self.settings_scope = SettingsScope::Document;
         self.library_open = false;
         self.tokens_open = false;
+        self.characters_open = false;
         self.media_open = false;
         self.notes_open = false;
         self.stop_presentation();
@@ -349,6 +405,7 @@ impl App {
         self.settings_scope = SettingsScope::Global;
         self.library_open = false;
         self.tokens_open = false;
+        self.characters_open = false;
         self.media_open = false;
         self.notes_open = false;
         self.stop_presentation();
@@ -488,6 +545,10 @@ impl App {
     pub fn close_panels(&mut self) {
         self.library_open = false;
         self.tokens_open = false;
+        self.characters_open = false;
+        self.character_notice = None;
+        self.character_error = None;
+        self.token_image_picker = false;
         self.settings_open = false;
         self.media_open = false;
         self.media.menu = None;
@@ -512,7 +573,11 @@ impl App {
     /// Share is deliberately absent: it is a dropdown under its own control
     /// and does not take the right-hand column the sheets live in.
     pub fn panel_open(&self) -> bool {
-        self.library_open || self.tokens_open || self.settings_open || self.media_open
+        self.library_open
+            || self.tokens_open
+            || self.characters_open
+            || self.settings_open
+            || self.media_open
     }
 
     /// Nothing has to be selected, but keeping the selection across an

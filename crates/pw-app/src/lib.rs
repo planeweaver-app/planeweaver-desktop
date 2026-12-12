@@ -42,6 +42,7 @@ pub mod appearance;
 pub mod args;
 pub mod assets;
 pub mod camera;
+pub mod characters;
 pub mod document;
 pub mod glance;
 mod history;

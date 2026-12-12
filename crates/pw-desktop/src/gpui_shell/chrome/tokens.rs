@@ -8,6 +8,8 @@
 use super::panel::*;
 use super::*;
 
+use crate::PathTarget;
+
 /// The colour picker's colour for a token's stored channels.
 pub(crate) fn hsla_from_token_color(color: TokenColor) -> Hsla {
     Rgba {
@@ -84,7 +86,16 @@ impl DmView {
         model: &Entity<Model>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let (images, selected_image, tokens, selection, snap, has_map_folder) = {
+        let (
+            images,
+            selected_image,
+            tokens,
+            selection,
+            snap,
+            has_map_folder,
+            image_notice,
+            image_error,
+        ) = {
             let model = model.read(cx);
             let app = &model.app;
             (
@@ -111,9 +122,17 @@ impl DmView {
                 app.token_selection.clone(),
                 app.token_snap,
                 app.map_directory.is_some(),
+                app.token_image_notice.clone(),
+                app.token_image_error.clone(),
             )
         };
         let mut body = div().flex().flex_col().gap(px(PANEL_SECTION_GAP));
+        if let Some(error) = &image_error {
+            body = body.child(panel_status(StatusTone::Error, error.clone(), cx));
+        }
+        if let Some(notice) = &image_notice {
+            body = body.child(panel_status(StatusTone::Success, notice.clone(), cx));
+        }
 
         // Token images: where the art comes from, then the art.
         let model_for_image = model.clone();
@@ -271,6 +290,207 @@ impl DmView {
                     token.label.clone()
                 };
                 let mut fields = div().flex().flex_col().gap(px(10.0));
+
+                // The token's picture: what it draws now, the two actions
+                // that change it, and the sources the Change control offers.
+                let (image, picker_open, media_entries, has_media) = {
+                    let model = model.read(cx);
+                    let app = &model.app;
+                    let media_entries = if app.token_image_picker {
+                        app.media
+                            .index
+                            .entries
+                            .iter()
+                            .filter(|entry| entry.kind != pw_store::media::MediaKind::Video)
+                            .cloned()
+                            .collect::<Vec<_>>()
+                    } else {
+                        Vec::new()
+                    };
+                    (
+                        token.image.clone(),
+                        app.token_image_picker,
+                        media_entries,
+                        app.media.media_dir().is_some(),
+                    )
+                };
+                let preview = match image
+                    .as_ref()
+                    .and_then(|image| self.thumb(image.as_str(), cx))
+                {
+                    Some(image) => img(ImageSource::Render(image))
+                        .object_fit(ObjectFit::Cover)
+                        .w(px(56.0))
+                        .h(px(56.0))
+                        .rounded(px(28.0))
+                        .into_any_element(),
+                    None => div()
+                        .w(px(56.0))
+                        .h(px(56.0))
+                        .rounded(px(28.0))
+                        .bg(hsla_from_token_color(token.color))
+                        .border_1()
+                        .border_color(cx.theme().border)
+                        .into_any_element(),
+                };
+                let current = match image.as_ref() {
+                    Some(image) => {
+                        pw_i18n::t_args("tokens.image.current", &[("name", image.as_str())])
+                    }
+                    None => pw_i18n::t("tokens.image.none").to_string(),
+                };
+                let model_for_picker = model.clone();
+                let change = Button::new("pw-token-image-change")
+                    .h(px(30.0))
+                    .label(pw_i18n::t("tokens.image.change"))
+                    .accessibility_label(pw_i18n::t("tokens.image.change"))
+                    .on_click(move |_, _, cx| {
+                        model_for_picker.update(cx, |model, cx| {
+                            model.app.token_image_picker = !model.app.token_image_picker;
+                            cx.notify();
+                        });
+                    });
+                let model_for_remove = model.clone();
+                let remove = Button::new("pw-token-image-remove")
+                    .h(px(30.0))
+                    .label(pw_i18n::t("tokens.image.remove"))
+                    .accessibility_label(pw_i18n::t("tokens.image.remove"))
+                    .disabled(image.is_none())
+                    .on_click(move |_, _, cx| {
+                        model_for_remove.update(cx, |model, cx| {
+                            model.app.remove_token_image();
+                            model.schedule_save_wake(cx);
+                            cx.notify();
+                        });
+                    });
+                let mut picture = div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.0))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(10.0))
+                            .child(preview)
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(6.0))
+                                    .child(
+                                        div()
+                                            .text_size(px(12.0))
+                                            .line_height(relative(1.4))
+                                            .text_color(cx.theme().foreground)
+                                            .truncate()
+                                            .child(current),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .flex_wrap()
+                                            .gap(px(4.0))
+                                            .child(change)
+                                            .child(remove),
+                                    ),
+                            ),
+                    )
+                    .child(panel_hint(pw_i18n::t("tokens.image.hint"), cx).into_any_element());
+                if picker_open {
+                    let model_for_file = model.clone();
+                    let choose_file = Button::new("pw-token-image-file")
+                        .h(px(30.0))
+                        .label(pw_i18n::t("tokens.image.choose_file"))
+                        .accessibility_label(pw_i18n::t("tokens.image.choose_file"))
+                        .on_click(move |_, _, cx| {
+                            model_for_file.update(cx, |model, cx| {
+                                model.home_choose_path(PathTarget::TokenImage, cx);
+                            });
+                        });
+                    let mut sources = div().flex().flex_col().gap(px(6.0)).child(
+                        div()
+                            .text_size(px(12.0))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(cx.theme().foreground)
+                            .child(pw_i18n::t("tokens.image.from_media")),
+                    );
+                    if has_media && !media_entries.is_empty() {
+                        let mut tiles = div().flex().flex_wrap().gap(px(6.0));
+                        for entry in &media_entries {
+                            let thumb = self.media_thumb(entry, cx);
+                            let relative = entry.relative_path();
+                            let name = entry.name.clone();
+                            let model_for_media = model.clone();
+                            let mut tile = div()
+                                .id(format!("pw-token-media-{relative}"))
+                                .w(px(44.0))
+                                .h(px(44.0))
+                                .rounded(px(6.0))
+                                .overflow_hidden()
+                                .bg(cx.theme().muted)
+                                .cursor_pointer()
+                                .role(gpui_kit::Role::Button)
+                                .aria_label(pw_i18n::t_args(
+                                    "tokens.tile.label",
+                                    &[("name", &name)],
+                                ))
+                                .on_click(move |_, _, cx| {
+                                    model_for_media.update(cx, |model, cx| {
+                                        if let Err(error) =
+                                            model.app.token_image_from_media(&relative)
+                                        {
+                                            model.app.token_image_error = Some(error);
+                                        }
+                                        model.schedule_save_wake(cx);
+                                        cx.notify();
+                                    });
+                                });
+                            if let Some(thumb) = thumb {
+                                tile = tile.child(
+                                    img(ImageSource::Render(thumb))
+                                        .object_fit(ObjectFit::Cover)
+                                        .size_full(),
+                                );
+                            } else {
+                                tile = tile.child(
+                                    div()
+                                        .size_full()
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .child(
+                                            Icon::default()
+                                                .path("icons/images.svg")
+                                                .w(px(18.0))
+                                                .h(px(18.0))
+                                                .text_color(cx.theme().muted_foreground),
+                                        ),
+                                );
+                            }
+                            tiles = tiles.child(tile);
+                        }
+                        sources = sources.child(tiles);
+                    } else if !has_media {
+                        sources = sources.child(
+                            panel_hint(pw_i18n::t("tokens.image.no_campaign"), cx)
+                                .into_any_element(),
+                        );
+                    } else {
+                        sources = sources.child(
+                            panel_hint(pw_i18n::t("tokens.image.no_media"), cx).into_any_element(),
+                        );
+                    }
+                    picture = picture.child(sources).child(choose_file);
+                }
+                fields = fields.child(panel_field(
+                    pw_i18n::t("tokens.image"),
+                    picture.into_any_element(),
+                    None,
+                    cx,
+                ));
 
                 // Label.
                 fields = fields.child(panel_field(

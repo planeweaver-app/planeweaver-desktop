@@ -748,6 +748,7 @@ impl App {
         self.notes_open = true;
         self.library_open = false;
         self.tokens_open = false;
+        self.characters_open = false;
         self.settings_open = false;
         self.media_open = false;
         self.stop_presentation();

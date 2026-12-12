@@ -314,11 +314,9 @@ impl Model {
 
     /// Ask the panel strip for the state its toggle names.
     ///
-    /// The request is what persists; the width floor still decides what is
-    /// drawn, so at a window too narrow for the words the strip stays icons
-    /// and the toggle's tooltip has already said why. Asking for labels while
-    /// the floor wins is still recorded: they appear as soon as the window can
-    /// hold them, without another press.
+    /// The request is what persists; the width still decides what is drawn.
+    /// The toggle is drawn only where the labelled strip fits, so a press
+    /// always changes the strip on screen.
     pub(crate) fn press_nav_toggle(&mut self, cx: &mut Context<Self>) {
         let expanded =
             super::chrome::nav_shows_labels(self.app.appearance.nav_expanded, self.last_logical.0);
@@ -430,6 +428,13 @@ impl Model {
                     self.app.close_library();
                 } else {
                     self.app.open_library();
+                }
+            }
+            Panel::Characters => {
+                if self.app.characters_open {
+                    self.app.close_characters();
+                } else {
+                    self.app.open_characters();
                 }
             }
             Panel::Tokens => {

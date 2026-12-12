@@ -216,6 +216,27 @@ pub struct App {
     pub token_image_index: usize,
     /// The token panel: the gallery and the tokens already on the map.
     pub tokens_open: bool,
+    /// The Characters panel: the campaign's people, placeable on the map.
+    pub characters_open: bool,
+    /// Which character the Characters panel points at.
+    ///
+    /// It is the character the panel's one action would place; the map's own
+    /// selection is [`App::token_selection`], a different thing.
+    pub character_selection: Option<uuid::Uuid>,
+    /// The Characters panel's search field.
+    pub character_search: String,
+    /// What the Characters panel last did, for its status row.
+    pub character_notice: Option<String>,
+    /// Why the Characters panel's last action failed, for its status row.
+    pub character_error: Option<String>,
+    /// The token panel's image source picker is open.
+    ///
+    /// View state: it never reaches the document or the players' window.
+    pub token_image_picker: bool,
+    /// The last token-image change, for the token panel's status row.
+    pub token_image_notice: Option<String>,
+    /// Why the last token-image change failed, for its status row.
+    pub token_image_error: Option<String>,
     /// The settings panel.
     pub settings_open: bool,
     /// The media panel: the campaign's pictures, animations and video.
@@ -548,6 +569,14 @@ impl App {
             token_images: Vec::new(),
             token_image_index: 0,
             tokens_open: false,
+            characters_open: false,
+            character_selection: None,
+            character_search: String::new(),
+            character_notice: None,
+            character_error: None,
+            token_image_picker: false,
+            token_image_notice: None,
+            token_image_error: None,
             settings_open: false,
             media_open: false,
             media: MediaState::default(),
@@ -646,6 +675,7 @@ impl App {
         // PLANEWEAVER_FRAME_LOG.
         match std::env::var("PLANEWEAVER_PANEL").as_deref() {
             Ok("tokens") => app.open_tokens(),
+            Ok("characters") => app.open_characters(),
             Ok("settings") => app.open_settings(),
             _ => {}
         }

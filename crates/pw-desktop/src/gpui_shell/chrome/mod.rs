@@ -45,11 +45,14 @@ const RAIL_HEIGHT: f32 = RAIL_PAD * 2.0
     + RAIL_GAP
     + RAIL_TOGGLE;
 
-/// The five sheet buttons at their labelled width: the row's own padding,
-/// the gaps and 108.2 points of icon, word and keycap each.
-const NAV_LABELS_WIDTH: f32 = 565.0;
-/// The same five targets as icons only.
-const NAV_ICONS_WIDTH: f32 = 245.0;
+/// The six sheet buttons at their labelled width: the row's own 4 px
+/// padding on each side, five 4 px gaps and 108.2 points of icon, word and
+/// keycap each — 8 + 6 × 108.2 + 5 × 4 = 677.2.
+const NAV_LABELS_WIDTH: f32 = 677.2;
+/// The same six targets as icons only, at the dock's 44.2 px: 8 + 6 × 44.2 +
+/// 5 × 4 = 293.2. Both are at least the 44 px a pointer target needs; adding
+/// Characters widened the strip instead of squeezing its neighbours.
+const NAV_ICONS_WIDTH: f32 = 293.2;
 const NAV_HEIGHT: f32 = 48.0;
 const NAV_GAP: f32 = 4.0;
 /// The strip's own padding, which the toggle's vertical margin repeats so a
@@ -60,24 +63,24 @@ const NAV_PAD: f32 = 4.0;
 /// footer toggle, so the two strips teach the same gesture at the same size.
 const NAV_TOGGLE: f32 = 32.0;
 
-/// The labelled strip: the five sheet buttons exactly as they were, plus the
-/// toggle and the gap before it. The toggle is a fixed square, so the five
-/// words keep the points they had and adding it widens the card rather than
-/// squeezing a label.
+/// The labelled strip: the six sheet buttons at their labelled width, plus
+/// the toggle and the gap before it. The toggle is a fixed square, so the
+/// six words keep the points they need and adding it widens the card rather
+/// than squeezing a label.
 pub(crate) const NAV_LABELLED_WIDTH: f32 = NAV_LABELS_WIDTH + NAV_GAP + NAV_TOGGLE;
-/// The icon strip plus the same toggle: the five 44.2 px targets keep their
+/// The icon strip plus the same toggle: the six 44.2 px targets keep their
 /// size too.
 pub(crate) const NAV_ICONS_TOTAL_WIDTH: f32 = NAV_ICONS_WIDTH + NAV_GAP + NAV_TOGGLE;
 
 /// The smallest window that holds the labelled strip beside a view switch
 /// centred on the window.
 ///
-/// The labelled strip ends at 20 + 601 = 621, the switch's left edge is
+/// The labelled strip ends at 20 + 713.2 = 733.2, the switch's left edge is
 /// `width / 2 - 122`, and the scaffold leaves 10 points between neighbours,
-/// so 621 + 10 + 122 = 753 is the least half-width: 1506. Rounded up to 1512
-/// so the two ends never sit on the same pixel and the width stays a whole
-/// number of pixels at the usual scale factors (1512 = 8 × 189).
-pub(crate) const NAV_LABELLED_MIN_WIDTH: f32 = 1512.0;
+/// so 733.2 + 10 + 122 = 865.2 is the least half-width: 1730.4. Rounded up
+/// to 1736 so the two ends never sit on the same pixel and the width stays a
+/// whole number of pixels at the usual scale factors (1736 = 8 × 217).
+pub(crate) const NAV_LABELLED_MIN_WIDTH: f32 = 1736.0;
 
 /// The DM/players switch: two buttons, each with an icon and its own word.
 /// 200 held the English pair and not "Vista del DM" beside "Jugadores":
@@ -288,7 +291,8 @@ impl HudRect {
 /// surface and the layout tests all answer with the same facts.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct ChromeInput {
-    /// A right-hand sheet (library, tokens or settings) is open.
+    /// A right-hand sheet is open: Maps, Characters, Notes, Media, Tokens or
+    /// document Settings.
     pub(crate) panel_open: bool,
     pub(crate) tool: Tool,
     pub(crate) rail_collapsed: bool,
@@ -318,8 +322,15 @@ pub(crate) struct ChromeLayout {
     pub(crate) hint: Option<HudRect>,
     pub(crate) nav: HudRect,
     /// Whether the strip draws its labels: the request honoured by the width
-    /// floor. The toggle's face and its explanation both read this.
+    /// floor.
     pub(crate) nav_expanded: bool,
+    /// Whether the strip draws its compact/expand control.
+    ///
+    /// The button is hidden where the panel cannot expand: the labelled strip
+    /// needs [`NAV_LABELLED_MIN_WIDTH`] to clear the centred view switch, and
+    /// a press at a narrower window would change nothing on screen. The
+    /// button therefore exists only where both of its faces are reachable.
+    pub(crate) nav_toggle: bool,
     pub(crate) view: HudRect,
     pub(crate) share: HudRect,
     /// The Share dropdown, when open, directly under its control.
@@ -516,7 +527,16 @@ impl DmView {
 /// toggle's tooltip says why. A request for icons asks for no room, so it is
 /// always honoured.
 pub(crate) fn nav_shows_labels(requested: bool, view_width: f32) -> bool {
-    requested && view_width.max(0.0) >= NAV_LABELLED_MIN_WIDTH
+    requested && nav_can_expand(view_width)
+}
+
+/// Whether the labelled strip fits beside the centred view switch.
+///
+/// This is also the condition for drawing the strip's compact/expand control:
+/// where the words cannot be drawn, the button could not change the strip, so
+/// it is hidden rather than offered and ignored.
+pub(crate) fn nav_can_expand(view_width: f32) -> bool {
+    view_width.max(0.0) >= NAV_LABELLED_MIN_WIDTH
 }
 
 pub(crate) fn chrome_layout(view_width: f32, view_height: f32, state: ChromeInput) -> ChromeLayout {
@@ -546,10 +566,14 @@ pub(crate) fn chrome_layout(view_width: f32, view_height: f32, state: ChromeInpu
     // every button keeping its icon, its tooltip and its accessible name.
     // The DM's request is the preference; this window is the floor.
     let nav_expanded = nav_shows_labels(state.nav_expanded, width);
+    let nav_toggle = nav_can_expand(width);
     let nav_width = if nav_expanded {
         NAV_LABELLED_WIDTH
-    } else {
+    } else if nav_toggle {
         NAV_ICONS_TOTAL_WIDTH
+    } else {
+        // The five targets without a control that could not act.
+        NAV_ICONS_WIDTH
     };
     let nav_top = height - HUD_EDGE - NAV_HEIGHT;
     // The brush and Measure controls belong to the tool in hand and keep
@@ -646,6 +670,7 @@ pub(crate) fn chrome_layout(view_width: f32, view_height: f32, state: ChromeInpu
             height: NAV_HEIGHT,
         },
         nav_expanded,
+        nav_toggle,
         view: HudRect {
             x: view_x,
             y: view_top,
@@ -739,9 +764,10 @@ pub(crate) fn press_reaches_map(
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Panel {
     Library,
-    Tokens,
-    Media,
+    Characters,
     Notes,
+    Media,
+    Tokens,
     Settings,
 }
 
@@ -752,12 +778,14 @@ pub(crate) enum Panel {
 pub(crate) fn panel_of(app: &crate::App) -> Option<Panel> {
     if app.library_open {
         Some(Panel::Library)
-    } else if app.tokens_open {
-        Some(Panel::Tokens)
-    } else if app.media_open {
-        Some(Panel::Media)
+    } else if app.characters_open {
+        Some(Panel::Characters)
     } else if app.notes_open {
         Some(Panel::Notes)
+    } else if app.media_open {
+        Some(Panel::Media)
+    } else if app.tokens_open {
+        Some(Panel::Tokens)
     } else if app.settings_open {
         Some(Panel::Settings)
     } else {
@@ -767,6 +795,7 @@ pub(crate) fn panel_of(app: &crate::App) -> Option<Panel> {
 
 mod accent;
 mod character;
+mod characters;
 mod chip;
 mod library;
 mod media;

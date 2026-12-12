@@ -283,6 +283,43 @@ pub(crate) fn prepare_app(args: Args) -> crate::App {
         }
     }
 
+    // The Characters panel's proof: a campaign and its map are open above,
+    // then the panel is opened and a character is selected and placed
+    // through the same methods its row and button call. The portrait copy,
+    // the token's fields and the panel's list are what the picture shows.
+    if let Ok(name) = std::env::var("PLANEWEAVER_GPUI_PLACE_CHARACTER") {
+        let id = app.home().and_then(|home| {
+            home.characters()
+                .iter()
+                .find(|entry| entry.character.name() == name)
+                .map(|entry| entry.character.id)
+        });
+        if let Some(id) = id {
+            if let Err(error) = app.place_character(id) {
+                eprintln!("planeweaver: the character was not placed: {error}");
+            }
+        }
+    }
+    if let Ok(name) = std::env::var("PLANEWEAVER_GPUI_CHARACTER_SELECT") {
+        let id = app.home().and_then(|home| {
+            home.characters()
+                .iter()
+                .find(|entry| entry.character.name() == name)
+                .map(|entry| entry.character.id)
+        });
+        if let Some(id) = id {
+            app.select_character(id);
+        }
+    }
+    match std::env::var("PLANEWEAVER_PANEL").as_deref() {
+        Ok("characters") => app.open_characters(),
+        Ok("tokens") => app.open_tokens(),
+        _ => {}
+    }
+    if std::env::var("PLANEWEAVER_GPUI_TOKEN_IMAGE_PICKER").as_deref() == Ok("1") {
+        app.token_image_picker = true;
+    }
+
     // Proof hooks for the active tab's categories: edit mode, the open
     // new-category form, a folded category and an open header menu, so the
     // captures do not depend on a pointer. They act on the section the screen

@@ -1066,6 +1066,16 @@ impl App {
                     .and_then(|home| home.character_set_avatar(path).map(|_| String::new()));
                 self.finish_home_action(result)
             }
+            PathTarget::TokenImage => {
+                // The dialog's answer reaches a sheet that is still open, so
+                // a refused picture is reported there and not only in the
+                // shell's log.
+                let result = self.token_image_import(path).map(|_| ());
+                if let Err(error) = &result {
+                    self.token_image_error = Some(error.clone());
+                }
+                result
+            }
         }
     }
 

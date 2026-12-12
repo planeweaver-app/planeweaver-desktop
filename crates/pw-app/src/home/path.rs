@@ -57,6 +57,9 @@ pub enum PathTarget {
     CampaignIcon(usize),
     /// Store the chosen image as the open character's avatar.
     CharacterAvatar,
+    /// Copy the chosen image beside the open map as the selected token's
+    /// picture.
+    TokenImage,
 }
 
 impl PathTarget {
@@ -67,7 +70,8 @@ impl PathTarget {
             | Self::ImportImageNewCampaign
             | Self::ImportImageIntoOpened
             | Self::CampaignIcon(_)
-            | Self::CharacterAvatar => PathKind::MapFile,
+            | Self::CharacterAvatar
+            | Self::TokenImage => PathKind::MapFile,
             Self::ImportMedia => PathKind::MediaFiles,
             _ => PathKind::Folder,
         }
@@ -86,6 +90,7 @@ impl PathTarget {
             Self::OpenMap => pw_i18n::t("path.title.map_image"),
             Self::CampaignIcon(_) => pw_i18n::t("path.title.campaign_icon"),
             Self::CharacterAvatar => pw_i18n::t("path.title.character_avatar"),
+            Self::TokenImage => pw_i18n::t("path.title.token_image"),
         }
     }
 }

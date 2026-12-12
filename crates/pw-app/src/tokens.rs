@@ -2,6 +2,8 @@
 
 use crate::*;
 
+use std::path::Path;
+
 use pw_core::hlc::Hlc;
 use pw_core::map::{AssetRef, MapDocument, Revision};
 use pw_core::token::{Token, TokenColor, TokenSize};
@@ -93,6 +95,7 @@ pub enum TokenEdit {
     Rotation(f32),
     Color(TokenColor),
     LabelColor(TokenColor),
+    Image(Option<AssetRef>),
     Locked(bool),
     VisibleToPlayers(bool),
     MovableByPlayers(bool),
@@ -233,6 +236,119 @@ impl App {
         self.schedule_save();
     }
 
+    /// Copy a picture beside the map and give it to the selected token.
+    ///
+    /// The copy follows the media library's own rules: a still becomes
+    /// lossless WebP, an animated GIF and a WebP are copied unchanged, and
+    /// nothing is ever overwritten (a name already taken gets a numbered
+    /// one). The token points at the bare file name, which the renderer looks
+    /// for in the map's `tokens/` folder, so the picture travels with the
+    /// map and the campaign folder can be moved as a whole.
+    pub fn token_image_import(&mut self, source: &Path) -> Result<AssetRef, String> {
+        let id = self
+            .token_selection
+            .primary()
+            .ok_or_else(|| pw_i18n::t("tokens.image.error.no_token").to_string())?;
+        let asset = self.copy_token_image(source)?;
+        if !self.set_token_image(id, Some(asset.clone())) {
+            // The picture is on disk but the token already had it; the
+            // notice came from `set_token_image` only when it changed.
+            self.token_image_notice = Some(pw_i18n::t_args(
+                "tokens.image.notice.set",
+                &[("name", asset.as_str())],
+            ));
+        }
+        self.token_image_picker = false;
+        self.token_image_error = None;
+        Ok(asset)
+    }
+
+    /// Give the selected token one of the campaign's media pictures.
+    pub fn token_image_from_media(&mut self, relative: &str) -> Result<AssetRef, String> {
+        let directory = self
+            .media
+            .media_dir()
+            .ok_or_else(|| pw_i18n::t("media.error.no_campaign").to_string())?;
+        self.token_image_import(&directory.join(relative))
+    }
+
+    /// Take the selected token's image away, leaving its colour.
+    pub fn remove_token_image(&mut self) -> bool {
+        let Some(id) = self.token_selection.primary() else {
+            return false;
+        };
+        let changed = self.set_token_image(id, None);
+        self.token_image_picker = false;
+        changed
+    }
+
+    /// Copy one picture into the map's token folder and return its asset.
+    ///
+    /// This is the media library's import rule without its campaign folder:
+    /// the destination is `<map folder>/tokens/`, and the returned reference
+    /// is the file name the renderer joins to that folder.
+    fn copy_token_image(&mut self, source: &Path) -> Result<AssetRef, String> {
+        let directory = self
+            .map_directory
+            .as_ref()
+            .map(|directory| directory.join("tokens"))
+            .ok_or_else(|| pw_i18n::t("tokens.error.no_map").to_string())?;
+        if !pw_store::library::is_image_path(source) {
+            return Err(pw_i18n::t_args(
+                "tokens.image.error.not_image",
+                &[("name", &source.display().to_string())],
+            ));
+        }
+        if !source.is_file() {
+            return Err(pw_i18n::t_args(
+                "tokens.image.error.missing",
+                &[("name", &source.display().to_string())],
+            ));
+        }
+        std::fs::create_dir_all(&directory).map_err(|error| {
+            pw_i18n::t_args(
+                "tokens.image.error.write",
+                &[("reason", &error.to_string())],
+            )
+        })?;
+        let extension = source
+            .extension()
+            .map(|extension| extension.to_string_lossy().to_lowercase())
+            .unwrap_or_default();
+        let file_name = if extension == "webp" || (extension == "gif" && animated_gif(source)) {
+            // The source already is what the library would keep, so it is
+            // copied byte for byte under a free name.
+            let original = source
+                .file_name()
+                .map(|name| name.to_os_string())
+                .unwrap_or_else(|| std::ffi::OsString::from("token.webp"));
+            let name = free_token_name(&directory, &original);
+            std::fs::copy(source, directory.join(&name)).map_err(|error| {
+                pw_i18n::t_args(
+                    "tokens.image.error.write",
+                    &[("reason", &error.to_string())],
+                )
+            })?;
+            name
+        } else {
+            let stem = source
+                .file_stem()
+                .map(|stem| stem.to_string_lossy().to_string())
+                .unwrap_or_else(|| "token".to_string());
+            let name = free_token_name(
+                &directory,
+                &std::ffi::OsString::from(format!("{stem}.webp")),
+            );
+            let destination = directory.join(&name);
+            write_lossless_webp(source, &destination)?;
+            name
+        };
+        let asset = AssetRef::new(file_name.to_string_lossy().to_string());
+        // The gallery lists what is beside the map; a new file is in it.
+        self.scan_token_images();
+        Ok(asset)
+    }
+
     /// Move one token to a point, snapped by the current placement mode.
     ///
     /// The Select tool reaches this with the index it grabbed at the press.
@@ -364,6 +480,11 @@ impl App {
                 token.label_color = color;
                 changed
             }
+            TokenEdit::Image(image) => {
+                let changed = token.image != image;
+                token.image = image;
+                changed
+            }
             TokenEdit::Locked(locked) => {
                 let changed = token.locked != locked;
                 token.locked = locked;
@@ -398,6 +519,25 @@ impl App {
 
     pub fn set_token_label_color(&mut self, id: uuid::Uuid, color: TokenColor) -> bool {
         self.apply_token_edit(id, TokenEdit::LabelColor(color))
+    }
+
+    /// Give a token an image, or take its image away.
+    ///
+    /// The image is a campaign-relative asset, so the players' window draws
+    /// it too once the token is visible to them. A token with no image keeps
+    /// its colour as the disc's fallback.
+    pub fn set_token_image(&mut self, id: uuid::Uuid, image: Option<AssetRef>) -> bool {
+        let changed = self.apply_token_edit(id, TokenEdit::Image(image.clone()));
+        if changed {
+            self.token_image_notice = Some(match image {
+                Some(image) => {
+                    pw_i18n::t_args("tokens.image.notice.set", &[("name", image.as_str())])
+                }
+                None => pw_i18n::t("tokens.image.notice.removed").to_string(),
+            });
+            self.token_image_error = None;
+        }
+        changed
     }
 
     /// Lock or unlock the token's position.
@@ -444,6 +584,111 @@ impl App {
     /// the grid is left alone: there is no cell or vertex to snap it to.
     pub(crate) fn snap(&self, point: Point) -> Point {
         self.token_snap.snap(point, &self.document.grid)
+    }
+}
+
+/// Whether a GIF holds more than one frame.
+///
+/// A single-frame GIF is a still and becomes WebP like every other still; an
+/// animated one is copied unchanged, because re-encoding would drop frames
+/// the file is about.
+fn animated_gif(path: &Path) -> bool {
+    let Ok(file) = std::fs::File::open(path) else {
+        return false;
+    };
+    let Ok(decoder) = image::codecs::gif::GifDecoder::new(std::io::BufReader::new(file)) else {
+        return false;
+    };
+    let mut frames = 0usize;
+    for frame in image::AnimationDecoder::into_frames(decoder) {
+        if frame.is_err() {
+            break;
+        }
+        frames += 1;
+        if frames > 1 {
+            return true;
+        }
+    }
+    false
+}
+
+/// Decode `source` and write it as a lossless WebP at `destination`.
+///
+/// The same encoder the campaign's media import uses: every decoded pixel is
+/// in the file, so a PNG's and a BMP's loss is none, and a JPEG's own loss is
+/// not repeated.
+fn write_lossless_webp(source: &Path, destination: &Path) -> Result<(), String> {
+    use image::{ExtendedColorType, ImageEncoder};
+
+    let reader = image::ImageReader::open(source)
+        .map_err(|error| {
+            pw_i18n::t_args("tokens.image.error.read", &[("reason", &error.to_string())])
+        })?
+        .with_guessed_format()
+        .map_err(|error| {
+            pw_i18n::t_args("tokens.image.error.read", &[("reason", &error.to_string())])
+        })?;
+    let image = reader.decode().map_err(|error| {
+        pw_i18n::t_args(
+            "tokens.image.error.decode",
+            &[("reason", &error.to_string())],
+        )
+    })?;
+    let (width, height) = (image.width(), image.height());
+    if width == 0 || height == 0 {
+        return Err(pw_i18n::t("tokens.image.error.empty").to_string());
+    }
+    let has_alpha = image.color().has_alpha();
+    let (bytes, color_type) = if has_alpha {
+        (image.to_rgba8().into_raw(), ExtendedColorType::Rgba8)
+    } else {
+        (image.to_rgb8().into_raw(), ExtendedColorType::Rgb8)
+    };
+    let file = std::fs::File::create(destination).map_err(|error| {
+        pw_i18n::t_args(
+            "tokens.image.error.write",
+            &[("reason", &error.to_string())],
+        )
+    })?;
+    image::codecs::webp::WebPEncoder::new_lossless(std::io::BufWriter::new(file))
+        .write_image(&bytes, width, height, color_type)
+        .map_err(|error| {
+            pw_i18n::t_args(
+                "tokens.image.error.write",
+                &[("reason", &error.to_string())],
+            )
+        })
+}
+
+/// Choose a free name in `directory`, keeping the original when it is free.
+///
+/// Nothing beside the map is overwritten: `rowan.webp` that is taken becomes
+/// `rowan-2.webp`, `rowan-3.webp`, and so on. The stem and extension are kept
+/// so the file is still recognisable.
+fn free_token_name(directory: &Path, name: &std::ffi::OsStr) -> std::ffi::OsString {
+    use std::path::PathBuf;
+
+    let original = PathBuf::from(name);
+    let stem = original
+        .file_stem()
+        .map(|stem| stem.to_string_lossy().to_string())
+        .unwrap_or_else(|| "token".to_string());
+    let extension = original
+        .extension()
+        .map(|extension| extension.to_string_lossy().to_string());
+    let mut index = 1usize;
+    loop {
+        let candidate = if index == 1 {
+            name.to_os_string()
+        } else if let Some(extension) = &extension {
+            std::ffi::OsString::from(format!("{stem}-{index}.{extension}"))
+        } else {
+            std::ffi::OsString::from(format!("{stem}-{index}"))
+        };
+        if std::fs::symlink_metadata(directory.join(&candidate)).is_err() {
+            return candidate;
+        }
+        index += 1;
     }
 }
 
@@ -534,6 +779,207 @@ mod tests {
         let body = pw_store::serialize_map(&app.document).expect("the session");
         let loaded = pw_store::parse_map(&body).expect("the session back");
         assert_eq!(loaded.tokens[0].position, vertex);
+    }
+
+    /// A scratch map folder, removed when the test ends.
+    struct MapFolder(std::path::PathBuf);
+
+    impl MapFolder {
+        fn new(name: &str) -> Self {
+            let path = std::env::temp_dir().join(format!(
+                "planeweaver-token-image-{}-{name}-{}",
+                std::process::id(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|duration| duration.as_nanos())
+                    .unwrap_or(0)
+            ));
+            let _ = std::fs::remove_dir_all(&path);
+            std::fs::create_dir_all(&path).unwrap();
+            Self(path)
+        }
+    }
+
+    impl Drop for MapFolder {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// An app with one plain token on the sample map and a map folder it can
+    /// copy art into.
+    fn app_with_token(folder: &MapFolder) -> (App, uuid::Uuid) {
+        let mut app = app();
+        app.map_directory = Some(folder.0.clone());
+        let token = Token::new(uuid::Uuid::new_v4(), Point::new(35.0, 35.0), TokenSize::ONE);
+        let id = token.id;
+        app.document.tokens.push(token);
+        app.select_token(id);
+        (app, id)
+    }
+
+    fn write_png(path: &Path) {
+        image::RgbaImage::from_raw(3, 3, vec![40; 36])
+            .unwrap()
+            .save(path)
+            .unwrap();
+    }
+
+    #[test]
+    fn changing_a_token_image_copies_a_webp_beside_the_map_and_undoes() {
+        let folder = MapFolder::new("change");
+        let source = folder.0.join("portrait.png");
+        write_png(&source);
+        let (mut app, id) = app_with_token(&folder);
+        let before = app.undo_depth();
+
+        let asset = app.token_image_import(&source).expect("the picture is set");
+        assert!(asset.as_str().ends_with(".webp"));
+        let stored = folder.0.join("tokens").join(asset.as_str());
+        assert!(stored.is_file(), "the copy is beside the map");
+        let bytes = std::fs::read(&stored).unwrap();
+        assert_eq!(&bytes[..4], b"RIFF", "a still is stored as WebP");
+        assert_eq!(&bytes[8..12], b"WEBP");
+        let token = app
+            .document
+            .tokens
+            .iter()
+            .find(|token| token.id == id)
+            .unwrap();
+        assert_eq!(
+            token.image.as_ref().map(|image| image.as_str()),
+            Some(asset.as_str())
+        );
+        // A property edit is one step, sealed by the next gesture; Ctrl+Z
+        // seals the stream before taking it back.
+        app.seal_token_edit();
+        assert_eq!(app.undo_depth(), before + 1, "a change is one step");
+        assert!(app.token_image_error.is_none());
+
+        app.undo();
+        let token = app
+            .document
+            .tokens
+            .iter()
+            .find(|token| token.id == id)
+            .unwrap();
+        assert_eq!(token.image, None, "undo puts the colour-only token back");
+    }
+
+    #[test]
+    fn removing_a_token_image_leaves_its_colour_and_undo_restores_the_picture() {
+        let folder = MapFolder::new("remove");
+        let source = folder.0.join("portrait.png");
+        write_png(&source);
+        let (mut app, id) = app_with_token(&folder);
+        app.token_image_import(&source).unwrap();
+        let image = app
+            .document
+            .tokens
+            .iter()
+            .find(|token| token.id == id)
+            .and_then(|token| token.image.clone())
+            .expect("the picture is set");
+
+        assert!(app.remove_token_image());
+        let token = app
+            .document
+            .tokens
+            .iter()
+            .find(|token| token.id == id)
+            .unwrap();
+        assert_eq!(token.image, None);
+        assert!(
+            folder.0.join("tokens").join(image.as_str()).is_file(),
+            "removing the reference keeps the file other tokens may draw"
+        );
+
+        app.undo();
+        let token = app
+            .document
+            .tokens
+            .iter()
+            .find(|token| token.id == id)
+            .unwrap();
+        assert_eq!(token.image, Some(image), "one undo brings the picture back");
+    }
+
+    #[test]
+    fn importing_the_same_name_twice_never_overwrites_the_first_picture() {
+        let folder = MapFolder::new("no-overwrite");
+        let first = folder.0.join("portrait.png");
+        write_png(&first);
+        let second = folder.0.join("second");
+        std::fs::create_dir_all(&second).unwrap();
+        let same_name = second.join("portrait.png");
+        write_png(&same_name);
+
+        let (mut app, _id) = app_with_token(&folder);
+        let a = app.token_image_import(&first).unwrap();
+        let b = app.token_image_import(&same_name).unwrap();
+        assert_ne!(a.as_str(), b.as_str(), "the second copy gets a free name");
+        assert!(folder.0.join("tokens").join(a.as_str()).is_file());
+        assert!(folder.0.join("tokens").join(b.as_str()).is_file());
+    }
+
+    #[test]
+    fn a_campaign_media_picture_can_become_the_token_image() {
+        use pw_store::library::{Campaign, CampaignKind};
+
+        let folder = MapFolder::new("from-media");
+        let campaign_path = folder.0.join("Tomb");
+        let media_dir = campaign_path.join("media");
+        std::fs::create_dir_all(&media_dir).unwrap();
+        image::RgbaImage::from_raw(4, 4, vec![120; 64])
+            .unwrap()
+            .save(media_dir.join("vale.webp"))
+            .unwrap();
+        let campaign = Campaign {
+            name: "Tomb".to_string(),
+            path: campaign_path.clone(),
+            maps_dir: campaign_path.join("maps"),
+            kind: CampaignKind::Campaign,
+            root: folder.0.clone(),
+            folders: Vec::new(),
+            maps: Vec::new(),
+        };
+        let mut app = app();
+        std::fs::create_dir_all(&campaign.maps_dir).unwrap();
+        app.map_directory = Some(campaign.maps_dir.clone());
+        app.media = crate::MediaState::for_campaign(&campaign, None);
+        let token = Token::new(uuid::Uuid::new_v4(), Point::new(35.0, 35.0), TokenSize::ONE);
+        let id = token.id;
+        app.document.tokens.push(token);
+        app.select_token(id);
+
+        let asset = app
+            .token_image_from_media("vale.webp")
+            .expect("the campaign's picture is used");
+        let token = app
+            .document
+            .tokens
+            .iter()
+            .find(|token| token.id == id)
+            .unwrap();
+        assert_eq!(
+            token.image.as_ref().map(|image| image.as_str()),
+            Some(asset.as_str())
+        );
+        assert!(
+            campaign
+                .maps_dir
+                .join("tokens")
+                .join(asset.as_str())
+                .is_file(),
+            "the media copy lands beside the map, where the renderer reads it"
+        );
+    }
+
+    #[test]
+    fn a_token_without_an_image_gets_none_from_the_panel() {
+        let folder = MapFolder::new("no-token-image");
+        let (app, _id) = app_with_token(&folder);
+        assert!(app.document.tokens[0].image.is_none());
     }
 
     #[test]

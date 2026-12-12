@@ -184,6 +184,9 @@ impl Render for DmView {
         let model = self.model.clone();
         if !self.fitted || (self.fit_on_resize && self.last_size != Some((width, height))) {
             model.update(cx, |model, cx| model.fit_at(width, height, cx));
+            if let Some(zoom) = self.proof_zoom {
+                model.update(cx, |model, _| model.app.camera.zoom *= zoom);
+            }
             self.fitted = true;
         }
         self.last_size = Some((width, height));
@@ -371,6 +374,9 @@ impl Render for DmView {
         match panel {
             Some(Panel::Library) => {
                 root = root.child(self.library_panel(&model, cx));
+            }
+            Some(Panel::Characters) => {
+                root = root.child(self.characters_panel(&model, cx));
             }
             Some(Panel::Tokens) => {
                 root = root.child(self.tokens_panel(&model, cx));
