@@ -19,14 +19,19 @@ permissions:
   contents: read
 
 jobs:
-  test:
-    name: test and AppImage
+  package:
+    name: package the AppImage
+    # A release builds and packages; it does not run the test suite. The tests
+    # are the local gate and run on every pull request (pr.yml, dev profile),
+    # so a tag run spends its minutes on the artifact that ships.
+    #
     # 24.04, not 22.04: the pipewire 0.3.48 headers in jammy declare the SPA
     # helpers libspa-sys needs as macros, and libspa 0.10 cannot bind them.
     # The cost is the glibc floor; the job prints it.
     runs-on: ubuntu-24.04
     # A tagged run is a release and must finish or fail, never idle. The cold
-    # run measured 29 min; 60 is headroom for a slow runner, not for a hang.
+    # run measured 29 min with the test suite still in it; 60 is headroom for
+    # a slow runner, not for a hang.
     # An unbounded job is what emptied the December allowance: two macOS jobs
     # sat in checkout for 3.3 h and 5 h and were billed at ten times.
     timeout-minutes: 60
@@ -58,7 +63,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: 1.100.1
-          components: rustfmt, clippy
+          components: rustfmt
       # Cold, this restores nothing and saves 1.3 GiB of target + registry +
       # git at the end (measured: run 47903570398). That fits the 10 GiB
       # per-repository allowance and a warm run skips most of the compile.
@@ -69,22 +74,16 @@ jobs:
           sudo apt-get install -y \
             libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev \
             libxcb-xkb-dev libx11-dev libx11-xcb-dev \
-            libpipewire-0.3-dev libfontconfig1-dev mesa-vulkan-drivers xvfb
+            libpipewire-0.3-dev libfontconfig1-dev mesa-vulkan-drivers
       # fmt stays: it is seconds and it is the one lint a release cannot do
       # without. clippy does not: `cargo clippy --all-targets` re-checks the
       # whole graph (4 min 08 s of the measured run), it is in the local
       # release gate (§5.10), and it has already run on the tree that is
       # tagged.
       - run: cargo fmt --all --check
-      # One compile for tests and the artifact. `cargo test` in the dev/test
-      # profile and `tools/dev/appimage-release.sh` in `release` are two
-      # builds of the same graph; the measured run paid 4 min 57 s for the
-      # first and 17 min 09 s for the second. Testing in `release` pays the
-      # release graph once and the packaging script then only relinks.
-      # The tree has no `debug_assertions`-dependent test or code path, so the
-      # assertions the tests make are the same in both profiles.
-      - name: tests (X11 under Xvfb, release profile)
-        run: xvfb-run -a cargo test --release --workspace --locked
+      # No test step: the suite is the local gate and runs on every pull
+      # request (pr.yml, dev profile), never in a release. This job builds and
+      # packages the artifact, then proves it below.
       - name: AppImage
         run: tools/dev/appimage-release.sh
       - name: glibc floor
