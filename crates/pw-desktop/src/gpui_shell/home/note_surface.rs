@@ -70,13 +70,37 @@ pub(crate) struct NoteOps {
     pub remove_character: TextAction,
 }
 
+/// The block styles the heading picker offers, in menu order.
+const HEADING_LEVELS: [Option<u8>; 7] =
+    [None, Some(1), Some(2), Some(3), Some(4), Some(5), Some(6)];
+
+/// The menu rows' proof selectors, one per block style.
+const HEADING_SELECTORS: [&str; 7] = [
+    "pw-note-heading-option-paragraph",
+    "pw-note-heading-option-h1",
+    "pw-note-heading-option-h2",
+    "pw-note-heading-option-h3",
+    "pw-note-heading-option-h4",
+    "pw-note-heading-option-h5",
+    "pw-note-heading-option-h6",
+];
+
 /// The reader and editor's presentation state.
 pub(crate) struct NoteSurface {
     pub inputs: NoteInputs,
     /// The note whose draft the inputs hold.
     loaded: Option<Uuid>,
     details_open: bool,
+    heading_open: bool,
     outline_open: bool,
+    /// The trigger and the seven menu rows, so the picker can be driven from
+    /// the keyboard without a pointer: opening focuses the block's own row,
+    /// the arrows walk the list and Escape returns to the trigger.
+    heading_trigger: FocusHandle,
+    heading_row_focus: [FocusHandle; HEADING_LEVELS.len()],
+    /// The body notifies on a caret or selection move as well as a change, so
+    /// the trigger can name the block the caret is in.
+    _body_observation: Subscription,
     /// The reader's parsed Markdown, kept so the outline can scroll it.
     reader_state: Option<Entity<TextViewState>>,
     /// The note id and render source that state was parsed from.
@@ -92,7 +116,6 @@ pub(crate) struct NoteSurface {
 /// One toolbar command. Each is one atomic edit through the textarea.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum NoteCommand {
-    Heading,
     Bold,
     Italic,
     Code,
@@ -101,6 +124,33 @@ enum NoteCommand {
     Task,
     Quote,
     Block,
+}
+
+/// The one Read/Edit control's face: what it says now and where a press goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct ModeToggle {
+    icon: &'static str,
+    label: &'static str,
+    hint: &'static str,
+    target: NoteMode,
+}
+
+/// The mode a press moves to, and the words that say where the surface is.
+fn mode_toggle(mode: NoteMode) -> ModeToggle {
+    match mode {
+        NoteMode::Reader => ModeToggle {
+            icon: "icons/book-open.svg",
+            label: "home.note.mode.reading",
+            hint: "home.note.mode.to_edit",
+            target: NoteMode::Editor,
+        },
+        NoteMode::Editor => ModeToggle {
+            icon: "icons/pencil.svg",
+            label: "home.note.mode.editing",
+            hint: "home.note.mode.to_read",
+            target: NoteMode::Reader,
+        },
+    }
 }
 
 impl NoteSurface {
@@ -113,11 +163,18 @@ impl NoteSurface {
                 .placeholder(pw_i18n::t("home.note.details.tags.placeholder"))
         });
         let body = cx.new(|cx| TextareaState::new(window, cx));
+        let body_observation = cx.observe(&body, |_, _, cx| cx.notify());
+        let heading_trigger = cx.focus_handle();
+        let heading_row_focus = std::array::from_fn(|_| cx.focus_handle());
         Self {
             inputs: NoteInputs { title, tags, body },
             loaded: None,
             details_open: std::env::var("PLANEWEAVER_GPUI_NOTE_DETAILS").as_deref() == Ok("1"),
+            heading_open: std::env::var("PLANEWEAVER_GPUI_NOTE_HEADING").as_deref() == Ok("1"),
             outline_open: true,
+            heading_trigger,
+            heading_row_focus,
+            _body_observation: body_observation,
             reader_state: None,
             reader_key: None,
             body: String::new(),
@@ -158,6 +215,8 @@ impl NoteSurface {
             self.loaded = Some(view.session.note.id);
             self.details_open =
                 std::env::var("PLANEWEAVER_GPUI_NOTE_DETAILS").as_deref() == Ok("1");
+            self.heading_open =
+                std::env::var("PLANEWEAVER_GPUI_NOTE_HEADING").as_deref() == Ok("1");
             self.outline_open = true;
             self.highlight_pending = false;
             self.highlighted_body.clear();
@@ -166,9 +225,17 @@ impl NoteSurface {
             let body = view.session.note.body.clone();
             set_input(&self.inputs.title, &title, window, cx);
             set_input(&self.inputs.tags, &tags, window, cx);
+            let caret_line = std::env::var("PLANEWEAVER_GPUI_NOTE_CARET")
+                .ok()
+                .and_then(|value| value.parse::<usize>().ok());
             self.inputs
                 .body
-                .update(cx, |state, cx| state.set_value(body, window, cx));
+                .update(cx, |state, cx| state.set_value(body.clone(), window, cx));
+            if let Some(offset) = caret_line.and_then(|line| line_start_offset(&body, line)) {
+                self.inputs
+                    .body
+                    .update(cx, |state, cx| state.set_selected_range(offset..offset, cx));
+            }
         }
         if self.body != view.session.note.body {
             self.body = view.session.note.body.clone();
@@ -189,6 +256,7 @@ impl NoteSurface {
         }
         if view.session.mode == NoteMode::Reader {
             self.details_open = false;
+            self.heading_open = false;
         }
         let card = match view.session.mode {
             NoteMode::Reader => self.reader(view, ops, cx),
@@ -205,7 +273,6 @@ impl NoteSurface {
     fn reader(&self, view: &NoteView<'_>, ops: &NoteOps, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         let open = view.session;
-        let updated = note_updated(&open.path);
         let header = div()
             .h(px(48.0))
             .flex_shrink_0()
@@ -219,28 +286,12 @@ impl NoteSurface {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .gap(px(1.0))
-                    .child(
-                        div()
-                            .text_size(px(19.0))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .truncate()
-                            .child(open.note.title.clone()),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(11.0))
-                            .text_color(theme.muted_foreground)
-                            .truncate()
-                            .child(if updated.is_empty() {
-                                pw_i18n::t("home.note.updated.unknown").to_string()
-                            } else {
-                                pw_i18n::t_args("home.note.updated", &[("date", &updated)])
-                            }),
-                    ),
+                    .text_size(px(19.0))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .truncate()
+                    .child(open.note.title.clone()),
             )
+            .child(self.updated_chip(open, cx))
             .when_some(self.save_chip(open, cx), |header, chip| header.child(chip))
             .child(self.mode_control(view, ops, cx));
         let mut children: Vec<AnyElement> = vec![header.into_any_element()];
@@ -412,6 +463,9 @@ impl NoteSurface {
             .on_click(move |_, _, cx| {
                 view_entity.update(cx, |surface, cx| {
                     surface.details_open = !surface.details_open;
+                    if surface.details_open {
+                        surface.heading_open = false;
+                    }
                     cx.notify();
                 });
             });
@@ -445,48 +499,88 @@ impl NoteSurface {
             .flex_1()
             .min_h_0()
             .child(div().size_full().px(px(16.0)).py(px(8.0)).child(body));
-        if details_open {
+        let heading_open = self.heading_open;
+        if details_open || heading_open {
             let close_view = cx.entity();
-            body_area = body_area
-                .child(div().absolute().inset_0().occlude().on_mouse_down(
-                    MouseButton::Left,
-                    move |_, _, cx| {
-                        close_view.update(cx, |surface, cx| {
-                            surface.details_open = false;
-                            cx.notify();
-                        });
-                        cx.stop_propagation();
-                    },
-                ))
-                .child(
-                    div()
-                        .absolute()
-                        .top(px(6.0))
-                        .right(px(16.0))
-                        .w(px(340.0))
-                        .rounded(px(10.0))
-                        .bg(theme.popover)
-                        .border_1()
-                        .border_color(theme.border)
-                        .shadow_md()
-                        .child(self.details(view, ops, cx)),
-                );
+            body_area = body_area.child(div().absolute().inset_0().occlude().on_mouse_down(
+                MouseButton::Left,
+                move |_, window, cx| {
+                    close_view.update(cx, |surface, cx| surface.dismiss_popovers(window, cx));
+                    cx.stop_propagation();
+                },
+            ));
+        }
+        if details_open {
+            body_area = body_area.child(
+                div()
+                    .absolute()
+                    .top(px(6.0))
+                    .right(px(16.0))
+                    .w(px(340.0))
+                    .rounded(px(10.0))
+                    .bg(theme.popover)
+                    .border_1()
+                    .border_color(theme.border)
+                    .shadow_md()
+                    .child(self.details(view, ops, cx)),
+            );
+        }
+        if heading_open {
+            // The menu is the body area's last child, so it paints above the
+            // text it covers. It is not in the toolbar's subtree, so opening
+            // it puts focus on the block's own row rather than relying on
+            // Tab order.
+            body_area = body_area.child(self.heading_panel(cx));
         }
         children.push(body_area.into_any_element());
         let view_entity = cx.entity();
         div()
             .size_full()
             .on_key_down(move |event, window, cx| {
-                if event.keystroke.key.eq_ignore_ascii_case("escape") {
+                let key = event.keystroke.key.to_lowercase();
+                if key == "escape" {
                     let mut closed = false;
                     view_entity.update(cx, |surface, cx| {
-                        if surface.details_open {
+                        if surface.heading_open {
+                            surface.heading_open = false;
+                            window.focus(&surface.heading_trigger, cx);
+                            closed = true;
+                            cx.notify();
+                        } else if surface.details_open {
                             surface.details_open = false;
                             closed = true;
                             cx.notify();
                         }
                     });
                     if closed {
+                        cx.stop_propagation();
+                    }
+                    return;
+                }
+                if key == "up" || key == "down" {
+                    let moved = view_entity.update(cx, |surface, cx| {
+                        if !surface.heading_open {
+                            return false;
+                        }
+                        let Some(index) = surface
+                            .heading_row_focus
+                            .iter()
+                            .position(|row| row.is_focused(window))
+                        else {
+                            return false;
+                        };
+                        let next = if key == "up" {
+                            index.saturating_sub(1)
+                        } else {
+                            (index + 1).min(surface.heading_row_focus.len() - 1)
+                        };
+                        if next != index {
+                            window.focus(&surface.heading_row_focus[next], cx);
+                            cx.notify();
+                        }
+                        true
+                    });
+                    if moved {
                         cx.stop_propagation();
                     }
                     return;
@@ -512,11 +606,12 @@ impl NoteSurface {
             .into_any_element()
     }
 
-    /// The Read/Edit switch: one pair, in one place, in both modes.
+    /// The one Read/Edit control, in one place, in both modes.
     ///
-    /// The held segment takes the `muted` fill and the primary ink, the shape
-    /// the Notes tab's list/grid pair uses, so the current mode is visible
-    /// without reading colour alone: the filled segment is the page you are on.
+    /// It states where the surface is — Reading or Editing — and pressing it
+    /// moves to the other. One control, one tab stop: the reader and the
+    /// editor share the same body field, so a switch is a change of face, not
+    /// a second buffer.
     fn mode_control(
         &self,
         view: &NoteView<'_>,
@@ -524,46 +619,44 @@ impl NoteSurface {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = cx.theme().clone();
-        let editing = view.session.mode == NoteMode::Editor;
-        let mut row = div().flex().items_center().gap(px(2.0));
-        for (edit, icon, key) in [
-            (false, "icons/book-open.svg", "home.note.read.read"),
-            (true, "icons/pencil.svg", "home.note.read.edit"),
-        ] {
-            let held = editing == edit;
-            let action = if edit {
-                ops.edit.clone()
+        let toggle = mode_toggle(view.session.mode);
+        let label = pw_i18n::t(toggle.label);
+        let hint = pw_i18n::t(toggle.hint);
+        let action = match toggle.target {
+            NoteMode::Editor => ops.edit.clone(),
+            NoteMode::Reader => ops.read.clone(),
+        };
+        Button::new("pw-note-mode-toggle")
+            .outline()
+            .h(px(28.0))
+            .toggled(view.session.mode == NoteMode::Editor)
+            .icon(
+                Icon::default()
+                    .path(toggle.icon)
+                    .w(px(14.0))
+                    .h(px(14.0))
+                    .text_color(theme.muted_foreground),
+            )
+            .label(label)
+            .tooltip(hint)
+            .accessibility_label(label)
+            .on_click(move |_, _, cx| (action)(cx))
+            .into_any_element()
+    }
+
+    /// When the note was last written, at the right end of the header row.
+    fn updated_chip(&self, open: &OpenNote, cx: &App) -> AnyElement {
+        let updated = note_updated(&open.path);
+        div()
+            .flex_shrink_0()
+            .text_size(px(11.0))
+            .text_color(cx.theme().muted_foreground)
+            .child(if updated.is_empty() {
+                pw_i18n::t("home.note.updated.unknown").to_string()
             } else {
-                ops.read.clone()
-            };
-            let label = pw_i18n::t(key);
-            let mut button = Button::new(format!("pw-note-mode-{key}"))
-                .h(px(28.0))
-                .tab_stop(!held)
-                .toggled(held)
-                .when(held, |button| button.bg(theme.muted))
-                .icon(
-                    Icon::default()
-                        .path(icon)
-                        .w(px(14.0))
-                        .h(px(14.0))
-                        .text_color(if held {
-                            theme.primary
-                        } else {
-                            theme.muted_foreground
-                        }),
-                )
-                .label(label)
-                .accessibility_label(label)
-                .on_click(move |_, _, cx| {
-                    if !held {
-                        (action)(cx);
-                    }
-                });
-            button = button.ghost();
-            row = row.child(button);
-        }
-        row.into_any_element()
+                pw_i18n::t_args("home.note.updated", &[("date", &updated)])
+            })
+            .into_any_element()
     }
 
     /// The save state, next to the note's identity and before the mode switch.
@@ -702,11 +795,6 @@ impl NoteSurface {
         let view = cx.entity();
         let inline = [
             (
-                NoteCommand::Heading,
-                "icons/heading-2.svg",
-                "home.note.toolbar.heading",
-            ),
-            (
                 NoteCommand::Bold,
                 "icons/bold.svg",
                 "home.note.toolbar.bold",
@@ -780,10 +868,212 @@ impl NoteSurface {
             .flex()
             .items_center()
             .gap(px(6.0))
-            .child(group(&inline))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(2.0))
+                    .child(self.heading_control(cx))
+                    .child(group(&inline)),
+            )
             .child(div().w(px(1.0)).h(px(16.0)).bg(theme.border))
             .child(group(&block))
             .into_any_element()
+    }
+
+    /// The block-style trigger: its icon is the block the caret is in.
+    fn heading_control(&self, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme().clone();
+        let level = self.current_heading_level(cx);
+        let style = heading_label(level);
+        let label = pw_i18n::t_args("home.note.heading.current", &[("style", &style)]);
+        let view = cx.entity();
+        Button::new("pw-note-heading-trigger")
+            .ghost()
+            .h(px(28.0))
+            .w(px(28.0))
+            .track_focus(&self.heading_trigger)
+            .aria_expanded(self.heading_open)
+            .icon(
+                Icon::default()
+                    .path(heading_icon(level))
+                    .w(px(14.0))
+                    .h(px(14.0))
+                    .text_color(theme.muted_foreground),
+            )
+            .tooltip(pw_i18n::t("home.note.heading.open"))
+            .accessibility_label(label)
+            .on_click(move |_, window, cx| {
+                view.update(cx, |surface, cx| surface.toggle_heading(window, cx));
+            })
+            .into_any_element()
+    }
+
+    /// The heading types, as one popover menu under the trigger.
+    ///
+    /// Paragraph removes the heading marks; a level replaces whatever the
+    /// line carried. The menu is a real menu: every row is a focusable item
+    /// in tab order, the block's current row takes the selected fill and a
+    /// check, the arrows walk the list and Escape closes it without leaving
+    /// the editor.
+    fn heading_panel(&self, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme().clone();
+        let current = self.current_heading_level(cx);
+        let menu_label = pw_i18n::t("home.note.heading.menu");
+        let mut panel = div()
+            .id("pw-note-heading-panel")
+            .absolute()
+            .left(px(16.0))
+            .top(px(4.0))
+            .w(px(188.0))
+            .flex()
+            .flex_col()
+            .gap(px(2.0))
+            .p(px(4.0))
+            .rounded(px(10.0))
+            .bg(theme.popover)
+            .border_1()
+            .border_color(theme.border)
+            .shadow_lg()
+            .role(Role::Menu)
+            .aria_label(menu_label)
+            .debug_selector(|| "pw-note-heading-panel".into());
+        for (index, level) in HEADING_LEVELS.into_iter().enumerate() {
+            let held = level == current;
+            let label = heading_label(level);
+            let view = cx.entity();
+            let row_focus = self.heading_row_focus[index].clone();
+            let press_focus = row_focus.clone();
+            let click_view = view.clone();
+            let key_view = view.clone();
+            panel = panel.child(
+                div()
+                    .id(("pw-note-heading-option", index))
+                    .h(px(30.0))
+                    .w_full()
+                    .px(px(6.0))
+                    .rounded(px(6.0))
+                    .flex()
+                    .items_center()
+                    .gap(px(6.0))
+                    .cursor_pointer()
+                    .track_focus(&row_focus)
+                    .tab_index(0)
+                    .role(Role::MenuItem)
+                    .aria_label(label.clone())
+                    .debug_selector(move || HEADING_SELECTORS[index].into())
+                    .when(held, |row| row.bg(theme.muted))
+                    .hover(|row| row.bg(theme.muted))
+                    .focus(|row| row.bg(theme.muted))
+                    .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                        window.focus(&press_focus, cx);
+                        cx.stop_propagation();
+                    })
+                    .on_click(move |_, window, cx| {
+                        click_view.update(cx, |surface, cx| {
+                            surface.apply_heading(level, window, cx);
+                        });
+                    })
+                    .on_key_down(move |event, window, cx| {
+                        let key = event.keystroke.key.to_lowercase();
+                        if key == "enter" || key == "space" {
+                            key_view.update(cx, |surface, cx| {
+                                surface.apply_heading(level, window, cx);
+                            });
+                            cx.stop_propagation();
+                        }
+                    })
+                    .child(
+                        Icon::default()
+                            .path(heading_icon(level))
+                            .w(px(15.0))
+                            .h(px(15.0))
+                            .text_color(if held {
+                                theme.primary
+                            } else {
+                                theme.muted_foreground
+                            }),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(12.0))
+                            .text_color(theme.foreground)
+                            .child(label),
+                    )
+                    .child(div().flex_1())
+                    .when(held, |row| {
+                        row.child(
+                            Icon::default()
+                                .path("icons/check.svg")
+                                .w(px(12.0))
+                                .h(px(12.0))
+                                .text_color(theme.primary),
+                        )
+                    }),
+            );
+        }
+        panel.into_any_element()
+    }
+
+    fn toggle_heading(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.heading_open {
+            self.close_heading(window, cx);
+            return;
+        }
+        self.heading_open = true;
+        self.details_open = false;
+        window.focus(&self.heading_row_focus[self.heading_row(cx)], cx);
+        cx.notify();
+    }
+
+    fn close_heading(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.heading_open = false;
+        window.focus(&self.heading_trigger, cx);
+        cx.notify();
+    }
+
+    /// Close both popovers; the heading picker hands focus back to its trigger.
+    fn dismiss_popovers(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let heading_was_open = self.heading_open;
+        self.heading_open = false;
+        self.details_open = false;
+        if heading_was_open {
+            window.focus(&self.heading_trigger, cx);
+        }
+        cx.notify();
+    }
+
+    fn heading_row(&self, cx: &App) -> usize {
+        let level = self.current_heading_level(cx);
+        HEADING_LEVELS
+            .iter()
+            .position(|candidate| *candidate == level)
+            .unwrap_or(0)
+    }
+
+    /// The block style at the caret: the selection's first line.
+    fn current_heading_level(&self, cx: &App) -> Option<u8> {
+        let state = self.inputs.body.read(cx);
+        let value = state.value();
+        heading_level_at(&value, state.selected_range().start)
+    }
+
+    /// Apply a block style to the caret's line, or to every selected line.
+    fn apply_heading(&mut self, level: Option<u8>, window: &mut Window, cx: &mut Context<Self>) {
+        let input = self.inputs.body.clone();
+        input.update(cx, |state, cx| {
+            let text = state.value().to_string();
+            let selected = state.selected_range();
+            let edit = heading_edit(&text, selected, level);
+            if edit.text != text {
+                state.set_selected_range(edit.block.clone(), cx);
+                state.replace(edit.replacement.clone(), window, cx);
+            }
+            state.set_selected_range(edit.selection, cx);
+            state.focus(window, cx);
+        });
+        self.heading_open = false;
+        cx.notify();
     }
 
     /// The note's metadata, as a popover under its own control.
@@ -1190,7 +1480,6 @@ impl NoteSurface {
                 NoteCommand::Italic => wrap_selection(state, &text, selected, "*", "*", window, cx),
                 NoteCommand::Code => wrap_selection(state, &text, selected, "`", "`", window, cx),
                 NoteCommand::Link => wrap_selection(state, &text, selected, "[[", "]]", window, cx),
-                NoteCommand::Heading => line_prefix(state, &text, selected, "## ", window, cx),
                 NoteCommand::List => line_prefix(state, &text, selected, "- ", window, cx),
                 NoteCommand::Task => line_prefix(state, &text, selected, "- [ ] ", window, cx),
                 NoteCommand::Quote => line_prefix(state, &text, selected, "> ", window, cx),
@@ -1355,6 +1644,173 @@ fn line_prefix(
     }
 }
 
+/// The icon that names a block style.
+fn heading_icon(level: Option<u8>) -> &'static str {
+    match level {
+        None => "icons/pilcrow.svg",
+        Some(1) => "icons/heading-1.svg",
+        Some(2) => "icons/heading-2.svg",
+        Some(3) => "icons/heading-3.svg",
+        Some(4) => "icons/heading-4.svg",
+        Some(5) => "icons/heading-5.svg",
+        _ => "icons/heading-6.svg",
+    }
+}
+
+/// The words that name a block style.
+fn heading_label(level: Option<u8>) -> String {
+    match level {
+        None => pw_i18n::t("home.note.heading.paragraph").to_string(),
+        Some(level) => {
+            let level = level.to_string();
+            pw_i18n::t_args("home.note.heading.level", &[("level", level.as_str())])
+        }
+    }
+}
+
+/// Split a line into its indentation, its heading level and its content.
+///
+/// A heading is one to six `#` after the indentation, followed by a space, a
+/// tab or the end of the line, so `#Tag` stays ordinary prose and `#######
+/// Seven` is not a heading.
+fn heading_parts(line: &str) -> (&str, Option<u8>, &str) {
+    let indent = line
+        .bytes()
+        .take_while(|byte| *byte == b' ' || *byte == b'\t')
+        .count();
+    let (indent, rest) = line.split_at(indent);
+    let hashes = rest.bytes().take_while(|byte| *byte == b'#').count();
+    if !(1..=6).contains(&hashes) {
+        return (indent, None, rest);
+    }
+    let after = &rest[hashes..];
+    if after.is_empty() {
+        return (indent, Some(hashes as u8), "");
+    }
+    if let Some(content) = after.strip_prefix(' ').or_else(|| after.strip_prefix('\t')) {
+        (indent, Some(hashes as u8), content)
+    } else {
+        (indent, None, rest)
+    }
+}
+
+/// The block style of the line holding a byte offset.
+fn heading_level_at(text: &str, offset: usize) -> Option<u8> {
+    let start = line_start(text, offset);
+    let end = line_end(text, start);
+    heading_parts(&text[start..end]).1
+}
+
+/// One line with a block style applied, and the prefix lengths it had and has.
+fn styled_heading_line(line: &str, level: Option<u8>) -> (String, usize, usize) {
+    let (indent, _, content) = heading_parts(line);
+    let marks = match level {
+        None => String::new(),
+        Some(level) => format!("{} ", "#".repeat(usize::from(level))),
+    };
+    let mut new_line = String::with_capacity(indent.len() + marks.len() + content.len());
+    new_line.push_str(indent);
+    new_line.push_str(&marks);
+    new_line.push_str(content);
+    // The old prefix is every byte before the content: indentation, hashes
+    // and the one space this surface writes after them.
+    (
+        new_line,
+        line.len() - content.len(),
+        indent.len() + marks.len(),
+    )
+}
+
+/// The new body, the range it replaces and the selection that follows it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct HeadingEdit {
+    block: std::ops::Range<usize>,
+    replacement: String,
+    text: String,
+    selection: std::ops::Range<usize>,
+}
+
+/// Apply a block style to the caret's line, or to every selected line.
+///
+/// A selection that ends at the start of a line does not touch that line.
+/// The selection rides the text it covered: the prefix is inserted or removed
+/// before it, never over it.
+fn heading_edit(text: &str, selected: std::ops::Range<usize>, level: Option<u8>) -> HeadingEdit {
+    let len = text.len();
+    let start = selected.start.min(len);
+    let end = selected.end.min(len).max(start);
+    let first = line_start(text, start);
+    let last = line_start(text, if end > start { end - 1 } else { start });
+    let last_end = line_end(text, last);
+    let block = first..last_end;
+    let block_text = &text[block.clone()];
+    let mut replacement = String::with_capacity(block_text.len() + 7);
+    // (old line start, old line end, new line start, old prefix, new prefix)
+    let mut rows = Vec::new();
+    let mut old_start = first;
+    let mut new_start = first;
+    for (index, line) in block_text.split('\n').enumerate() {
+        if index > 0 {
+            replacement.push('\n');
+            new_start += 1;
+        }
+        let (new_line, old_prefix, new_prefix) = styled_heading_line(line, level);
+        rows.push((
+            old_start,
+            old_start + line.len(),
+            new_start,
+            old_prefix,
+            new_prefix,
+        ));
+        replacement.push_str(&new_line);
+        old_start += line.len() + 1;
+        new_start += new_line.len();
+    }
+    let map = |offset: usize| -> usize {
+        for (old_start, old_end, new_start, old_prefix, new_prefix) in &rows {
+            if offset <= *old_end {
+                let old_content = old_start + old_prefix;
+                let new_content = new_start + new_prefix;
+                return if offset < old_content {
+                    new_content
+                } else {
+                    new_content + (offset - old_content)
+                };
+            }
+        }
+        let delta = replacement.len() as isize - block_text.len() as isize;
+        (offset as isize + delta).max(0) as usize
+    };
+    let selection = map(start)..map(end);
+    let mut new_text = String::with_capacity(text.len() + replacement.len());
+    new_text.push_str(&text[..first]);
+    new_text.push_str(&replacement);
+    new_text.push_str(&text[last_end..]);
+    HeadingEdit {
+        block,
+        replacement,
+        text: new_text,
+        selection,
+    }
+}
+
+/// The start of the line holding a byte offset.
+fn line_start(text: &str, offset: usize) -> usize {
+    let offset = offset.min(text.len());
+    text[..offset]
+        .rfind('\n')
+        .map(|index| index + 1)
+        .unwrap_or(0)
+}
+
+/// The end of a line, before its newline.
+fn line_end(text: &str, start: usize) -> usize {
+    text[start..]
+        .find('\n')
+        .map(|index| start + index)
+        .unwrap_or(text.len())
+}
+
 /// Open a `pw:` route from the reader.
 fn route_note_link(url: &str, ops: &NoteOps, cx: &mut App) {
     let Some(rest) = url.strip_prefix("pw:") else {
@@ -1458,6 +1914,290 @@ fn civil_from_days(days: i64) -> (i64, u32, u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gpui_kit::test::TestWindowExt;
+    use gpui_kit::{size, Modifiers, TestAppContext, VisualTestContext};
+
+    #[::core::prelude::v1::test]
+    fn the_mode_control_names_the_mode_and_offers_the_other() {
+        let reading = mode_toggle(NoteMode::Reader);
+        assert_eq!(reading.label, "home.note.mode.reading");
+        assert_eq!(reading.hint, "home.note.mode.to_edit");
+        assert_eq!(reading.target, NoteMode::Editor);
+        assert_eq!(reading.icon, "icons/book-open.svg");
+
+        let editing = mode_toggle(NoteMode::Editor);
+        assert_eq!(editing.label, "home.note.mode.editing");
+        assert_eq!(editing.hint, "home.note.mode.to_read");
+        assert_eq!(editing.target, NoteMode::Reader);
+        assert_eq!(editing.icon, "icons/pencil.svg");
+    }
+
+    #[::core::prelude::v1::test]
+    fn a_heading_is_read_from_the_caret_line() {
+        let text = "Intro\n# One\n## Two\nText\n####### Seven\n#NoSpace\n";
+        assert_eq!(heading_level_at(text, 0), None);
+        assert_eq!(heading_level_at(text, 6), Some(1));
+        assert_eq!(heading_level_at(text, 12), Some(2));
+        assert_eq!(heading_level_at(text, 20), None);
+        assert_eq!(heading_level_at(text, 29), None);
+        assert_eq!(heading_level_at(text, 38), None);
+        assert_eq!(heading_level_at("  ### Indented\n", 3), Some(3));
+        assert_eq!(heading_level_at("##\n", 0), Some(2));
+    }
+
+    #[::core::prelude::v1::test]
+    fn a_heading_applies_to_the_caret_line_and_the_selection() {
+        // The caret's line gains the marks, and the caret rides its content.
+        let edit = heading_edit("One\nTwo\n", 5..5, Some(2));
+        assert_eq!(edit.text, "One\n## Two\n");
+        assert_eq!(edit.selection, 8..8);
+
+        // An existing rank is replaced, not stacked.
+        let edit = heading_edit("## Two", 5..5, Some(4));
+        assert_eq!(edit.text, "#### Two");
+        assert_eq!(edit.selection, 7..7);
+
+        // Paragraph leaves the line without its marks.
+        let edit = heading_edit("## Two", 5..5, None);
+        assert_eq!(edit.text, "Two");
+        assert_eq!(edit.selection, 2..2);
+
+        // Every selected line changes; a selection ending at the next line's
+        // start never touches that line.
+        let edit = heading_edit("One\nTwo\nThree", 1..7, Some(2));
+        assert_eq!(edit.text, "## One\n## Two\nThree");
+        assert_eq!(edit.selection, 4..13);
+        let edit = heading_edit("One\nTwo", 0..4, Some(2));
+        assert_eq!(edit.text, "## One\nTwo");
+
+        // Indentation stays, and prose that only looks like a heading stays too.
+        let edit = heading_edit("  Title", 3..3, Some(1));
+        assert_eq!(edit.text, "  # Title");
+        let edit = heading_edit("#NoSpace", 0..0, Some(2));
+        assert_eq!(edit.text, "## #NoSpace");
+        let edit = heading_edit("####### Seven", 0..0, None);
+        assert_eq!(edit.text, "####### Seven");
+
+        // A multi-line selection rides both headings.
+        let edit = heading_edit("A\nB", 0..3, Some(3));
+        assert_eq!(edit.text, "### A\n### B");
+        assert_eq!(edit.block, 0..3);
+        assert_eq!(edit.replacement, "### A\n### B");
+    }
+
+    struct SurfaceProbe {
+        surface: Entity<NoteSurface>,
+        session: OpenNote,
+    }
+
+    impl SurfaceProbe {
+        fn new(window: &mut Window, cx: &mut Context<Self>, mode: NoteMode, body: &str) -> Self {
+            let mut note = pw_store::notes::Note::new("The Gate", body);
+            note.title = "The Gate".to_string();
+            Self {
+                surface: cx.new(|cx| NoteSurface::new(window, cx)),
+                session: OpenNote {
+                    note,
+                    relative_path: "notes/The Gate.md".to_string(),
+                    path: std::path::PathBuf::from("/tmp/planeweaver-missing-note.md"),
+                    mode,
+                    save: NoteSave::Saved,
+                    stamp: pw_store::notes::NoteStamp {
+                        modified: None,
+                        len: 0,
+                    },
+                    dirty: false,
+                },
+            }
+        }
+
+        fn ops(&self, cx: &mut Context<Self>) -> NoteOps {
+            let probe = cx.entity();
+            let edit = {
+                let probe = probe.clone();
+                Arc::new(move |cx: &mut App| {
+                    probe.update(cx, |probe, cx| {
+                        probe.session.mode = NoteMode::Editor;
+                        cx.notify();
+                    });
+                }) as AppAction
+            };
+            let read = {
+                let probe = probe.clone();
+                Arc::new(move |cx: &mut App| {
+                    probe.update(cx, |probe, cx| {
+                        probe.session.mode = NoteMode::Reader;
+                        cx.notify();
+                    });
+                }) as AppAction
+            };
+            let no_action = Arc::new(|_: &mut App| {}) as AppAction;
+            let no_note = Arc::new(|_: Uuid, _: &mut App| {}) as NoteAction;
+            let no_map = Arc::new(|_: String, _: &mut App| {}) as MapAction;
+            let no_text = Arc::new(|_: &str, _: &mut App| {}) as TextAction;
+            NoteOps {
+                edit,
+                read,
+                close: no_action.clone(),
+                reload: no_action.clone(),
+                overwrite: no_action.clone(),
+                retry: no_action,
+                open_note: no_note.clone(),
+                open_map: no_map,
+                open_character: no_note,
+                add_map: no_text.clone(),
+                remove_map: no_text.clone(),
+                add_character: no_text.clone(),
+                remove_character: no_text,
+            }
+        }
+    }
+
+    impl Render for SurfaceProbe {
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let source = self.session.note.body.clone();
+            let unresolved: &[String] = &[];
+            let backlinks: &[(Uuid, String)] = &[];
+            let map_choices: &[String] = &[];
+            let character_choices: &[(Uuid, String)] = &[];
+            let view = NoteView {
+                session: &self.session,
+                render_source: &source,
+                unresolved,
+                backlinks,
+                map_choices,
+                character_choices,
+            };
+            let ops = self.ops(cx);
+            let surface = self.surface.clone();
+            let card = surface.update(cx, |surface, cx| surface.render(&view, &ops, window, cx));
+            div().size_full().child(card)
+        }
+    }
+
+    fn probe<'a>(
+        cx: &'a mut TestAppContext,
+        mode: NoteMode,
+        body: &str,
+    ) -> (
+        Entity<SurfaceProbe>,
+        Entity<NoteSurface>,
+        &'a mut VisualTestContext,
+    ) {
+        let body = body.to_string();
+        let (view, cx) =
+            cx.add_window_view(move |window, cx| SurfaceProbe::new(window, cx, mode, &body));
+        cx.simulate_resize(size(px(900.0), px(720.0)));
+        draw(cx);
+        let surface = cx.update(|_, app| view.read(app).surface.clone());
+        (view, surface, cx)
+    }
+
+    fn draw(cx: &mut VisualTestContext) {
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+        });
+    }
+
+    fn click(cx: &mut VisualTestContext, id: impl Into<ElementId>) {
+        let id = id.into();
+        let bounds = cx.update(|window, cx| {
+            window.render_frame(cx);
+            window.find(id.clone()).bounds()
+        });
+        cx.simulate_click(bounds.center(), Modifiers::default());
+    }
+
+    fn click_selector(cx: &mut VisualTestContext, selector: &'static str) {
+        draw(cx);
+        let bounds = cx.debug_bounds(selector).expect(selector);
+        cx.simulate_click(bounds.center(), Modifiers::default());
+    }
+
+    fn label(cx: &mut VisualTestContext, id: impl Into<ElementId>) -> Option<String> {
+        let id = id.into();
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            window.find(id).label().map(str::to_string)
+        })
+    }
+
+    fn body(cx: &mut VisualTestContext, surface: &Entity<NoteSurface>) -> String {
+        let input = cx.update(|_, app| surface.read(app).inputs.body.clone());
+        cx.update(|_, app| input.read(app).value().to_string())
+    }
+
+    #[::core::prelude::v1::test]
+    fn one_mode_control_switches_the_same_buffer() {
+        let mut app_cx = TestAppContext::single();
+        app_cx.update(gpui_kit::init);
+        let (view, surface, cx) = probe(&mut app_cx, NoteMode::Reader, "One\nTwo\n");
+        assert_eq!(label(cx, "pw-note-mode-toggle").as_deref(), Some("Reading"));
+
+        click(cx, "pw-note-mode-toggle");
+        assert_eq!(
+            cx.update(|_, app| view.read(app).session.mode),
+            NoteMode::Editor
+        );
+        assert_eq!(body(cx, &surface), "One\nTwo\n");
+        assert_eq!(label(cx, "pw-note-mode-toggle").as_deref(), Some("Editing"));
+
+        click(cx, "pw-note-mode-toggle");
+        assert_eq!(
+            cx.update(|_, app| view.read(app).session.mode),
+            NoteMode::Reader
+        );
+        assert_eq!(body(cx, &surface), "One\nTwo\n");
+        assert_eq!(label(cx, "pw-note-mode-toggle").as_deref(), Some("Reading"));
+    }
+
+    #[::core::prelude::v1::test]
+    fn the_heading_picker_applies_to_the_line_and_escape_closes_it() {
+        let mut app_cx = TestAppContext::single();
+        app_cx.update(gpui_kit::init);
+        let (view, surface, cx) = probe(&mut app_cx, NoteMode::Editor, "One\nTwo\n");
+        let body_input = cx.update(|_, app| surface.read(app).inputs.body.clone());
+        cx.update(|_, app| {
+            body_input.update(app, |state, cx| state.set_selected_range(5..5, cx));
+        });
+        draw(cx);
+
+        click(cx, "pw-note-heading-trigger");
+        assert!(
+            cx.update(|_, app| surface.read(app).heading_open),
+            "the trigger sets the menu open"
+        );
+        draw(cx);
+        assert!(
+            cx.debug_bounds("pw-note-heading-panel").is_some(),
+            "the trigger opens the heading menu"
+        );
+        click_selector(cx, "pw-note-heading-option-h2");
+        assert_eq!(body(cx, &surface), "One\n## Two\n");
+        assert_eq!(
+            cx.update(|_, app| body_input.read(app).selected_range()),
+            8..8
+        );
+        assert_eq!(
+            cx.update(|_, app| view.read(app).session.mode),
+            NoteMode::Editor,
+            "applying a heading keeps the editor"
+        );
+
+        // Escape closes the menu, not the editor.
+        click(cx, "pw-note-heading-trigger");
+        cx.simulate_keystrokes("escape");
+        draw(cx);
+        assert!(
+            cx.debug_bounds("pw-note-heading-panel").is_none(),
+            "Escape closes the heading menu"
+        );
+        assert_eq!(
+            cx.update(|_, app| view.read(app).session.mode),
+            NoteMode::Editor,
+            "the first Escape belongs to the menu, not to the reader"
+        );
+    }
 
     #[::core::prelude::v1::test]
     fn a_leading_heading_that_repeats_the_title_is_blanked() {

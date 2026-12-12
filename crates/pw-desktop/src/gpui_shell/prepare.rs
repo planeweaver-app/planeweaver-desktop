@@ -124,6 +124,10 @@ pub(crate) fn prepare_app(args: Args) -> crate::App {
                         app.home_note_mode(crate::NoteMode::Editor);
                         std::env::set_var("PLANEWEAVER_GPUI_NOTE_DETAILS", "1");
                     }
+                    if mode == Some("heading") {
+                        app.home_note_mode(crate::NoteMode::Editor);
+                        std::env::set_var("PLANEWEAVER_GPUI_NOTE_HEADING", "1");
+                    }
                 }
             }
             Ok(value) if value.starts_with("select:") => {
