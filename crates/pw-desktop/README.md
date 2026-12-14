@@ -346,7 +346,8 @@ table is what the shell reads; there are no platform `if`s in the picker.
 
 | Session | Picker | What the shell does |
 | --- | --- | --- |
-| Windows, X11 | lists the displays | opens the players' window on the chosen display with its bounds and `display_id`, which the window manager honours |
+| Windows | lists `Display N` with its physical size, position and primary mark | opens the players' window on the chosen monitor with its bounds and `display_id`, then borderless-fullscreens it on that monitor when there is more than one display |
+| X11 | lists the displays | opens the players' window on the chosen display with its bounds and `display_id`, which the window manager honours |
 | Wayland, niri | lists the outputs | opens the window, moves it with `niri msg action move-window-to-monitor` and reads the placement back |
 | Wayland, Hyprland | lists `hyprctl monitors -j` outputs when it answers | no live move: the window opens where Hyprland puts it, and the picker says the screen choice cannot pin it |
 | Other Wayland (GNOME, KDE, Sway, …) | no list | the picker explains that the compositor decides, and offers one action: open the players' window |
@@ -415,10 +416,15 @@ view; the players' window never draws it.
 
 Placement follows the Share policy above. On Windows and X11 the shell uses
 GPUI's own placement (`display_id` plus the target display's bounds), and the
-window manager honours it. On niri the shell asks the compositor where the
-window landed, moves it through niri's IPC if it is on the wrong output, and
-reads the result back. On other Wayland compositors the shell does not claim a
-placement at all; the Share picker explains that the compositor decides.
+window manager honours it. On Windows with more than one display the shell
+then asks GPUI to borderless-fullscreen the window on the monitor it opened
+on; the Windows backend creates the window on the target monitor directly so
+a mixed-DPI move does not rescale the bounds, and fullscreen covers that
+monitor. X11 keeps opening the windowed bounds. On niri the shell asks the
+compositor where the window landed, moves it through niri's IPC if it is on
+the wrong output, and reads the result back. On other Wayland compositors the
+shell does not claim a placement at all; the Share picker explains that the
+compositor decides.
 `PLANEWEAVER_PLAYER_OUTPUT=NAME` names niri's output explicitly for a startup
 window. This is the one compositor-specific path in the product.
 

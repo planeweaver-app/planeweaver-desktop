@@ -889,6 +889,34 @@ impl WindowsWindowInner {
             .direct_manipulation
             .set_scale_factor(new_scale_factor);
 
+        if self.state.is_fullscreen() {
+            // The system's suggested rect is scaled for a windowed window;
+            // applying it would shrink a borderless window away from the
+            // monitor's edges. Keep covering the whole new monitor instead.
+            let monitor = unsafe { MonitorFromWindow(handle, MONITOR_DEFAULTTONEAREST) };
+            if !monitor.is_invalid()
+                && let Some(display) =
+                    WindowsDisplay::new(WindowsDisplay::display_id_for_monitor(monitor))
+            {
+                self.state.display.set(display);
+                let physical = display.physical_bounds();
+                unsafe {
+                    SetWindowPos(
+                        handle,
+                        None,
+                        physical.left().0,
+                        physical.top().0,
+                        physical.size.width.0,
+                        physical.size.height.0,
+                        SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+                    )
+                }
+                .context("unable to keep a fullscreen window on its monitor after dpi changed")
+                .log_err();
+            }
+            return Some(0);
+        }
+
         if is_maximized {
             // Get the monitor and its work area at the new DPI
             let monitor = unsafe { MonitorFromWindow(handle, MONITOR_DEFAULTTONEAREST) };

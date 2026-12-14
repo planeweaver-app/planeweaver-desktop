@@ -336,7 +336,19 @@ impl WindowsWindowInner {
                                 | WS_MAXIMIZEBOX
                                 | WS_MINIMIZEBOX
                                 | WS_CAPTION);
-                        let physical_bounds = this.state.display.get().physical_bounds();
+                        // Cover the monitor the window is actually on. The
+                        // cached display can lag a move across monitors or a
+                        // DPI change, which would fullscreen the wrong screen.
+                        let monitor =
+                            unsafe { MonitorFromWindow(this.hwnd, MONITOR_DEFAULTTONEAREST) };
+                        let display = if monitor.is_invalid() {
+                            this.state.display.get()
+                        } else {
+                            WindowsDisplay::new(WindowsDisplay::display_id_for_monitor(monitor))
+                                .unwrap_or_else(|| this.state.display.get())
+                        };
+                        this.state.display.set(display);
+                        let physical_bounds = display.physical_bounds();
                         StyleAndBounds {
                             style,
                             x: physical_bounds.left().0,
@@ -348,15 +360,20 @@ impl WindowsWindowInner {
                 };
                 set_non_rude_hwnd(this.hwnd, !this.state.is_fullscreen());
                 unsafe { set_window_long(this.hwnd, GWL_STYLE, style.0 as isize) };
+                let zorder = if this.state.is_fullscreen() {
+                    HWND_TOPMOST
+                } else {
+                    HWND_NOTOPMOST
+                };
                 unsafe {
                     SetWindowPos(
                         this.hwnd,
-                        None,
+                        Some(zorder),
                         x,
                         y,
                         cx,
                         cy,
-                        SWP_FRAMECHANGED | SWP_NOACTIVATE | SWP_NOZORDER,
+                        SWP_FRAMECHANGED | SWP_NOACTIVATE | SWP_SHOWWINDOW,
                     )
                 }
                 .log_err();
@@ -553,16 +570,17 @@ impl WindowsWindow {
             draw_coordinator,
             parent_hwnd,
         };
+        let creation_rect = create_window_rect(display, params.bounds);
         let creation_result = unsafe {
             CreateWindowExW(
                 dwexstyle,
                 WINDOW_CLASS_NAME,
                 &window_name,
                 dwstyle,
-                CW_USEDEFAULT,
-                CW_USEDEFAULT,
-                CW_USEDEFAULT,
-                CW_USEDEFAULT,
+                creation_rect.0,
+                creation_rect.1,
+                creation_rect.2,
+                creation_rect.3,
                 parent_hwnd,
                 None,
                 Some(hinstance.into()),
@@ -1579,6 +1597,29 @@ fn calculate_client_rect(
     }
 }
 
+fn resolve_initial_bounds(display: WindowsDisplay, bounds: Bounds<Pixels>) -> Bounds<Pixels> {
+    if display.check_given_bounds(bounds) {
+        bounds
+    } else {
+        display.default_bounds()
+    }
+}
+
+/// The physical rect to create the window at, before `SetWindowPlacement`
+/// adds its frame. Creating at the final display keeps the creation on the
+/// target monitor: creating at `CW_USEDEFAULT` on another monitor with a
+/// different DPI makes Windows send `WM_DPICHANGED` with a suggested rect
+/// scaled by the DPI ratio, which overrides the requested bounds.
+fn create_window_rect(display: WindowsDisplay, bounds: Bounds<Pixels>) -> (i32, i32, i32, i32) {
+    let bounds = resolve_initial_bounds(display, bounds).to_device_pixels(display.scale_factor());
+    (
+        bounds.origin.x.0,
+        bounds.origin.y.0,
+        bounds.size.width.0,
+        bounds.size.height.0,
+    )
+}
+
 fn retrieve_window_placement(
     hwnd: HWND,
     display: WindowsDisplay,
@@ -1590,20 +1631,11 @@ fn retrieve_window_placement(
         ..Default::default()
     };
     unsafe { GetWindowPlacement(hwnd, &mut placement)? };
-    // the bounds may be not inside the display
-    let bounds = if display.check_given_bounds(initial_bounds) {
-        initial_bounds
-    } else {
-        display.default_bounds()
-    };
-    // `bounds` is expressed in logical pixels for `display`, so it must be converted
-    // to device pixels using that display's own scale factor. The window's current
-    // scale factor can't be used here: `CreateWindowExW` was called with
-    // `CW_USEDEFAULT`, so at this point the window may still be sitting on whichever
-    // monitor Windows picked by default, which can have a different DPI than `display`
-    // and would otherwise throw off the physical position (e.g. leaving the window
-    // partially off-screen when moved to a monitor with a different scale factor).
-    let bounds = bounds.to_device_pixels(display.scale_factor());
+    // `bounds` is expressed in logical pixels for `display`, so it must be
+    // converted to device pixels using that display's own scale factor, not
+    // the window's current scale factor.
+    let bounds =
+        resolve_initial_bounds(display, initial_bounds).to_device_pixels(display.scale_factor());
     placement.rcNormalPosition = calculate_window_rect(bounds, border_offset);
     Ok(placement)
 }

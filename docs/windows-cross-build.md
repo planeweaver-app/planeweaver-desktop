@@ -237,3 +237,6 @@ alone. Nothing else in the stub changed.
   `gpui-pre-windows` changes.
 - Wine and Faugus are not supported; the ZIP contains no system DLLs and no
   `planeweaver-cast`.
+- The players' window borderless-fullscreen on the picked monitor, including
+  two monitors at different DPI scales, is a native-Windows runtime claim:
+  it was cross-compiled here, not observed on Windows.

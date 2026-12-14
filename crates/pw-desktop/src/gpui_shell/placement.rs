@@ -159,6 +159,27 @@ pub(crate) fn fullscreen_player(player_id: i64) -> Result<(), String> {
     Ok(())
 }
 
+/// Fullscreen a players' window that GPUI itself placed on a display
+/// (`Placement::DisplayId`).
+///
+/// This is the general GPUI-window fullscreen entry point for platforms that
+/// honour `display_id`; niri's compositor-owned `fullscreen-window` path is
+/// [`fullscreen_player`] beside it. Windows borderless-fullscreens the window
+/// on the monitor it opened on. X11 and macOS keep opening the windowed
+/// placement they had; their fullscreen path can extend this function.
+pub(crate) fn fullscreen_display_id_player(app: &mut App, handle: AnyWindowHandle) {
+    #[cfg(windows)]
+    {
+        let _ = handle.update(app, |_, window, _| {
+            window.toggle_fullscreen();
+        });
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (app, handle);
+    }
+}
+
 /// Ask niri, through its documented IPC, to move the players' window to the
 /// second output and fill it.
 ///

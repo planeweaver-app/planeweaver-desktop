@@ -185,6 +185,9 @@ pub(crate) fn open_player_window_now(
         model.app.set_sharing(true, display_notice);
         cx.notify();
     });
+    if placement == PolicyPlacement::DisplayId && !single_display {
+        fullscreen_display_id_player(app, handle);
+    }
     if placement == PolicyPlacement::LiveIpc {
         spawn_player_placement(
             app,

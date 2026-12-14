@@ -23,7 +23,7 @@ pub(crate) fn detect(app: &App) -> PlatformInfo {
     let policy = share_policy(&platform);
     let (screens, note) = if policy.lists_screens {
         match policy.placement {
-            Placement::DisplayId => gpui_screens(app),
+            Placement::DisplayId => display_id_screens(app),
             Placement::LiveIpc => match niri_output_names() {
                 Some(names) if !names.is_empty() => (
                     names
@@ -132,6 +132,133 @@ fn desktop_name() -> String {
     "this compositor".to_string()
 }
 
+/// The displays for a platform whose window manager honours `display_id`.
+///
+/// Windows enumerates its monitors directly so the picker labels them with
+/// the display numbers and physical geometry Windows itself shows. Every
+/// other such platform falls back to GPUI's own list.
+fn display_id_screens(app: &App) -> (Vec<ScreenTarget>, Option<String>) {
+    #[cfg(windows)]
+    if let Some(monitors) = windows_monitors().filter(|monitors| !monitors.is_empty()) {
+        return (windows_screen_targets(monitors), None);
+    }
+    gpui_screens(app)
+}
+
+/// One monitor as Windows reports it: its `HMONITOR` (the id GPUI uses as
+/// `DisplayId`), the device name (`\\.\DISPLAY1`), the physical
+/// virtual-desktop rectangle and whether it is the primary display.
+#[cfg(any(windows, test))]
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct WindowsMonitor {
+    id: u64,
+    device: String,
+    left: i32,
+    top: i32,
+    width: u32,
+    height: u32,
+    primary: bool,
+}
+
+/// The display number in `\\.\DISPLAY<N>`, which is the one Windows
+/// Settings shows.
+#[cfg(any(windows, test))]
+fn windows_display_number(device: &str) -> Option<u32> {
+    let (_, suffix) = device.rsplit_once("DISPLAY")?;
+    suffix.parse::<u32>().ok().filter(|number| *number > 0)
+}
+
+/// Turn Windows' monitor list into picker rows.
+///
+/// The id is the `HMONITOR` value GPUI uses as `DisplayId`; the label names
+/// the same display number Windows Settings shows, with the physical
+/// resolution and virtual-desktop position, and marks the primary. Sorting
+/// by the Windows display number makes Display 1, Display 2, ... match the
+/// system's numbering instead of whatever order `EnumDisplayMonitors`
+/// returned.
+#[cfg(any(windows, test))]
+fn windows_screen_targets(mut monitors: Vec<WindowsMonitor>) -> Vec<ScreenTarget> {
+    monitors.sort_by_key(|monitor| {
+        (
+            windows_display_number(&monitor.device).unwrap_or(u32::MAX),
+            monitor.left,
+            monitor.top,
+            monitor.id,
+        )
+    });
+    monitors
+        .into_iter()
+        .map(|monitor| {
+            let name = match windows_display_number(&monitor.device) {
+                Some(number) => format!("Display {number}"),
+                None => "Display".to_string(),
+            };
+            let mut label = format!(
+                "{name} · {}×{} at {},{}",
+                monitor.width, monitor.height, monitor.left, monitor.top
+            );
+            if monitor.primary {
+                label.push_str(" · primary");
+            }
+            ScreenTarget::new(monitor.id.to_string(), label)
+        })
+        .collect()
+}
+
+#[cfg(windows)]
+fn windows_monitors() -> Option<Vec<WindowsMonitor>> {
+    use std::cell::RefCell;
+    use windows_sys::Win32::Foundation::{LPARAM, RECT};
+    use windows_sys::Win32::Graphics::Gdi::{
+        EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFOEXW,
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::MONITORINFOF_PRIMARY;
+
+    unsafe extern "system" fn collect(
+        monitor: HMONITOR,
+        _hdc: HDC,
+        _rect: *mut RECT,
+        data: LPARAM,
+    ) -> windows_sys::core::BOOL {
+        let out = unsafe { &*(data as *const RefCell<Vec<WindowsMonitor>>) };
+        let mut info = MONITORINFOEXW::default();
+        info.monitorInfo.cbSize = std::mem::size_of::<MONITORINFOEXW>() as u32;
+        let ok = unsafe { GetMonitorInfoW(monitor, &mut info.monitorInfo) };
+        if ok != 0 {
+            let end = info
+                .szDevice
+                .iter()
+                .position(|&unit| unit == 0)
+                .unwrap_or(info.szDevice.len());
+            let device = String::from_utf16_lossy(&info.szDevice[..end]);
+            let rect = info.monitorInfo.rcMonitor;
+            if let Ok(mut monitors) = out.try_borrow_mut() {
+                monitors.push(WindowsMonitor {
+                    id: monitor as usize as u64,
+                    device,
+                    left: rect.left,
+                    top: rect.top,
+                    width: (rect.right - rect.left).max(0) as u32,
+                    height: (rect.bottom - rect.top).max(0) as u32,
+                    primary: info.monitorInfo.dwFlags & MONITORINFOF_PRIMARY != 0,
+                });
+            }
+        }
+        1
+    }
+
+    let monitors = RefCell::new(Vec::new());
+    let enumerated = unsafe {
+        EnumDisplayMonitors(
+            std::ptr::null_mut(),
+            std::ptr::null(),
+            Some(collect),
+            &monitors as *const _ as LPARAM,
+        )
+    };
+    (enumerated != 0).then(|| monitors.into_inner())
+}
+
 /// The displays GPUI knows, for a platform whose window manager honours
 /// `display_id`.
 ///
@@ -191,7 +318,27 @@ fn hyprland_roots() -> Option<Vec<String>> {
 
 #[cfg(test)]
 mod tests {
-    use super::ScreenTarget;
+    use super::{windows_screen_targets, ScreenTarget, WindowsMonitor};
+
+    fn monitor(
+        id: u64,
+        device: &str,
+        left: i32,
+        top: i32,
+        width: u32,
+        height: u32,
+        primary: bool,
+    ) -> WindowsMonitor {
+        WindowsMonitor {
+            id,
+            device: device.to_string(),
+            left,
+            top,
+            width,
+            height,
+            primary,
+        }
+    }
 
     #[test]
     fn an_explicit_display_is_a_usable_target() {
@@ -200,5 +347,41 @@ mod tests {
         let target = ScreenTarget::new("42", "Display 1 · 2560×1440");
         assert_eq!(target.id, "42");
         assert!(target.label.contains("2560×1440"));
+    }
+
+    #[test]
+    fn windows_displays_keep_their_system_numbers_and_physical_geometry() {
+        // EnumDisplayMonitors returned Display 2 first. The picker must still
+        // call it Display 2, label it with its physical pixels even when its
+        // DPI differs from Display 1, and keep the HMONITOR as the id.
+        let targets = windows_screen_targets(vec![
+            monitor(22, r"\\.\DISPLAY2", 1920, 0, 2560, 1440, false),
+            monitor(11, r"\\.\DISPLAY1", 0, 0, 1920, 1080, true),
+        ]);
+        assert_eq!(targets.len(), 2);
+        assert_eq!(targets[0].id, "11");
+        assert_eq!(targets[0].label, "Display 1 · 1920×1080 at 0,0 · primary");
+        assert_eq!(targets[1].id, "22");
+        assert_eq!(targets[1].label, "Display 2 · 2560×1440 at 1920,0");
+    }
+
+    #[test]
+    fn a_monitor_without_a_device_number_is_still_listed() {
+        let targets = windows_screen_targets(vec![monitor(7, "", -1280, 0, 1280, 720, false)]);
+        assert_eq!(targets[0].id, "7");
+        assert_eq!(targets[0].label, "Display · 1280×720 at -1280,0");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_windows_enumeration_returns_usable_monitors() {
+        // Compiles and runs on Windows only; here it is the cross-target
+        // compile check for the Win32 enumeration behind the picker.
+        let monitors = super::windows_monitors().expect("EnumDisplayMonitors");
+        assert!(!monitors.is_empty());
+        let targets = windows_screen_targets(monitors);
+        assert!(targets
+            .iter()
+            .all(|target| target.id.parse::<u64>().is_ok()));
     }
 }
