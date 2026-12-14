@@ -64,12 +64,17 @@ in this list is in the running application.
   ![The players' picture: the explored rooms only, everything else black](docs/media/players-view.png)
 
 - **A second screen or a television.** The Share panel puts the players'
-  picture on another screen, or on a Chromecast receiver. The cast sender
-  renders the published view headlessly and speaks to the receiver directly,
-  so the television gets the projection and not a picture of a window that
-  happens to contain it. A Google TV is the proven receiver.
+  picture on another screen, or on a Chromecast receiver. The players' window
+  opens fullscreen on the chosen second monitor where the platform supports
+  placing it (Windows, macOS and X11; niri through its IPC even on a single
+  display); on other Wayland compositors Planeweaver requests fullscreen and
+  the compositor chooses the output, so the picker says how to move it with a
+  compositor shortcut or rule. F11 toggles fullscreen in either window. The
+  cast sender renders the published view headlessly and speaks to the
+  receiver directly, so the television gets the projection and not a picture
+  of a window that happens to contain it. A Google TV is the proven receiver.
 
-  ![The Share panel, with the Screen and Chromecast tabs](docs/media/share-panel.png)
+  ![The Share panel, with screens and receivers in one list](docs/media/share-panel.png)
 
 - **Offline first.** No account, no cloud and no network are needed to run a
   session. The campaign is a folder on the disk.

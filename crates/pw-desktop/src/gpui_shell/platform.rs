@@ -1,8 +1,9 @@
 //! What this session is, and which screens it can honestly list.
 //!
 //! Only the shell may do this: it is the layer that asks a compositor IPC,
-//! reads GPUI's displays and writes a config. The answer is handed to
-//! `pw_app`'s Share panel as one policy value and a list of targets.
+//! reads GPUI's displays and the platform's own monitor list, and writes a
+//! config. The answer is handed to `pw_app`'s Share panel as one policy value
+//! and a list of targets.
 
 use super::*;
 
@@ -23,7 +24,7 @@ pub(crate) fn detect(app: &App) -> PlatformInfo {
     let policy = share_policy(&platform);
     let (screens, note) = if policy.lists_screens {
         match policy.placement {
-            Placement::DisplayId => display_id_screens(app),
+            Placement::DisplayId => display_id_screens(&platform, app),
             Placement::LiveIpc => match niri_output_names() {
                 Some(names) if !names.is_empty() => (
                     names
@@ -50,7 +51,17 @@ pub(crate) fn detect(app: &App) -> PlatformInfo {
                         .collect(),
                     None,
                 ),
-                _ => (
+                // `hyprctl monitors -j` answered with an empty array: that is
+                // an answer, not a failed probe, and the note must say so.
+                Some(_) => (
+                    Vec::new(),
+                    Some(
+                        "Hyprland reported no monitors; the players' window opens where \
+                         Hyprland puts it."
+                            .to_string(),
+                    ),
+                ),
+                None => (
                     Vec::new(),
                     Some("Hyprland is running but `hyprctl monitors` did not answer.".to_string()),
                 ),
@@ -135,14 +146,274 @@ fn desktop_name() -> String {
 /// The displays for a platform whose window manager honours `display_id`.
 ///
 /// Windows enumerates its monitors directly so the picker labels them with
-/// the display numbers and physical geometry Windows itself shows. Every
-/// other such platform falls back to GPUI's own list.
-fn display_id_screens(app: &App) -> (Vec<ScreenTarget>, Option<String>) {
+/// the display numbers and physical geometry Windows itself shows. X11
+/// enumerates RandR monitors, the same list `--list-displays` uses, because
+/// GPUI's X11 displays are X screens and a normal desktop has one X screen
+/// spanning every monitor. macOS enumerates CoreGraphics displays because
+/// GPUI's macOS display bounds always report the origin as `(0, 0)`. Every
+/// other case falls back to GPUI's own list.
+fn display_id_screens(platform: &Platform, app: &App) -> (Vec<ScreenTarget>, Option<String>) {
     #[cfg(windows)]
-    if let Some(monitors) = windows_monitors().filter(|monitors| !monitors.is_empty()) {
-        return (windows_screen_targets(monitors), None);
+    {
+        let _ = (platform, app);
+        if let Some(monitors) = windows_monitors().filter(|monitors| !monitors.is_empty()) {
+            (windows_screen_targets(monitors), None)
+        } else {
+            gpui_screens(app)
+        }
     }
-    gpui_screens(app)
+    #[cfg(target_os = "macos")]
+    {
+        let _ = platform;
+        macos_screens(app)
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        if matches!(platform, Platform::X11) {
+            x11_screens()
+        } else {
+            let _ = platform;
+            gpui_screens(app)
+        }
+    }
+    #[cfg(not(any(windows, unix)))]
+    {
+        let _ = platform;
+        gpui_screens(app)
+    }
+}
+
+/// One X11 RandR monitor, as `pw-capture` enumerates it: the stable id, the
+/// connector name, the root-window rectangle and whether it is primary.
+///
+/// GPUI's X11 `DisplayId` is an X screen index, not a monitor, so this value
+/// is what the picker lists and what the players' window opens on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct X11Monitor {
+    pub(crate) id: u64,
+    pub(crate) name: String,
+    pub(crate) x: i32,
+    pub(crate) y: i32,
+    pub(crate) width: u32,
+    pub(crate) height: u32,
+    pub(crate) primary: bool,
+}
+
+impl X11Monitor {
+    /// The row's label: connector name, size, position and primary mark.
+    pub(crate) fn label(&self) -> String {
+        let mut label = format!(
+            "{} · {}×{} at {},{}",
+            self.name, self.width, self.height, self.x, self.y
+        );
+        if self.primary {
+            label.push_str(" · primary");
+        }
+        label
+    }
+
+    /// Whether a point in root-window coordinates lies inside this monitor.
+    pub(crate) fn contains(&self, x: f32, y: f32) -> bool {
+        let left = self.x as f64;
+        let top = self.y as f64;
+        let right = left + f64::from(self.width);
+        let bottom = top + f64::from(self.height);
+        let x = f64::from(x);
+        let y = f64::from(y);
+        x >= left && x < right && y >= top && y < bottom
+    }
+
+    /// The monitor's rectangle in the units GPUI's `WindowBounds` uses.
+    pub(crate) fn gpui_bounds(&self) -> Bounds<Pixels> {
+        Bounds::new(
+            point(px(self.x as f32), px(self.y as f32)),
+            size(px(self.width as f32), px(self.height as f32)),
+        )
+    }
+}
+
+/// Convert `pw-capture`'s X11 display list into the picker's monitor model.
+///
+/// The order is `pw-capture`'s own (sorted by connector name, exactly as
+/// `--list-displays` prints it), so the picker and the CLI agree.
+#[cfg(all(unix, not(target_os = "macos")))]
+pub(crate) fn x11_monitors_from_displays(displays: &[pw_capture::Display]) -> Vec<X11Monitor> {
+    displays
+        .iter()
+        .map(|display| X11Monitor {
+            id: display.id.0,
+            name: display.name.clone(),
+            x: display.bounds.x,
+            y: display.bounds.y,
+            width: display.bounds.width,
+            height: display.bounds.height,
+            primary: display.primary,
+        })
+        .collect()
+}
+
+/// The X11 RandR monitors through the capture crate's enumeration.
+///
+/// `pw-capture::x11::X11Backend::displays()` is the same code path
+/// `--list-displays` uses, so this reuses it rather than duplicating the
+/// RandR traversal and naming in the desktop crate.
+#[cfg(all(unix, not(target_os = "macos")))]
+pub(crate) fn x11_monitors() -> Result<Vec<X11Monitor>, String> {
+    use pw_capture::CaptureBackend as _;
+    let displays = pw_capture::platform::x11::X11Backend::new()
+        .displays()
+        .map_err(|error| error.to_string())?;
+    Ok(x11_monitors_from_displays(&displays))
+}
+
+#[cfg(not(all(unix, not(target_os = "macos"))))]
+pub(crate) fn x11_monitors() -> Result<Vec<X11Monitor>, String> {
+    Err("X11 is not available on this platform".to_string())
+}
+
+/// Turn X11 RandR monitors into picker rows.
+#[cfg(any(all(unix, not(target_os = "macos")), test))]
+pub(crate) fn x11_monitor_targets(monitors: &[X11Monitor]) -> Vec<ScreenTarget> {
+    monitors
+        .iter()
+        .map(|monitor| ScreenTarget::new(monitor.id.to_string(), monitor.label()))
+        .collect()
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn x11_screens() -> (Vec<ScreenTarget>, Option<String>) {
+    match x11_monitors() {
+        Ok(monitors) if !monitors.is_empty() => (x11_monitor_targets(&monitors), None),
+        Ok(_) => (
+            Vec::new(),
+            Some("the X11 server reports no monitors.".to_string()),
+        ),
+        Err(error) => (
+            Vec::new(),
+            Some(format!("the X11 monitors could not be listed: {error}")),
+        ),
+    }
+}
+
+/// The result of selecting one monitor from a list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct MonitorChoice {
+    pub(crate) index: usize,
+    /// The chosen id was requested but is no longer in the list.
+    pub(crate) requested_missing: bool,
+}
+
+/// Choose a monitor: an explicit request when it is still present, otherwise
+/// a monitor that is not the DM's, otherwise the first one.
+///
+/// Kept pure and shared by the GPUI-display platforms and X11. The fallback
+/// deliberately excludes the DM's display so the players' window lands on a
+/// different monitor whenever there is one.
+pub(crate) fn choose_monitor(
+    ids: &[u64],
+    requested: Option<u64>,
+    dm: Option<u64>,
+) -> Option<MonitorChoice> {
+    if let Some(requested) = requested {
+        if let Some(index) = ids.iter().position(|id| *id == requested) {
+            return Some(MonitorChoice {
+                index,
+                requested_missing: false,
+            });
+        }
+    }
+    let fallback = ids
+        .iter()
+        .enumerate()
+        .find(|(_, id)| Some(**id) != dm)
+        .or_else(|| ids.iter().enumerate().next())?;
+    Some(MonitorChoice {
+        index: fallback.0,
+        requested_missing: requested.is_some(),
+    })
+}
+
+/// Choose one of the X11 monitors, using the DM window's centre to identify
+/// the DM's monitor (root coordinates on X11).
+pub(crate) fn choose_x11_monitor(
+    monitors: &[X11Monitor],
+    requested: Option<u64>,
+    dm_center: Option<(f32, f32)>,
+) -> Option<(X11Monitor, bool)> {
+    let ids: Vec<u64> = monitors.iter().map(|monitor| monitor.id).collect();
+    let dm = dm_center.and_then(|(x, y)| {
+        monitors
+            .iter()
+            .find(|monitor| monitor.contains(x, y))
+            .map(|monitor| monitor.id)
+    });
+    let choice = choose_monitor(&ids, requested, dm)?;
+    Some((monitors[choice.index].clone(), choice.requested_missing))
+}
+
+/// Turn macOS displays into picker rows with their real origins.
+///
+/// GPUI's `MacDisplay::bounds()` always returns origin `(0, 0)`; the
+/// CoreGraphics enumeration carries the true global rectangle and primary
+/// flag, so every label names the position a person sees in System Settings
+/// and the id remains the `CGDirectDisplayID` GPUI uses.
+#[cfg(any(target_os = "macos", test))]
+pub(crate) fn mac_screen_targets(monitors: &[pw_capture::Display]) -> Vec<ScreenTarget> {
+    monitors
+        .iter()
+        .map(|monitor| {
+            let mut label = format!(
+                "{} · {}×{} at {},{}",
+                monitor.name,
+                monitor.bounds.width,
+                monitor.bounds.height,
+                monitor.bounds.x,
+                monitor.bounds.y
+            );
+            if monitor.primary {
+                label.push_str(" · primary");
+            }
+            ScreenTarget::new(monitor.id.0.to_string(), label)
+        })
+        .collect()
+}
+
+/// macOS display rows from CoreGraphics, with GPUI's bounds as a headerless
+/// last resort if CoreGraphics cannot enumerate.
+#[cfg(target_os = "macos")]
+fn macos_screens(app: &App) -> (Vec<ScreenTarget>, Option<String>) {
+    use pw_capture::CaptureBackend as _;
+    match pw_capture::platform::macos::MacosBackend::new().displays() {
+        Ok(monitors) if !monitors.is_empty() => (mac_screen_targets(&monitors), None),
+        _ => {
+            let displays = app.displays();
+            if displays.is_empty() {
+                return (
+                    Vec::new(),
+                    Some("this Mac reports no displays.".to_string()),
+                );
+            }
+            // No trustworthy origins here: omit the position rather than
+            // claim every display is at 0,0.
+            let screens = displays
+                .iter()
+                .enumerate()
+                .map(|(index, display)| {
+                    let bounds = display.bounds();
+                    ScreenTarget::new(
+                        u64::from(display.id()).to_string(),
+                        format!(
+                            "Display {} · {}×{}",
+                            index + 1,
+                            bounds.size.width,
+                            bounds.size.height
+                        ),
+                    )
+                })
+                .collect();
+            (screens, None)
+        }
+    }
 }
 
 /// One monitor as Windows reports it: its `HMONITOR` (the id GPUI uses as
@@ -304,7 +575,14 @@ fn hyprland_roots() -> Option<Vec<String>> {
     if !output.status.success() {
         return None;
     }
-    let value: serde_json::Value = serde_json::from_slice(&output.stdout).ok()?;
+    hyprland_monitor_names(&output.stdout)
+}
+
+/// Parse `hyprctl monitors -j`: `Some` when it answered with a JSON array
+/// (possibly empty, which is an answer with no monitors), `None` when the
+/// output is not that array.
+fn hyprland_monitor_names(stdout: &[u8]) -> Option<Vec<String>> {
+    let value: serde_json::Value = serde_json::from_slice(stdout).ok()?;
     let array = value.as_array()?;
     let mut names: Vec<String> = array
         .iter()
@@ -318,7 +596,11 @@ fn hyprland_roots() -> Option<Vec<String>> {
 
 #[cfg(test)]
 mod tests {
-    use super::{windows_screen_targets, ScreenTarget, WindowsMonitor};
+    use super::{
+        choose_monitor, choose_x11_monitor, mac_screen_targets, windows_screen_targets,
+        x11_monitor_targets, ScreenTarget, WindowsMonitor, X11Monitor,
+    };
+    use pw_capture::{Bounds as CaptureBounds, Display, DisplayId};
 
     fn monitor(
         id: u64,
@@ -336,6 +618,49 @@ mod tests {
             top,
             width,
             height,
+            primary,
+        }
+    }
+
+    fn x11_monitor(
+        id: u64,
+        name: &str,
+        x: i32,
+        y: i32,
+        width: u32,
+        height: u32,
+        primary: bool,
+    ) -> X11Monitor {
+        X11Monitor {
+            id,
+            name: name.to_string(),
+            x,
+            y,
+            width,
+            height,
+            primary,
+        }
+    }
+
+    fn mac_display(
+        id: u64,
+        name: &str,
+        x: i32,
+        y: i32,
+        width: u32,
+        height: u32,
+        primary: bool,
+    ) -> Display {
+        Display {
+            id: DisplayId(id),
+            name: name.to_string(),
+            bounds: CaptureBounds {
+                x,
+                y,
+                width,
+                height,
+            },
+            scale_factor: 2.0,
             primary,
         }
     }
@@ -370,6 +695,123 @@ mod tests {
         let targets = windows_screen_targets(vec![monitor(7, "", -1280, 0, 1280, 720, false)]);
         assert_eq!(targets[0].id, "7");
         assert_eq!(targets[0].label, "Display · 1280×720 at -1280,0");
+    }
+
+    #[test]
+    fn x11_monitors_are_listed_like_list_displays_and_carry_their_own_id() {
+        // Two RandR monitors behind one GPUI X screen: the picker must show
+        // both, keep pw-capture's connector-derived ids and name the primary.
+        let monitors = vec![
+            x11_monitor(0xaa, "DP-3", 0, 0, 2560, 1440, true),
+            x11_monitor(0xbb, "HDMI-1", 2560, 0, 1920, 1080, false),
+        ];
+        let targets = x11_monitor_targets(&monitors);
+        assert_eq!(targets.len(), 2);
+        assert_eq!(targets[0].id, "170");
+        assert_eq!(targets[0].label, "DP-3 · 2560×1440 at 0,0 · primary");
+        assert_eq!(targets[1].id, "187");
+        assert_eq!(targets[1].label, "HDMI-1 · 1920×1080 at 2560,0");
+    }
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    #[test]
+    fn x11_capture_displays_convert_to_picker_monitors() {
+        let displays = vec![Display {
+            id: DisplayId(0xaa),
+            name: "DP-3".to_string(),
+            bounds: CaptureBounds {
+                x: 0,
+                y: 0,
+                width: 2560,
+                height: 1440,
+            },
+            scale_factor: 1.0,
+            primary: true,
+        }];
+        let monitors = super::x11_monitors_from_displays(&displays);
+        assert_eq!(
+            monitors,
+            vec![x11_monitor(0xaa, "DP-3", 0, 0, 2560, 1440, true)]
+        );
+    }
+
+    #[test]
+    fn x11_monitor_selection_opens_where_asked_and_otherwise_not_on_the_dm_s() {
+        let monitors = vec![
+            x11_monitor(1, "DP-3", 0, 0, 2560, 1440, true),
+            x11_monitor(2, "HDMI-1", 2560, 0, 1920, 1080, false),
+        ];
+        // DM window centre on HDMI-1 (root coordinates): the fallback picks DP-3.
+        let (chosen, missing) = choose_x11_monitor(&monitors, None, Some((3000.0, 500.0)))
+            .expect("a monitor not equal to the DM's");
+        assert_eq!(chosen.name, "DP-3");
+        assert!(!missing, "an automatic choice did not request a missing id");
+
+        // An explicit connected monitor wins even when it is the DM's.
+        let (chosen, missing) = choose_x11_monitor(&monitors, Some(2), Some((3000.0, 500.0)))
+            .expect("the requested monitor");
+        assert_eq!(chosen.name, "HDMI-1");
+        assert!(!missing);
+
+        // A remembered id that was unplugged falls back to another monitor and
+        // reports that the request was missing, so the picker can say so.
+        let (chosen, missing) =
+            choose_x11_monitor(&monitors, Some(99), Some((100.0, 100.0))).expect("a fallback");
+        assert_eq!(chosen.name, "HDMI-1");
+        assert!(missing);
+    }
+
+    #[test]
+    fn generic_monitor_selection_excludes_the_dm_display_when_it_can() {
+        assert_eq!(
+            choose_monitor(&[11, 22], Some(22), Some(11)),
+            Some(super::MonitorChoice {
+                index: 1,
+                requested_missing: false
+            })
+        );
+        assert_eq!(
+            choose_monitor(&[11, 22], None, Some(11)),
+            Some(super::MonitorChoice {
+                index: 1,
+                requested_missing: false
+            })
+        );
+        // A single display falls back to itself.
+        assert_eq!(
+            choose_monitor(&[11], None, Some(11)),
+            Some(super::MonitorChoice {
+                index: 0,
+                requested_missing: false
+            })
+        );
+        assert_eq!(choose_monitor(&[], None, None), None);
+    }
+
+    #[test]
+    fn mac_displays_are_labeled_with_their_real_origins_and_primary_mark() {
+        // GPUI reports (0,0) for every Mac display; the labels here come from
+        // CoreGraphics' rectangles, so the second monitor is visibly at 2560,0.
+        let targets = mac_screen_targets(&[
+            mac_display(1, "Display 1", 0, 0, 2560, 1440, true),
+            mac_display(2, "Display 2", 2560, -180, 1920, 1080, false),
+        ]);
+        assert_eq!(targets.len(), 2);
+        assert_eq!(targets[0].id, "1");
+        assert_eq!(targets[0].label, "Display 1 · 2560×1440 at 0,0 · primary");
+        assert_eq!(targets[1].id, "2");
+        assert_eq!(targets[1].label, "Display 2 · 1920×1080 at 2560,-180");
+    }
+
+    #[test]
+    fn hyprland_an_empty_answer_is_not_a_failed_probe() {
+        assert_eq!(super::hyprland_monitor_names(b"[]"), Some(Vec::new()));
+        assert_eq!(
+            super::hyprland_monitor_names(b"[{\"name\":\"DP-1\"},{\"name\":\"HDMI-A-1\"}]"),
+            Some(vec!["DP-1".to_string(), "HDMI-A-1".to_string()])
+        );
+        assert_eq!(super::hyprland_monitor_names(b"not json"), None);
+        assert_eq!(super::hyprland_monitor_names(b"{}"), None);
     }
 
     #[cfg(windows)]

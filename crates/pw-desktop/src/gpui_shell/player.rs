@@ -3,6 +3,9 @@
 use super::*;
 
 use pw_app::share::Placement as PolicyPlacement;
+use pw_app::share::Platform as SharePlatform;
+
+use super::platform::{choose_monitor, choose_x11_monitor, x11_monitors};
 
 /// Open the players' window for a destination.
 ///
@@ -33,65 +36,153 @@ pub(crate) fn open_player_window_now(
         open_requested.elapsed().as_secs_f64() * 1000.0
     );
     let displays = app.displays();
-    let (dm_title, dm_bounds) = {
+    let (dm_title, dm_bounds, dm_window_display) = {
         let model = model.read(app);
         let dm_title = tagged(&model.app.title());
-        let dm_bounds = model
-            .dm_handle
-            .and_then(|handle| handle.update(app, |_, window, _| window.bounds()).ok());
-        (dm_title, dm_bounds)
+        let dm = model.dm_handle.and_then(|handle| {
+            handle
+                .update(app, |_, window, cx| {
+                    (
+                        window.bounds(),
+                        window.display(cx).map(|display| display.id()),
+                    )
+                })
+                .ok()
+        });
+        let (bounds, display) = match dm {
+            Some((bounds, display)) => (Some(bounds), display),
+            None => (None, None),
+        };
+        (dm_title, bounds, display)
     };
-    let dm_display = dm_bounds.and_then(|bounds| {
-        displays
-            .iter()
-            .find(|display| {
-                let display = display.bounds();
-                let centre = bounds.center();
-                centre.x >= display.origin.x
-                    && centre.x < display.origin.x + display.size.width
-                    && centre.y >= display.origin.y
-                    && centre.y < display.origin.y + display.size.height
-            })
-            .map(|display| display.id())
-    });
-    if std::env::var("PLANEWEAVER_GPUI_LOG_DISPLAYS").is_ok() {
-        eprintln!(
-            "planeweaver: GPUI displays {:?}, DM bounds {:?}, DM display {:?}",
-            displays
-                .iter()
-                .map(|display| (display.id(), display.bounds()))
-                .collect::<Vec<_>>(),
-            dm_bounds,
-            dm_display
-        );
-    }
+    let policy = model.read(app).app.share.policy;
+    let platform = model.read(app).share.platform.clone();
     let preferred = match &destination {
         PlayerDestination::Output(name) => Some(name.clone()),
-        _ => std::env::var("PLANEWEAVER_PLAYER_OUTPUT").ok(),
-    };
-    let requested = match &destination {
-        PlayerDestination::Display(id) => displays
-            .iter()
-            .find(|display| u64::from(display.id()) == *id),
+        _ if policy.placement == PolicyPlacement::LiveIpc => {
+            std::env::var("PLANEWEAVER_PLAYER_OUTPUT").ok()
+        }
         _ => None,
     };
-    let fallback = displays
-        .iter()
-        .find(|display| Some(display.id()) != dm_display)
-        .or_else(|| displays.first());
-    let mut display_notice = None;
-    if matches!(destination, PlayerDestination::Display(_)) && requested.is_none() {
-        display_notice = Some(pw_i18n::t("share.player.display_changed").to_string());
-    }
-    let Some(display) = requested.or(fallback) else {
-        return Err(pw_i18n::t("share.player.no_display").to_string());
-    };
-    let display_bounds = display.bounds();
+    let log_displays = std::env::var("PLANEWEAVER_GPUI_LOG_DISPLAYS").is_ok();
+
+    // The players' window lands where the platform lets it. X11's GPUI
+    // display is one X screen spanning every monitor, so its chosen monitor
+    // is resolved from the RandR list and the window opens on that monitor's
+    // root rectangle; the display id still selects GPUI's X screen/visual.
+    // The other display-id platforms use GPUI's own displays.
+    let (visual_display_id, display_bounds, target_label, single_display, display_notice) =
+        if matches!(platform, SharePlatform::X11) {
+            let requested = match &destination {
+                PlayerDestination::X11Monitor(id) => Some(*id),
+                _ => None,
+            };
+            let monitors = x11_monitors().map_err(|error| {
+                pw_i18n::t_args("share.player.open_failed", &[("error", &error)])
+            })?;
+            let dm_center = dm_bounds.map(|bounds| {
+                let centre = bounds.center();
+                (f32::from(centre.x), f32::from(centre.y))
+            });
+            let (monitor, requested_missing) = choose_x11_monitor(&monitors, requested, dm_center)
+                .ok_or_else(|| pw_i18n::t("share.player.no_display").to_string())?;
+            if log_displays {
+                eprintln!(
+                    "planeweaver: X11 monitors {:?}, DM bounds {:?}, chosen {:?}",
+                    monitors
+                        .iter()
+                        .map(|monitor| (monitor.id, monitor.label()))
+                        .collect::<Vec<_>>(),
+                    dm_bounds,
+                    monitor.label()
+                );
+            }
+            let bounds = monitor.gpui_bounds();
+            let label = preferred.clone().unwrap_or_else(|| {
+                format!(
+                    "the display at {}x{}+{},{}",
+                    bounds.size.width, bounds.size.height, bounds.origin.x, bounds.origin.y
+                )
+            });
+            let visual = displays.first().map(|display| display.id());
+            let single = monitors.len() <= 1;
+            let notice =
+                requested_missing.then(|| pw_i18n::t("share.player.display_changed").to_string());
+            (visual, bounds, label, single, notice)
+        } else {
+            let dm_display = dm_window_display
+                .or_else(|| {
+                    #[cfg(not(target_os = "macos"))]
+                    {
+                        dm_bounds.and_then(|bounds| {
+                            displays
+                                .iter()
+                                .find(|display| {
+                                    let display = display.bounds();
+                                    let centre = bounds.center();
+                                    centre.x >= display.origin.x
+                                        && centre.x < display.origin.x + display.size.width
+                                        && centre.y >= display.origin.y
+                                        && centre.y < display.origin.y + display.size.height
+                                })
+                                .map(|display| display.id())
+                        })
+                    }
+                    #[cfg(target_os = "macos")]
+                    {
+                        // GPUI's MacDisplay::bounds always reports origin
+                        // (0,0), so it cannot tell monitors apart; the
+                        // window's own display is the reliable answer.
+                        let _ = dm_bounds;
+                        None
+                    }
+                })
+                .or_else(|| app.primary_display().map(|display| display.id()));
+            if log_displays {
+                eprintln!(
+                    "planeweaver: GPUI displays {:?}, DM bounds {:?}, DM display {:?}",
+                    displays
+                        .iter()
+                        .map(|display| (display.id(), display.bounds()))
+                        .collect::<Vec<_>>(),
+                    dm_bounds,
+                    dm_display
+                );
+            }
+            let ids: Vec<u64> = displays
+                .iter()
+                .map(|display| u64::from(display.id()))
+                .collect();
+            let requested_id = match &destination {
+                PlayerDestination::Display(id) => Some(*id),
+                _ => None,
+            };
+            let choice = choose_monitor(&ids, requested_id, dm_display.map(u64::from))
+                .ok_or_else(|| pw_i18n::t("share.player.no_display").to_string())?;
+            let display = &displays[choice.index];
+            let bounds = display.bounds();
+            let label = preferred.clone().unwrap_or_else(|| {
+                format!(
+                    "the display at {}x{}+{},{}",
+                    bounds.size.width, bounds.size.height, bounds.origin.x, bounds.origin.y
+                )
+            });
+            let notice = choice
+                .requested_missing
+                .then(|| pw_i18n::t("share.player.display_changed").to_string());
+            (
+                Some(display.id()),
+                bounds,
+                label,
+                displays.len() <= 1,
+                notice,
+            )
+        };
     let player_title = model.read(app).app.player_title();
     let window_title = tagged(&player_title);
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(display_bounds)),
-        display_id: Some(display.id()),
+        display_id: visual_display_id,
         titlebar: Some(TitlebarOptions {
             title: Some(window_title.clone().into()),
             appears_transparent: false,
@@ -172,20 +263,7 @@ pub(crate) fn open_player_window_now(
         }
     });
 
-    // The players' window lands where the compositor puts it. Only the
-    // platforms whose policy says an IPC can place it are asked; the rest
-    // open where the compositor decides and do not pretend otherwise.
-    let placement = model.read(app).app.share.policy.placement;
-    let target_label = preferred.clone().unwrap_or_else(|| {
-        format!(
-            "the display at {}x{}+{},{}",
-            display_bounds.size.width,
-            display_bounds.size.height,
-            display_bounds.origin.x,
-            display_bounds.origin.y
-        )
-    });
-    let single_display = displays.len() <= 1;
+    let placement = policy.placement;
     let title_for_model = window_title.clone();
     model.update(app, |model, cx| {
         model.player_handle = Some(handle);
@@ -201,7 +279,7 @@ pub(crate) fn open_player_window_now(
         model.app.set_sharing(true, display_notice);
         cx.notify();
     });
-    if placement == PolicyPlacement::DisplayId && !single_display {
+    if gpui_fullscreen_requested(placement, single_display) {
         fullscreen_display_id_player(app, handle);
     }
     if placement == PolicyPlacement::LiveIpc {
@@ -627,6 +705,20 @@ impl Render for PlayerView {
     }
 }
 
+/// Whether opening the players' window should ask GPUI for fullscreen.
+///
+/// niri owns fullscreen through its IPC. Display-id platforms fullscreen a
+/// multi-monitor window on the display they opened on (a single display
+/// keeps the windowed placement). A compositor that decides placement still
+/// gets a fullscreen request, with the compositor choosing the output.
+pub(crate) fn gpui_fullscreen_requested(placement: PolicyPlacement, single_display: bool) -> bool {
+    match placement {
+        PolicyPlacement::LiveIpc => false,
+        PolicyPlacement::DisplayId => !single_display,
+        PolicyPlacement::CompositorDecides => true,
+    }
+}
+
 /// The players' window's F11: toggle fullscreen.
 ///
 /// On GPUI-owned platforms this toggles the window directly. Under niri
@@ -740,5 +832,19 @@ mod tests {
         );
         cx.simulate_keystrokes("f10");
         assert_eq!(calls.get(), 1);
+    }
+    #[::core::prelude::v1::test]
+    fn fullscreen_is_requested_for_decided_compositors_and_multi_display_placement() {
+        assert!(gpui_fullscreen_requested(PolicyPlacement::DisplayId, false));
+        assert!(!gpui_fullscreen_requested(PolicyPlacement::DisplayId, true));
+        assert!(gpui_fullscreen_requested(
+            PolicyPlacement::CompositorDecides,
+            true
+        ));
+        assert!(gpui_fullscreen_requested(
+            PolicyPlacement::CompositorDecides,
+            false
+        ));
+        assert!(!gpui_fullscreen_requested(PolicyPlacement::LiveIpc, false));
     }
 }

@@ -106,9 +106,10 @@ impl ShareKind {
 
 /// A screen the picker can offer.
 ///
-/// `id` is the compositor's output name on niri and Hyprland, and the display
-/// id as text on Windows and X11, where the window manager honours
-/// `display_id`. `label` is what the DM reads.
+/// `id` is the compositor's output name on niri and Hyprland, the GPUI
+/// `DisplayId` as text on Windows and macOS, and the RandR monitor id as text
+/// on X11, where one X screen spans every monitor. `label` is what the DM
+/// reads.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ScreenTarget {
     pub id: String,

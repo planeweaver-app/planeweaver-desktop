@@ -108,8 +108,12 @@ Deliberately **not** bundled:
 - Fontconfig/freetype and GTK/GLib. The app does not link them in this build;
   the system's fonts and the XDG desktop portal are used. `rfd`'s Linux path
   is the XDG portal, with zenity/kdialog only as its fallback.
-- Native Wayland client libraries: this build has GPUI's X11 feature, not the
-  Wayland backend. On a Wayland session it needs XWayland.
+- The Wayland client library: both GPUI's X11 and Wayland backends are
+  compiled into this build (`wayland` and `x11` features), so with
+  `WAYLAND_DISPLAY` set it uses native Wayland and on X11 or XWayland it uses
+  X11. GPUI's Wayland backend loads `libwayland-client.so.0` at runtime with
+  `dlopen`; the AppImage neither links nor bundles it, so the Wayland session's
+  system copy is required (it is absent from `usr/lib`).
 
 ## Video decoder
 
@@ -190,13 +194,17 @@ with
 `LD_LIBRARY_PATH=<AppDir>/usr/lib` resolves `libpipewire`,
 `libxcb`, `libxkbcommon`, `libxkbcommon-x11`, `libXau`, `libXdmcp` and
 `libxcb-xkb` from the AppDir; `libgcc_s`, `libm`, `libc` and the loader come
-from the system.
+from the system. The extracted binary has no `DT_NEEDED` entry for
+`libwayland-client`: the Wayland backend loads it at runtime with `dlopen`, and
+`usr/lib` does not ship it.
 
 ## What is still unverified
 
-- No windowed run under Wayland or X11 was attempted. The AppImage's X11
-  linkage and both displays are observed only through `--list-displays`; a
-  real window, input and the players' window remain user-confirmed.
+- No windowed run under Wayland or X11 was attempted. Native Wayland is
+  selected when `WAYLAND_DISPLAY` is set and relies on the system's
+  `libwayland-client.so.0`; the AppImage's X11 linkage and both displays are
+  observed only through `--list-displays`, and a real window, input and the
+  players' window remain user-confirmed.
 - The dump exercised the host's Vulkan driver, not a bundled driver. A machine
   without a working Vulkan/GL loader and driver is not covered.
 - glibc 2.44 is a hard floor; older distributions are not supported by this

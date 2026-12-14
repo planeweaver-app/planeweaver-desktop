@@ -294,15 +294,14 @@ fn player_window_is_fullscreen(window: &Window) -> bool {
     }
 }
 
-/// Fullscreen a players' window that GPUI itself placed on a display
-/// (`Placement::DisplayId`).
+/// Fullscreen a players' window through GPUI's own window call.
 ///
-/// This is the general GPUI-window fullscreen entry point for platforms that
-/// honour `display_id`; niri's compositor-owned `fullscreen-window` path is
-/// [`fullscreen_player`] beside it. Windows, X11 and macOS all fullscreen the
-/// window after it opens on the chosen display (macOS with simple
-/// fullscreen); it is idempotent, so a window already fullscreen is left
-/// alone.
+/// This is the general GPUI-window fullscreen entry point: Windows, X11 and
+/// macOS fullscreen the window after it opens on the chosen display (macOS
+/// with simple fullscreen), and a compositor that decides placement gets a
+/// fullscreen request too. niri's compositor-owned `fullscreen-window` path
+/// is [`fullscreen_player`] beside it. It is idempotent, so a window already
+/// fullscreen is left alone.
 pub(crate) fn fullscreen_display_id_player(app: &mut App, handle: AnyWindowHandle) {
     let _ = handle.update(app, |_, window, _| {
         if !player_window_is_fullscreen(window) {

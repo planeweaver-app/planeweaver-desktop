@@ -94,8 +94,9 @@ pub fn share_policy(platform: &Platform) -> SharePolicy {
         },
         // Hyprland's own IPC lists monitors honestly, but this build has no
         // live move and writes no compositor rule: the window opens where
-        // Hyprland puts it. The list is still worth showing, and the picker
-        // says what the choice can and cannot do.
+        // Hyprland puts it. The list is still worth showing, the picker says
+        // a row cannot pin the window, and pressing a row takes the auto
+        // path with the auto notice rather than claiming it moved there.
         Platform::Wayland(Compositor::Hyprland { outputs }) => SharePolicy {
             placement: Placement::CompositorDecides,
             lists_screens: *outputs,

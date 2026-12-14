@@ -115,9 +115,9 @@
 //!   capture shows the right-click menu without a pointer.
 //! * `PLANEWEAVER_GPUI_PANEL_SCROLL=600` starts the Maps or Tokens sheet at
 //!   that scroll position, so a picture can show what is below the fold.
-//! * `PLANEWEAVER_PLAYER_OUTPUT=NAME` names the output the players' window
-//!   must land on. Without it the shell asks the compositor for an output
-//!   that is not the DM's.
+//! * `PLANEWEAVER_PLAYER_OUTPUT=NAME` names the niri output the players'
+//!   window must land on. Without it, and on every other platform, a startup
+//!   window picks a display that is not the DM's.
 //! * `PLANEWEAVER_GPUI_VIEWPORT=X,Y,SCALE[,ROTATION]` places the players'
 //!   frame before the first frame, through [`crate::App::commit_player_view`].
 //! * `PLANEWEAVER_GPUI_TOOL=select|reveal|shroud|token|viewport|measure`

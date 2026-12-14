@@ -67,12 +67,19 @@ lo de esta lista está en la aplicación en funcionamiento.
   ![La imagen de los jugadores: solo las salas exploradas, el resto negro](docs/media/players-view.png)
 
 - **Una segunda pantalla o un televisor.** El panel Compartir lleva la
-  imagen de los jugadores a otra pantalla o a un receptor Chromecast. El
-  emisor renderiza la vista publicada sin ventana y habla directamente con
-  el receptor, así que el televisor recibe la proyección y no la imagen de
-  una ventana que la contenga. Un Google TV es el receptor verificado.
+  imagen de los jugadores a otra pantalla o a un receptor Chromecast. La
+  ventana de los jugadores se abre a pantalla completa en el segundo monitor
+  elegido donde la plataforma permite colocarla (Windows, macOS y X11; niri
+  mediante su IPC incluso con una sola pantalla); en los demás compositores
+  Wayland Planeweaver pide pantalla completa y el compositor elige la salida,
+  así que el panel explica cómo moverla con un atajo o una regla del
+  compositor. F11 alterna la pantalla completa en cualquiera de las dos
+  ventanas. El emisor renderiza la vista
+  publicada sin ventana y habla directamente con el receptor, así que el
+  televisor recibe la proyección y no la imagen de una ventana que la
+  contenga. Un Google TV es el receptor verificado.
 
-  ![El panel Compartir, con las pestañas Pantalla y Chromecast](docs/media/share-panel.png)
+  ![El panel Compartir, con pantallas y receptores en una sola lista](docs/media/share-panel.png)
 
 - **Sin conexión primero.** No hacen falta cuenta, nube ni red para jugar
   una sesión. La campaña es una carpeta en el disco.

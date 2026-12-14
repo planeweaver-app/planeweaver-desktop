@@ -297,10 +297,12 @@ picture at the same size with the published fog.
 With `--player-window` there are two windows: the DM's, where the map shows
 through a translucent fog, and the players', where the fog is opaque. The
 players' window goes fullscreen on the second monitor when there is one:
-Windows and X11 request the platform fullscreen after opening there, and
-macOS uses simple fullscreen (borderless, covering the screen including the
-menu bar) rather than a native fullscreen Space, so the projector fills the
-panel at once and cannot be animated or hidden by Mission Control. It draws
+Windows, X11 and macOS request the platform fullscreen after opening there
+(macOS uses simple fullscreen — borderless, covering the screen including the
+menu bar — rather than a native fullscreen Space, so the projector fills the
+panel at once and cannot be animated or hidden by Mission Control), and other
+Wayland compositors receive a fullscreen request with the compositor choosing
+the output. It draws
 the map's own `PlayerView` (centre, zoom and rotation) with its own window's
 aspect, so the two cameras are independent: panning or zooming the DM's view
 cannot move the players' picture, and resizing the players' window shows more
@@ -355,18 +357,20 @@ table is what the shell reads; there are no platform `if`s in the picker.
 | Session | Picker | What the shell does |
 | --- | --- | --- |
 | Windows | lists `Display N` with its physical size, position and primary mark | opens the players' window on the chosen monitor with its bounds and `display_id`, then borderless-fullscreens it on that monitor when there is more than one display |
-| X11 | lists the displays | opens the players' window on the chosen display with its bounds and `display_id`, which the window manager honours, then fullscreens it on that display when there is more than one display |
-| macOS | lists the displays | opens the players' window on the chosen display with its bounds and `display_id`, then enters simple fullscreen (borderless, covering the screen) on that display when there is more than one display |
+| X11 | lists RandR monitors with their connector name, size, root-window position and primary mark, consistent with `--list-displays` | opens the players' window on the chosen monitor's rectangle (`WindowBounds::Windowed` at the RandR rect; GPUI's X11 `display_id` is only the X screen index for visual selection), then requests `_NET_WM_STATE_FULLSCREEN` when there is more than one monitor. A window manager may still override the initial placement or the fullscreen request |
+| macOS | lists displays with their real CoreGraphics origins, size and primary mark, consistent with `--list-displays` | opens the players' window on the chosen display with its bounds and `display_id`, then enters simple fullscreen (borderless, covering the screen) on that display when there is more than one display |
 | Wayland, niri | lists the outputs | opens the window, moves it with `niri msg action move-window-to-monitor` when it is not on the target output, fullscreens it with `fullscreen-window` and reads the placement back; on a single display it skips the move and still fullscreens it. F11 also toggles fullscreen through niri's IPC |
-| Wayland, Hyprland | lists `hyprctl monitors -j` outputs when it answers | no live move: the window opens where Hyprland puts it, and the picker says the screen choice cannot pin it |
-| Other Wayland (GNOME, KDE, Sway, …) | no list | the picker explains that the compositor decides, and offers one action: open the players' window |
+| Wayland, Hyprland | lists `hyprctl monitors -j` outputs when it answers | no live move: the window is opened where Hyprland puts it with the auto notice, asks for fullscreen, and the picker says a listed row cannot pin the output. An empty `hyprctl monitors` array is reported as no monitors, not as a failed answer |
+| Other Wayland (GNOME, KDE, Sway, …) | no list | the picker explains that the compositor chooses the output, offers one action to open the players' window, and says to move it with the compositor's shortcut or a window rule; the window requests fullscreen |
 
 This build writes no compositor window rule. The old per-screen **Rule…**
 action, its preview block and the backed-up write path are gone, so nothing
 writes `niri/config.kdl` or `hypr/hyprland.conf`. niri still gets live
 placement through its IPC; Windows, X11 and macOS get the window manager's own
-display placement; Hyprland and the remaining Wayland compositors place the
-window themselves, and the picker never claims otherwise.
+display placement (X11 through the RandR rectangle, with the window manager
+free to override it); Hyprland and the remaining Wayland compositors place
+the window themselves, the picker says how to move it with the compositor's
+own shortcut or rule, and never claims a monitor was chosen.
 
 #### Chromecast
 
@@ -423,29 +427,38 @@ drag the round grip above the top edge to turn it. Every drag goes through
 drawn only while the Viewport tool is in hand and the DM's window is in the DM
 view; the players' window never draws it.
 
-Placement follows the Share policy above. On Windows, X11 and macOS the shell
-uses GPUI's own placement (`display_id` plus the target display's bounds),
-and the window manager honours it. With more than one display the shell then
-asks GPUI to fullscreen the window on the display it opened on: Windows
-borderless-fullscreens it, the Windows backend creates the window on the
-target monitor directly so a mixed-DPI move does not rescale the bounds, and
-fullscreen covers that monitor; X11 requests `_NET_WM_STATE_FULLSCREEN`; macOS
-uses simple fullscreen (borderless, covering the screen including the menu
-bar) instead of a native fullscreen Space, so a projector fills the panel
-immediately and is not moved or animated by Mission Control. On a single
-display those platforms keep the windowed placement. On niri the shell asks
-the compositor where the window landed, moves it through niri's IPC if it is
-on the wrong output, and reads the result back; on a single display it still
-fullscreens the window through niri's IPC. GPUI's fullscreen request is a
-no-op under niri, so F11 goes through niri's IPC as well. `niri msg -j
-windows` does not report fullscreen state, so the shell remembers the state
-it set per niri window id (a new window starts windowed); that keeps a second
-open from toggling a fullscreen window back out, while each F11 toggles once.
-The action takes the window id directly, so the DM's window keeps its focus.
-On other Wayland compositors the shell does not claim a placement at all; the
-Share picker explains that the compositor decides.
+Placement follows the Share policy above. On Windows and macOS the shell uses
+GPUI's own placement (`display_id` plus the target display's bounds), and the
+window manager honours it. On X11 GPUI's `app.displays()` lists X screens, not
+monitors, so the shell enumerates RandR monitors through `pw-capture` (the same
+list `--list-displays` uses), picks the target monitor, and opens the players'
+window on that monitor's root rectangle; GPUI's X-screen id is only used for
+the visual choice. A window manager may still override that initial geometry.
+With more than one display the shell then asks GPUI to fullscreen the window
+on the display it opened on: Windows borderless-fullscreens it, the Windows
+backend creates the window on the target monitor directly so a mixed-DPI move
+does not rescale the bounds, and fullscreen covers that monitor; X11 requests
+`_NET_WM_STATE_FULLSCREEN`; macOS uses simple fullscreen (borderless, covering
+the screen including the menu bar) instead of a native fullscreen Space, so a
+projector fills the panel immediately and is not moved or animated by Mission
+Control. On a single display those platforms keep the windowed placement. On
+niri the shell asks the compositor where the window landed, moves it through
+niri's IPC if it is on the wrong output, and reads the result back; on a
+single display it still fullscreens the window through niri's IPC. GPUI's
+fullscreen request is a no-op under niri, so F11 goes through niri's IPC as
+well. `niri msg -j windows` does not report fullscreen state, so the shell
+remembers the state it set per niri window id (a new window starts windowed);
+that keeps a second open from toggling a fullscreen window back out, while
+each F11 toggles once. The action takes the window id directly, so the DM's
+window keeps its focus. On other Wayland compositors the shell does not claim
+a placement at all: it requests fullscreen, the compositor chooses the output,
+and the Share picker says to move the window with the compositor's shortcut
+or a window rule (a Hyprland monitor row opens through the same auto path and
+shows the auto notice).
 `PLANEWEAVER_PLAYER_OUTPUT=NAME` names niri's output explicitly for a startup
-window. This is the one compositor-specific path in the product.
+window and is read only under niri; it has no effect on Windows, X11, macOS or
+other Wayland compositors. This is the one compositor-specific path in the
+product.
 
 The players' window shows the **published** fog: what the DM last published,
 not what they are painting right now. Publishing happens when a stroke ends,
@@ -779,8 +792,8 @@ use), so F11 needs keyboard focus on one of the two windows. The DM's window
 can preview the same picture with the Players side of the view switch; the
 **Share** control opens the picker, which opens the projector window or
 starts a cast. A startup window follows the same placement policy as a picker
-choice; `PLANEWEAVER_PLAYER_OUTPUT=NAME` names niri's output. Closing the
-players' window does not close the DM's window.
+choice; `PLANEWEAVER_PLAYER_OUTPUT=NAME` names niri's output only under niri.
+Closing the players' window does not close the DM's window.
 
 The chrome is built from **gpui-kit's own components**: `Button` for the tool
 dock, the navigation, the view switch, Share and every panel action; `Icon`
@@ -865,7 +878,7 @@ Only for the proof; they change nothing unless set.
 * `PLANEWEAVER_GPUI_TOKEN=X,Y` places a token at that fraction of the map so
   the label editor has something to edit.
 * `PLANEWEAVER_PLAYER_OUTPUT=NAME` names the output the players' window must
-  land on.
+  land on under niri; other platforms ignore it.
 * `PLANEWEAVER_STARTUP_LOG=1` prints the milliseconds from process start to
   the first presented frame; the shell honours it, so cold start is
   measured at the same event.

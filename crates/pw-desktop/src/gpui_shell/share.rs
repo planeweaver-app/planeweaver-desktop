@@ -256,10 +256,39 @@ pub(crate) enum PlayerDestination {
     /// No named screen: the environment's name, then a display that is not
     /// the DM's.
     Auto,
-    /// A display id on a window manager that honours it.
+    /// A GPUI display id on a window manager that honours it.
     Display(u64),
+    /// An X11 RandR monitor by its stable `pw-capture` id. GPUI's X11
+    /// `DisplayId` is an X screen index, so the monitor rectangle is resolved
+    /// from the RandR list when the window opens.
+    X11Monitor(u64),
     /// A compositor output name, placed through its IPC after the open.
     Output(String),
+}
+
+/// Where a screen row goes for a platform, before any window exists.
+///
+/// Pure and independent of the shell so the platform table can be tested:
+/// niri gets its live-IPC output name, display-id platforms get their own
+/// kind of screen id, and a compositor that decides gets the auto path (the
+/// picker shows the auto notice, not a false "opening on <target>").
+pub(crate) fn route_screen_target(platform: &Platform, target: &ScreenTarget) -> PlayerDestination {
+    match share_policy(platform).placement {
+        Placement::LiveIpc => PlayerDestination::Output(target.id.clone()),
+        Placement::DisplayId => match platform {
+            Platform::X11 => target
+                .id
+                .parse()
+                .map(PlayerDestination::X11Monitor)
+                .unwrap_or(PlayerDestination::Auto),
+            _ => target
+                .id
+                .parse()
+                .map(PlayerDestination::Display)
+                .unwrap_or(PlayerDestination::Auto),
+        },
+        Placement::CompositorDecides => PlayerDestination::Auto,
+    }
 }
 
 impl Model {
@@ -287,6 +316,13 @@ impl Model {
 
     /// Start the players' window on a listed screen.
     pub(crate) fn share_screen(&mut self, target: ScreenTarget, cx: &mut Context<Self>) {
+        // A compositor that decides has no placement; forcing a listed row
+        // through the auto path keeps the notice truthful ("this compositor
+        // decides") instead of saying it opened on the clicked monitor.
+        if self.app.share.policy.placement == Placement::CompositorDecides {
+            self.share_screen_auto(cx);
+            return;
+        }
         let stopped_cast = self.share.cast_alive();
         if stopped_cast {
             self.stop_cast(cx);
@@ -295,16 +331,7 @@ impl Model {
         if replaced_window {
             self.stop_screen(cx);
         }
-        let destination = match self.app.share.policy.placement {
-            Placement::LiveIpc => PlayerDestination::Output(target.id.clone()),
-            Placement::DisplayId => match target.id.parse() {
-                Ok(id) => PlayerDestination::Display(id),
-                Err(_) => PlayerDestination::Auto,
-            },
-            // No IPC and no compositor rule: the window opens where the
-            // compositor puts it. The picker says so before it is pressed.
-            Placement::CompositorDecides => PlayerDestination::Auto,
-        };
+        let destination = route_screen_target(&self.share.platform, &target);
         self.app
             .share_remember_destination(ShareDestination::Screen(target.clone()));
         self.app.share.notice = Some(match (stopped_cast, replaced_window) {
@@ -693,7 +720,13 @@ pub(crate) fn terminate_child(child: &mut Child) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{cast_ended_notice, cast_environment, terminate_child, tool_help};
+    use super::{
+        cast_ended_notice, cast_environment, route_screen_target, terminate_child, tool_help,
+        PlayerDestination,
+    };
+    use pw_app::share::share_policy;
+    use pw_app::share::Placement;
+    use pw_app::share::{Compositor, Platform, ScreenTarget};
     use std::ffi::OsString;
     use std::path::PathBuf;
     use std::process::Command;
@@ -811,5 +844,53 @@ mod tests {
             "the sender is named in the sentence, not repeated on every line: {notice}"
         );
         let _ = std::fs::remove_dir_all(&directory);
+    }
+    #[test]
+    fn screen_rows_route_per_platform_without_claiming_a_move_that_cannot_happen() {
+        let target = ScreenTarget::new("12345", "DP-3 · 2560×1440 at 0,0 · primary");
+
+        // Windows and macOS keep the GPUI display id.
+        for platform in [Platform::Windows, Platform::MacOs] {
+            assert_eq!(
+                route_screen_target(&platform, &target),
+                PlayerDestination::Display(12345),
+                "{platform:?} routes to its GPUI display id"
+            );
+        }
+
+        // X11 carries the RandR monitor id, never the X screen index as a
+        // GPUI display id.
+        assert_eq!(
+            route_screen_target(&Platform::X11, &target),
+            PlayerDestination::X11Monitor(12345)
+        );
+
+        // niri gets the output name for its IPC.
+        let niri = Platform::Wayland(Compositor::Niri);
+        assert_eq!(
+            route_screen_target(&niri, &target),
+            PlayerDestination::Output("12345".to_string())
+        );
+
+        // Hyprland and the rest that decide route to Auto. Their picker hint
+        // is still shown, and share_screen takes the auto path and notice.
+        for platform in [
+            Platform::Wayland(Compositor::Hyprland { outputs: true }),
+            Platform::Wayland(Compositor::Other("GNOME".to_string())),
+            Platform::Other("unknown".to_string()),
+        ] {
+            assert_eq!(
+                route_screen_target(&platform, &target),
+                PlayerDestination::Auto,
+                "{platform:?} cannot place a window"
+            );
+            let policy = share_policy(&platform);
+            assert_eq!(policy.placement, Placement::CompositorDecides);
+        }
+        assert!(
+            share_policy(&Platform::Wayland(Compositor::Hyprland { outputs: true }))
+                .lists_but_cannot_place(),
+            "Hyprland still explains that a listed row cannot pin the window"
+        );
     }
 }
