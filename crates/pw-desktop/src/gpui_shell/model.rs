@@ -2,6 +2,37 @@
 
 use super::*;
 
+use pw_app::share::Placement as PolicyPlacement;
+
+/// What F11 in the DM's window does with the current state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PlayerFullscreenAction {
+    None,
+    Gpui,
+    Niri,
+}
+
+/// The DM's F11 dispatch: only a real F11, not while typing or in a trace
+/// run, and only while a players' window exists. The chosen placement says
+/// whether GPUI's own toggle is enough or niri's IPC must be asked.
+pub(crate) fn player_fullscreen_action(
+    key: &str,
+    typing: bool,
+    ignore_input: bool,
+    has_player: bool,
+    placement: PolicyPlacement,
+) -> PlayerFullscreenAction {
+    if ignore_input || typing || !key.eq_ignore_ascii_case("f11") || !has_player {
+        return PlayerFullscreenAction::None;
+    }
+    match placement {
+        PolicyPlacement::LiveIpc => PlayerFullscreenAction::Niri,
+        PolicyPlacement::DisplayId | PolicyPlacement::CompositorDecides => {
+            PlayerFullscreenAction::Gpui
+        }
+    }
+}
+
 /// Leave the players' preview when a DM action asks for the map.
 ///
 /// The preview is a view of the players' picture; selecting a tool or
@@ -115,6 +146,9 @@ pub(crate) struct Model {
     pub(crate) last_pointer: Option<(f32, f32)>,
     pub(crate) dm_handle: Option<AnyWindowHandle>,
     pub(crate) player_handle: Option<AnyWindowHandle>,
+    /// The players' window title as written to the window (with the test
+    /// tag), so niri IPC finds it by PID and exact title.
+    pub(crate) player_window_title: Option<String>,
     /// The document revision the players' preview was entered at.
     ///
     /// A map change while the DM is looking at the players' picture is a DM
@@ -203,6 +237,7 @@ impl Model {
             last_pointer: None,
             dm_handle: None,
             player_handle: None,
+            player_window_title: None,
             preview_revision,
             device,
             queue,
@@ -378,6 +413,58 @@ impl Model {
     /// Switch the DM's window between their view and the players' preview.
     pub(crate) fn toggle_player_view(&mut self, cx: &mut Context<Self>) {
         self.show_player_view(!self.app.player_view, cx);
+    }
+
+    /// Toggle the players' window's fullscreen (F11 in either window).
+    ///
+    /// With no players' window this does nothing. On GPUI platforms the
+    /// window's own fullscreen call is used. Under niri GPUI's request is a
+    /// no-op, so the toggle goes through niri's IPC on the background
+    /// executor and a failure lands in the DM's share notice.
+    pub(crate) fn toggle_player_fullscreen(&mut self, cx: &mut Context<Self>) {
+        let Some(handle) = self.player_handle else {
+            return;
+        };
+        if self.app.share.policy.placement == PolicyPlacement::LiveIpc {
+            let title = self
+                .player_window_title
+                .clone()
+                .unwrap_or_else(|| tagged(&self.app.player_title()));
+            let mirror = self.share.player_fullscreen.clone();
+            let pid = std::process::id() as u64;
+            cx.spawn(async move |this, cx| {
+                let result = cx
+                    .background_executor()
+                    .spawn(async move {
+                        super::placement::toggle_niri_player_fullscreen(pid, &title, &mirror)
+                    })
+                    .await;
+                let _ = this.update(cx, |model, cx| {
+                    const PREFIX: &str = "could not toggle the players' window fullscreen:";
+                    match result {
+                        Ok(()) => {
+                            if model
+                                .app
+                                .share_notice
+                                .as_deref()
+                                .is_some_and(|notice| notice.starts_with(PREFIX))
+                            {
+                                model.app.share_notice = None;
+                            }
+                        }
+                        Err(error) => {
+                            model.app.share_notice = Some(format!("{PREFIX} {error}"));
+                        }
+                    }
+                    cx.notify();
+                });
+            })
+            .detach();
+            return;
+        }
+        let _ = handle.update(cx, |_, window, _| {
+            toggle_player_fullscreen_gpui(window);
+        });
     }
 
     /// The Share control: open or close the picker.
@@ -1274,6 +1361,19 @@ impl Model {
                 return;
             }
         }
+        // F11 toggles the players' window's fullscreen, in either window.
+        // The typing guard is part of the dispatch, like every other key.
+        if player_fullscreen_action(
+            key,
+            typing,
+            self.ignore_input,
+            self.player_handle.is_some(),
+            self.app.share.policy.placement,
+        ) != PlayerFullscreenAction::None
+        {
+            self.toggle_player_fullscreen(cx);
+            return;
+        }
         // A focused text field owns every printable key. Escape still
         // reaches the shell, so a label edit cannot trap the window.
         if typing && key != "escape" {
@@ -1563,5 +1663,48 @@ mod tests {
         assert!(leave_players_view(&mut app));
         assert!(!app.player_view);
         assert!(!leave_players_view(&mut app), "already on the DM view");
+    }
+
+    #[test]
+    fn f11_toggles_the_players_window_only_when_eligible() {
+        use super::{player_fullscreen_action, PlayerFullscreenAction};
+        use pw_app::share::Placement;
+
+        // F11 with a players' window dispatches to GPUI's toggle, or to
+        // niri's IPC on the compositor-owned placement.
+        assert_eq!(
+            player_fullscreen_action("f11", false, false, true, Placement::DisplayId),
+            PlayerFullscreenAction::Gpui
+        );
+        assert_eq!(
+            player_fullscreen_action("f11", false, false, true, Placement::LiveIpc),
+            PlayerFullscreenAction::Niri
+        );
+        assert_eq!(
+            player_fullscreen_action("F11", false, false, true, Placement::CompositorDecides),
+            PlayerFullscreenAction::Gpui
+        );
+
+        // No window, a text field with the keyboard, a trace run that drops
+        // input, or any other key does nothing.
+        assert_eq!(
+            player_fullscreen_action("f11", false, false, false, Placement::DisplayId),
+            PlayerFullscreenAction::None,
+            "no players' window"
+        );
+        assert_eq!(
+            player_fullscreen_action("f11", true, false, true, Placement::DisplayId),
+            PlayerFullscreenAction::None,
+            "a focused text field owns the key"
+        );
+        assert_eq!(
+            player_fullscreen_action("f11", false, true, true, Placement::DisplayId),
+            PlayerFullscreenAction::None,
+            "the trace hook drops input"
+        );
+        assert_eq!(
+            player_fullscreen_action("f10", false, false, true, Placement::DisplayId),
+            PlayerFullscreenAction::None
+        );
     }
 }

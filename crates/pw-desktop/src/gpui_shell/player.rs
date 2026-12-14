@@ -35,7 +35,7 @@ pub(crate) fn open_player_window_now(
     let displays = app.displays();
     let (dm_title, dm_bounds) = {
         let model = model.read(app);
-        let dm_title = model.app.title();
+        let dm_title = tagged(&model.app.title());
         let dm_bounds = model
             .dm_handle
             .and_then(|handle| handle.update(app, |_, window, _| window.bounds()).ok());
@@ -88,11 +88,12 @@ pub(crate) fn open_player_window_now(
     };
     let display_bounds = display.bounds();
     let player_title = model.read(app).app.player_title();
+    let window_title = tagged(&player_title);
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(display_bounds)),
         display_id: Some(display.id()),
         titlebar: Some(TitlebarOptions {
-            title: Some(tagged(&player_title).into()),
+            title: Some(window_title.clone().into()),
             appears_transparent: false,
             ..Default::default()
         }),
@@ -105,13 +106,13 @@ pub(crate) fn open_player_window_now(
         thermal_frame_interval: None,
         ..Default::default()
     };
-    let title_for_open = tagged(&player_title);
+    let title_for_window = window_title.clone();
     let model_for_view = model.clone();
     let device_for_view = device.clone();
     let queue_for_view = queue.clone();
     let opened = gpui_kit::open_window(options, app, move |window, cx| {
-        window.set_window_title(&title_for_open);
-        cx.new(|cx| {
+        window.set_window_title(&title_for_window);
+        let view = cx.new(|cx| {
             PlayerView::new(
                 model_for_view.clone(),
                 device_for_view.clone(),
@@ -119,7 +120,13 @@ pub(crate) fn open_player_window_now(
                 open_requested,
                 cx,
             )
-        })
+        });
+        // The window still opens without stealing the DM's OS focus
+        // (`focus: false`), but its root owns GPUI's focus so F11 reaches
+        // it once the compositor gives it the keyboard.
+        let focus = view.read(cx).focus.clone();
+        window.focus(&focus, cx);
+        view
     })
     .map_err(|error| {
         pw_i18n::t_args("share.player.open_failed", &[("error", &error.to_string())])
@@ -152,6 +159,7 @@ pub(crate) fn open_player_window_now(
                         .is_some_and(|handle| handle.window_id() == id)
                     {
                         model.player_handle = None;
+                        model.player_window_title = None;
                         model.app.set_sharing(false, None);
                         model.refresh_liveness(cx);
                         if model.last_logical.1 > 0.0 {
@@ -178,8 +186,16 @@ pub(crate) fn open_player_window_now(
         )
     });
     let single_display = displays.len() <= 1;
+    let title_for_model = window_title.clone();
     model.update(app, |model, cx| {
         model.player_handle = Some(handle);
+        model.player_window_title = Some(title_for_model);
+        if placement == PolicyPlacement::LiveIpc {
+            // A new players' window starts windowed, even if niri reuses the
+            // id of the window that just closed.
+            model.share.player_fullscreen =
+                std::sync::Arc::new(std::sync::Mutex::new(FullscreenMirror::default()));
+        }
         model._player_closed = Some(closed);
         model.share.opening_screen = false;
         model.app.set_sharing(true, display_notice);
@@ -192,7 +208,7 @@ pub(crate) fn open_player_window_now(
         spawn_player_placement(
             app,
             model.clone(),
-            player_title,
+            window_title,
             dm_title,
             preferred,
             target_label,
@@ -207,6 +223,7 @@ pub(crate) fn open_player_window_now(
 
 struct PlayerView {
     model: Entity<Model>,
+    focus: FocusHandle,
     renderer: Renderer,
     /// The reusable BGRA target and readback buffer, like the DM window's.
     present: PresentPath,
@@ -322,6 +339,7 @@ impl PlayerView {
         let present = PresentPath::new(&renderer);
         Self {
             model,
+            focus: cx.focus_handle(),
             renderer,
             present,
             opened,
@@ -459,9 +477,20 @@ impl Render for PlayerView {
                 );
             }
             // The players' window has no chrome, so the picture itself is
-            // its drag area. The compositor does the move; this window still
-            // takes no keyboard and no other pointer gesture.
+            // its drag area. F11 toggles fullscreen; the compositor does the
+            // move; there is no other gesture.
+            let model = self.model.clone();
             root = root
+                .track_focus(&self.focus)
+                .on_key_down(move |event, window, cx| {
+                    let niri =
+                        model.read(cx).app.share.policy.placement == PolicyPlacement::LiveIpc;
+                    if handle_player_f11(event, window, niri, || {
+                        model.update(cx, |model, cx| model.toggle_player_fullscreen(cx));
+                    }) {
+                        cx.stop_propagation();
+                    }
+                })
                 .window_control_area(WindowControlArea::Drag)
                 .on_mouse_down(MouseButton::Left, |_, window, _| {
                     window.start_window_move();
@@ -577,13 +606,139 @@ impl Render for PlayerView {
         if animating {
             window.request_animation_frame();
         }
-        // No focus and no chrome: the players' window takes no keyboard. Its
-        // one pointer gesture is the drag that moves the window itself.
+        // No chrome: the players' window takes F11 to toggle fullscreen and
+        // a drag to move itself. It does not open with keyboard focus.
+        let model = self.model.clone();
         root = root
+            .track_focus(&self.focus)
+            .on_key_down(move |event, window, cx| {
+                let niri = model.read(cx).app.share.policy.placement == PolicyPlacement::LiveIpc;
+                if handle_player_f11(event, window, niri, || {
+                    model.update(cx, |model, cx| model.toggle_player_fullscreen(cx));
+                }) {
+                    cx.stop_propagation();
+                }
+            })
             .window_control_area(WindowControlArea::Drag)
             .on_mouse_down(MouseButton::Left, |_, window, _| {
                 window.start_window_move();
             });
         root.into_any_element()
+    }
+}
+
+/// The players' window's F11: toggle fullscreen.
+///
+/// On GPUI-owned platforms this toggles the window directly. Under niri
+/// GPUI's request is a no-op, so `on_niri` routes through the model, which
+/// asks niri's IPC for the player window and reports a failure in the DM's
+/// share notice. Returns true when the key was consumed.
+pub(crate) fn handle_player_f11(
+    event: &KeyDownEvent,
+    window: &mut Window,
+    niri: bool,
+    on_niri: impl FnOnce(),
+) -> bool {
+    if !event.keystroke.key.eq_ignore_ascii_case("f11") {
+        return false;
+    }
+    if niri {
+        on_niri();
+    } else {
+        toggle_player_fullscreen_gpui(window);
+    }
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui_kit::{TestAppContext, VisualTestContext};
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    struct PlayerKeyProbe {
+        focus: FocusHandle,
+        niri: bool,
+        niri_calls: Rc<Cell<u32>>,
+    }
+
+    impl Render for PlayerKeyProbe {
+        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+            let niri = self.niri;
+            let calls = self.niri_calls.clone();
+            div()
+                .size_full()
+                .track_focus(&self.focus)
+                .on_key_down(move |event, window, cx| {
+                    let calls = calls.clone();
+                    if handle_player_f11(event, window, niri, move || {
+                        calls.set(calls.get() + 1);
+                    }) {
+                        cx.stop_propagation();
+                    }
+                })
+        }
+    }
+
+    fn draw(cx: &mut VisualTestContext) {
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+        });
+    }
+
+    fn probe(app_cx: &mut TestAppContext, niri: bool) -> (Rc<Cell<u32>>, &mut VisualTestContext) {
+        let calls = Rc::new(Cell::new(0));
+        let calls_for_view = calls.clone();
+        let (_view, cx) = app_cx.add_window_view(move |window, cx| {
+            let focus = cx.focus_handle();
+            window.focus(&focus, cx);
+            PlayerKeyProbe {
+                focus,
+                niri,
+                niri_calls: calls_for_view,
+            }
+        });
+        (calls, cx)
+    }
+
+    #[::core::prelude::v1::test]
+    fn f11_toggles_the_players_window_fullscreen() {
+        let mut app_cx = TestAppContext::single();
+        app_cx.update(gpui_kit::init);
+        let (calls, cx) = probe(&mut app_cx, false);
+        draw(cx);
+        assert!(!cx.update(|window, _| window.is_fullscreen()));
+
+        cx.simulate_keystrokes("f11");
+        assert!(
+            cx.update(|window, _| window.is_fullscreen()),
+            "the first F11 enters fullscreen"
+        );
+        cx.simulate_keystrokes("f11");
+        assert!(
+            !cx.update(|window, _| window.is_fullscreen()),
+            "the second F11 exits fullscreen"
+        );
+        cx.simulate_keystrokes("f10");
+        assert!(!cx.update(|window, _| window.is_fullscreen()));
+        assert_eq!(calls.get(), 0, "a GPUI toggle does not route to niri");
+    }
+
+    #[::core::prelude::v1::test]
+    fn f11_in_a_niri_player_window_routes_through_the_model() {
+        let mut app_cx = TestAppContext::single();
+        app_cx.update(gpui_kit::init);
+        let (calls, cx) = probe(&mut app_cx, true);
+        draw(cx);
+
+        cx.simulate_keystrokes("f11");
+        assert_eq!(calls.get(), 1, "F11 asked the model for the niri toggle");
+        assert!(
+            !cx.update(|window, _| window.is_fullscreen()),
+            "niri must not use GPUI's no-op window toggle"
+        );
+        cx.simulate_keystrokes("f10");
+        assert_eq!(calls.get(), 1);
     }
 }

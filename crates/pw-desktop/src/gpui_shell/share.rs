@@ -41,6 +41,10 @@ pub(crate) struct ShareRuntime {
     pub(crate) cast_target: Option<String>,
     /// Whether the idle watcher is running.
     pub(crate) cast_watch: bool,
+    /// The fullscreen state niri does not report back, shared by the
+    /// placement worker and the F11 toggle so both decide idempotently.
+    pub(crate) player_fullscreen:
+        std::sync::Arc<std::sync::Mutex<super::placement::FullscreenMirror>>,
 }
 
 impl Default for ShareRuntime {
@@ -55,6 +59,9 @@ impl Default for ShareRuntime {
             stopping_cast: false,
             cast_target: None,
             cast_watch: false,
+            player_fullscreen: std::sync::Arc::new(std::sync::Mutex::new(
+                super::placement::FullscreenMirror::default(),
+            )),
         }
     }
 }
@@ -469,6 +476,7 @@ impl Model {
         if let Some(handle) = self.player_handle.take() {
             let _ = handle.update(cx, |_, window, _| window.remove_window());
         }
+        self.player_window_title = None;
         self.app.set_sharing(false, None);
         if self.last_logical.1 > 0.0 {
             self.app.player_aspect = self.last_logical.0 / self.last_logical.1;

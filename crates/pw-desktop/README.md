@@ -296,12 +296,20 @@ picture at the same size with the published fog.
 
 With `--player-window` there are two windows: the DM's, where the map shows
 through a translucent fog, and the players', where the fog is opaque. The
-players' window goes fullscreen on the second monitor when there is one. It
-draws the map's own `PlayerView` (centre, zoom and rotation) with its own
-window's aspect, so the two cameras are independent: panning or zooming the
-DM's view cannot move the players' picture, and resizing the players' window
-shows more of the map at the same centre and zoom. The players' window ignores
-the keyboard and the mouse; closing it does not close the DM's window.
+players' window goes fullscreen on the second monitor when there is one:
+Windows and X11 request the platform fullscreen after opening there, and
+macOS uses simple fullscreen (borderless, covering the screen including the
+menu bar) rather than a native fullscreen Space, so the projector fills the
+panel at once and cannot be animated or hidden by Mission Control. It draws
+the map's own `PlayerView` (centre, zoom and rotation) with its own window's
+aspect, so the two cameras are independent: panning or zooming the DM's view
+cannot move the players' picture, and resizing the players' window shows more
+of the map at the same centre and zoom. The window opens without stealing
+keyboard focus from the DM; F11 in either window toggles its fullscreen, a
+left drag moves it, and closing it does not close the DM's window. There is
+no OS-global hotkey: on Wayland that would need the desktop portal's
+GlobalShortcuts, which this build does not implement, so F11 works while one
+of Planeweaver's windows has keyboard focus.
 
 The DM's own window can show the same picture. The **Players** side of the
 view switch draws the published fog opaque, with the player camera and the
@@ -347,8 +355,9 @@ table is what the shell reads; there are no platform `if`s in the picker.
 | Session | Picker | What the shell does |
 | --- | --- | --- |
 | Windows | lists `Display N` with its physical size, position and primary mark | opens the players' window on the chosen monitor with its bounds and `display_id`, then borderless-fullscreens it on that monitor when there is more than one display |
-| X11 | lists the displays | opens the players' window on the chosen display with its bounds and `display_id`, which the window manager honours |
-| Wayland, niri | lists the outputs | opens the window, moves it with `niri msg action move-window-to-monitor` and reads the placement back |
+| X11 | lists the displays | opens the players' window on the chosen display with its bounds and `display_id`, which the window manager honours, then fullscreens it on that display when there is more than one display |
+| macOS | lists the displays | opens the players' window on the chosen display with its bounds and `display_id`, then enters simple fullscreen (borderless, covering the screen) on that display when there is more than one display |
+| Wayland, niri | lists the outputs | opens the window, moves it with `niri msg action move-window-to-monitor` when it is not on the target output, fullscreens it with `fullscreen-window` and reads the placement back; on a single display it skips the move and still fullscreens it. F11 also toggles fullscreen through niri's IPC |
 | Wayland, Hyprland | lists `hyprctl monitors -j` outputs when it answers | no live move: the window opens where Hyprland puts it, and the picker says the screen choice cannot pin it |
 | Other Wayland (GNOME, KDE, Sway, …) | no list | the picker explains that the compositor decides, and offers one action: open the players' window |
 
@@ -414,17 +423,27 @@ drag the round grip above the top edge to turn it. Every drag goes through
 drawn only while the Viewport tool is in hand and the DM's window is in the DM
 view; the players' window never draws it.
 
-Placement follows the Share policy above. On Windows and X11 the shell uses
-GPUI's own placement (`display_id` plus the target display's bounds), and the
-window manager honours it. On Windows with more than one display the shell
-then asks GPUI to borderless-fullscreen the window on the monitor it opened
-on; the Windows backend creates the window on the target monitor directly so
-a mixed-DPI move does not rescale the bounds, and fullscreen covers that
-monitor. X11 keeps opening the windowed bounds. On niri the shell asks the
-compositor where the window landed, moves it through niri's IPC if it is on
-the wrong output, and reads the result back. On other Wayland compositors the
-shell does not claim a placement at all; the Share picker explains that the
-compositor decides.
+Placement follows the Share policy above. On Windows, X11 and macOS the shell
+uses GPUI's own placement (`display_id` plus the target display's bounds),
+and the window manager honours it. With more than one display the shell then
+asks GPUI to fullscreen the window on the display it opened on: Windows
+borderless-fullscreens it, the Windows backend creates the window on the
+target monitor directly so a mixed-DPI move does not rescale the bounds, and
+fullscreen covers that monitor; X11 requests `_NET_WM_STATE_FULLSCREEN`; macOS
+uses simple fullscreen (borderless, covering the screen including the menu
+bar) instead of a native fullscreen Space, so a projector fills the panel
+immediately and is not moved or animated by Mission Control. On a single
+display those platforms keep the windowed placement. On niri the shell asks
+the compositor where the window landed, moves it through niri's IPC if it is
+on the wrong output, and reads the result back; on a single display it still
+fullscreens the window through niri's IPC. GPUI's fullscreen request is a
+no-op under niri, so F11 goes through niri's IPC as well. `niri msg -j
+windows` does not report fullscreen state, so the shell remembers the state
+it set per niri window id (a new window starts windowed); that keeps a second
+open from toggling a fullscreen window back out, while each F11 toggles once.
+The action takes the window id directly, so the DM's window keeps its focus.
+On other Wayland compositors the shell does not claim a placement at all; the
+Share picker explains that the compositor decides.
 `PLANEWEAVER_PLAYER_OUTPUT=NAME` names niri's output explicitly for a startup
 window. This is the one compositor-specific path in the product.
 
@@ -456,6 +475,7 @@ bare X11 session, with `DISPLAY`.
 | alt | pan the map without touching the fog |
 | `space` or `p` | toggle the DM's view and the players' preview |
 | `ctrl+tab` | switch between the DM's view and the players' preview |
+| `f11` | toggle fullscreen of the players' window (from either window; under niri through its IPC) |
 | `ctrl+s` | publish the fog to the players |
 | `ctrl+z` | undo the last fog edit |
 | `enter` | publish the fog to the players |
@@ -751,13 +771,16 @@ paint and erase, token place, drag and delete, the viewport frame, ping,
 the view switch, undo, publish and the save all work.
 
 `--player-window` opens a second GPUI window with the map's `PlayerView` and
-its own window aspect, the published fog, an opaque fog and no chrome, no
-keyboard and no pointer. The DM's window can preview the same picture with
-the Players side of the view switch; the **Share** control opens the picker,
-which opens the projector window or starts a cast. A startup window follows
-the same placement policy as a picker choice; `PLANEWEAVER_PLAYER_OUTPUT=NAME`
-names niri's output. Closing the players' window does not close the DM's
-window.
+its own window aspect, the published fog, an opaque fog and no chrome. It
+opens without taking the DM's keyboard focus; F11 in either window toggles its
+fullscreen and a left drag moves it. There is no OS-global hotkey (Wayland
+would need the desktop portal's GlobalShortcuts, which this build does not
+use), so F11 needs keyboard focus on one of the two windows. The DM's window
+can preview the same picture with the Players side of the view switch; the
+**Share** control opens the picker, which opens the projector window or
+starts a cast. A startup window follows the same placement policy as a picker
+choice; `PLANEWEAVER_PLAYER_OUTPUT=NAME` names niri's output. Closing the
+players' window does not close the DM's window.
 
 The chrome is built from **gpui-kit's own components**: `Button` for the tool
 dock, the navigation, the view switch, Share and every panel action; `Icon`

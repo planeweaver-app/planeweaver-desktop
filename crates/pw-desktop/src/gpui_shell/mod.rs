@@ -626,8 +626,9 @@ pub fn run(args: Args) -> Result<(), String> {
 
             // The players' window: its own window and renderer, the
             // published fog and the map's PlayerView, fullscreen on a display
-            // that is not the DM's when there is one. The share button opens
-            // the same window through the same function.
+            // that is not the DM's when there is one (and through niri's IPC
+            // on a single display too). The share button opens the same
+            // window through the same function.
             if start_player_window && !quit_soon {
                 if let Err(notice) = open_player_window_now(
                     cx,
